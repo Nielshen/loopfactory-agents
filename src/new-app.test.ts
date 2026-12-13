@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { planChanged } from './affected.ts';
 import { exec } from './check/shared.ts';
 import { readHarnessConfig } from './harness-config.ts';
+import { harnessFacts, resolveHarnessTag } from './harness-facts.ts';
 import { buildImportGraph } from './import-graph.ts';
 import {
   addWorkspace,
@@ -17,7 +18,6 @@ import { project, shape } from './shape.ts';
 
 const HARNESS = join(import.meta.dir, '..');
 const CLI = join(HARNESS, 'src', 'cli.ts');
-const SHA = 'f'.repeat(40);
 const APP_FLAGS = [
   '--summary',
   "Shows the shop's status.",
@@ -46,11 +46,19 @@ let base = '';
 let env: Record<string, string | undefined> = {};
 let made: Recorder = recorder([]);
 let status = '';
+/**
+ * The harness commit the new apps pin: the commit of the installed harness's
+ * release tag when it resolves (the `pins` rule of their `check` compares the
+ * workflow pin with it), a made-up one before the harness has that tag.
+ */
+let harnessCommit = '';
 
 beforeAll(async () => {
   const fixture = await fixtureRepos();
   ({ repos, base } = fixture);
   env = fixture.deps.env;
+  harnessCommit =
+    (await resolveHarnessTag(await harnessFacts(), env)) ?? 'f'.repeat(40);
   made = recorder([]);
   const code = await newApp(
     [
@@ -60,7 +68,7 @@ beforeAll(async () => {
       '--own-repo',
       '--no-github',
       '--sha',
-      SHA,
+      harnessCommit,
     ],
     made.io,
     join(repos, 'shop'),
@@ -97,7 +105,7 @@ describe('new-app, own repo', () => {
     expect(files).not.toContain('lint-baseline.json');
     expect(await read(status, '.github/workflows/check.yml')).toMatch(
       new RegExp(
-        `uses: [\\w-]+/loopfactory-agents/\\.github/workflows/check\\.yml@${SHA} # v\\d+\\.\\d+\\.\\d+`,
+        `uses: [\\w-]+/loopfactory-agents/\\.github/workflows/check\\.yml@${harnessCommit} # v\\d+\\.\\d+\\.\\d+`,
       ),
     );
     expect(await read(status, 'renovate.json')).toMatch(
@@ -154,7 +162,7 @@ describe('new-app, own repo', () => {
         '--same-product',
         'notes-data',
         '--sha',
-        SHA,
+        harnessCommit,
       ],
       asked.io,
       join(repos, 'shop'),
@@ -175,7 +183,14 @@ describe('new-app, own repo', () => {
     const declined = recorder(['n']);
     expect(
       await newApp(
-        ['declined', 'bun-web', ...APP_FLAGS, '--own-repo', '--sha', SHA],
+        [
+          'declined',
+          'bun-web',
+          ...APP_FLAGS,
+          '--own-repo',
+          '--sha',
+          harnessCommit,
+        ],
         declined.io,
         join(repos, 'shop'),
         declined.deps,
@@ -190,7 +205,14 @@ describe('new-app, own repo', () => {
     const accepted = recorder(['yes']);
     expect(
       await newApp(
-        ['accepted', 'bun-web', ...APP_FLAGS, '--own-repo', '--sha', SHA],
+        [
+          'accepted',
+          'bun-web',
+          ...APP_FLAGS,
+          '--own-repo',
+          '--sha',
+          harnessCommit,
+        ],
         accepted.io,
         join(repos, 'shop'),
         accepted.deps,
@@ -354,7 +376,7 @@ describe('pieces', () => {
           '--own-repo',
           '--no-github',
           '--sha',
-          SHA,
+          harnessCommit,
         ],
         taken.io,
         join(repos, 'shop'),
@@ -496,7 +518,7 @@ function recorder(answers: readonly string[]): Recorder {
         );
         return { code: 0, stdout: '', stderr: '' };
       },
-      resolveSha: () => Promise.resolve(SHA),
+      resolveSha: () => Promise.resolve(harnessCommit),
       rulesets: (repo) => {
         record.rulesets.push(repo);
         return Promise.resolve(3);

@@ -42,6 +42,7 @@ import { checkSecrets } from './check/secrets.ts';
 import { exec, toolBin, tsgolintPath } from './check/shared.ts';
 import type { RuleResult } from './check/shared.ts';
 import { checkStubs } from './check/stubs.ts';
+import { testFailures } from './check/test-output.ts';
 import { checkWorkflows } from './check/workflows.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import type { HarnessConfig } from './harness-config.ts';
@@ -272,7 +273,9 @@ export function report(
     );
     if (tool.code === 0) continue;
     failed.push(tool.name);
-    for (const line of tool.output
+    const output =
+      tool.name === 'tests' ? testFailures(tool.output) : tool.output;
+    for (const line of output
       .trimEnd()
       .split('\n')
       .slice(-MAX_TOOL_OUTPUT_LINES))

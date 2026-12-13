@@ -88,6 +88,39 @@ describe('exit codes', () => {
     ).toBe(1);
   });
 
+  test('a failed test run shows the assertion of each failing test, however many tests passed', () => {
+    const passes = (file: string): string[] =>
+      Array.from({ length: 100 }, (_, i) => `(pass) ${file} > case ${i}`);
+    const output = [
+      'bun test v1.4.5',
+      '##[group]src/a.test.ts:',
+      ...passes('a'),
+      '3 | expect(checked.output).not.toContain("FAIL");',
+      'error: expect(received).not.toContain(expected)',
+      'Received: "FAIL  pins"',
+      '      at <anonymous> (src/a.test.ts:3:5)',
+      '(fail) a > one command yields a green check [12.00ms]',
+      '##[endgroup]',
+      '##[group]src/b.test.ts:',
+      ...passes('b'),
+      '##[endgroup]',
+      '1 tests failed:',
+      '(fail) a > one command yields a green check [12.00ms]',
+      ' 200 pass',
+      ' 1 fail',
+      'Ran 201 tests across 2 files. [1.00s]',
+    ].join('\n');
+    const { io, lines } = collect();
+    expect(report([], [{ name: 'tests', code: 1, output }], io)).toBe(1);
+    const shown = lines.join('\n');
+    expect(shown).toContain('error: expect(received).not.toContain(expected)');
+    expect(shown).toContain('Received: "FAIL  pins"');
+    expect(shown).toContain('src/a.test.ts:');
+    expect(shown).toContain(' 1 fail');
+    expect(shown).not.toContain('(pass)');
+    expect(shown).not.toContain('src/b.test.ts');
+  });
+
   test('2 for a usage error', async () => {
     expect(await check(['--nope'], collect().io, {})).toBe(2);
   });
