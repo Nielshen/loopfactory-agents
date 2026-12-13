@@ -3,143 +3,342 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
       content="loopfactory: a test-driven harness for coding agents, shipped as a Claude Code plugin and a CLI."
     />
     <title>loopfactory: a test-driven harness for coding agents</title>
+    <link rel="stylesheet" href="tokens.css" />
     <style>
-      :root {
-        --bg: #f7f6f2;
-        --fg: #1d1d1b;
-        --muted: #5a5a55;
-        --line: #d9d6cc;
-        --card: #ffffff;
-        --accent: #0b6e4f;
-        --code: #ecebe4;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #141513;
-          --fg: #ecebe6;
-          --muted: #a6a59d;
-          --line: #34352f;
-          --card: #1d1e1b;
-          --accent: #5fd4a6;
-          --code: #24251f;
-        }
-      }
-      * {
-        box-sizing: border-box;
-      }
+      /* Shared site chrome (header and footer), copied from the loopfactory design base. */
       body {
         margin: 0;
-        background: var(--bg);
-        color: var(--fg);
-        font:
-          1.0625rem/1.55 ui-sans-serif,
-          system-ui,
-          -apple-system,
-          'Segoe UI',
-          sans-serif;
+        background: var(--background);
+        color: var(--foreground);
+        font-family: var(--font-sans);
       }
-      main {
-        max-width: 60rem;
+      .lf-skip {
+        position: absolute;
+        left: -9999px;
+        top: var(--space-2);
+        z-index: 10;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius);
+        background: var(--primary);
+        color: var(--primary-foreground);
+        font: 650 14px/1.3 var(--font-sans);
+        text-decoration: none;
+      }
+      .lf-skip:focus {
+        left: var(--space-6);
+      }
+      .lf-site-header,
+      .lf-site-footer {
+        font-family: var(--font-sans);
+        color: var(--foreground);
+      }
+      .lf-site-header :focus-visible,
+      .lf-site-footer :focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+      }
+      .lf-site-header {
+        background: var(--card);
+        border-bottom: var(--border-w) solid var(--border);
+      }
+      .lf-site-header__inner {
+        box-sizing: border-box;
+        max-width: 1200px;
+        min-height: 64px;
         margin: 0 auto;
-        padding: 3rem 1.25rem 2rem;
+        padding: var(--space-2) var(--space-6);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+      }
+      .lf-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        min-height: var(--target-min);
+        padding-right: 14px;
+        border-radius: var(--radius);
+        color: var(--foreground);
+        text-decoration: none;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .lf-brand__mark {
+        flex: none;
+        width: 30px;
+        height: 30px;
+        border-radius: var(--radius);
+        background: var(--primary);
+        color: var(--primary-foreground);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .lf-nav ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1);
+      }
+      .lf-nav__link {
+        box-sizing: border-box;
+        min-height: var(--target-min);
+        padding: 0 var(--space-3);
+        border-radius: var(--radius-pill);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--foreground);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      a.lf-nav__link:hover {
+        background: var(--muted);
+      }
+      .lf-nav__link[aria-current='page'] {
+        background: var(--accent);
+        color: var(--accent-foreground);
+      }
+      .lf-nav__link--soon {
+        color: var(--muted-foreground);
+        cursor: default;
+      }
+      .lf-soon {
+        padding: 1px 7px;
+        border-radius: var(--radius-pill);
+        background: var(--muted);
+        color: var(--muted-foreground);
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .lf-site-footer {
+        background: var(--background);
+        border-top: var(--border-w) solid var(--border);
+      }
+      .lf-site-footer__inner {
+        box-sizing: border-box;
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: var(--space-12) var(--space-6) var(--space-6);
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-12);
+      }
+      .lf-site-footer__about {
+        flex: 1 1 260px;
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+      }
+      .lf-site-footer__about p {
+        margin: 0;
+        max-width: 340px;
+        color: var(--muted-foreground);
+        font-size: 15px;
+        line-height: 1.5;
+      }
+      .lf-site-footer__col {
+        flex: 0 1 180px;
+      }
+      .lf-site-footer__col h2 {
+        margin: 0 0 var(--space-2);
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--muted-foreground);
+      }
+      .lf-site-footer__col ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .lf-site-footer__col a {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: var(--target-min);
+        color: var(--foreground);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 600;
+        border-radius: var(--radius-chip);
+      }
+      .lf-site-footer__col a:hover {
+        color: var(--primary);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .lf-site-footer__base {
+        box-sizing: border-box;
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: var(--space-4) var(--space-6) var(--space-6);
+        color: var(--muted-foreground);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .lf-site-footer__base p {
+        margin: 0;
+      }
+      .lf-ext {
+        flex: none;
+        width: 12px;
+        height: 12px;
+      }
+
+      /* This page. Every colour, radius, space and font comes from tokens.css. */
+      main {
+        box-sizing: border-box;
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: var(--space-12) var(--space-6);
+        font-size: var(--text-base);
+        line-height: 1.55;
+      }
+      main:focus {
+        outline: none;
       }
       h1 {
-        font-size: clamp(2rem, 5vw, 2.75rem);
-        line-height: 1.1;
-        margin: 0 0 0.5rem;
+        margin: 0;
+        font-size: var(--text-4xl);
+        font-weight: var(--font-weight-heading);
         letter-spacing: -0.02em;
+        line-height: 1.1;
       }
       h2 {
-        font-size: 1.35rem;
-        margin: 2.5rem 0 0.75rem;
+        margin: 0 0 var(--space-3);
+        font-size: var(--text-2xl);
+        font-weight: var(--font-weight-heading);
+        line-height: 1.25;
       }
       .lede {
-        font-size: 1.2rem;
-        color: var(--muted);
-        max-width: 42rem;
-        margin: 0 0 2rem;
+        margin: var(--space-3) 0 0;
+        max-width: 680px;
+        font-size: var(--text-lg);
+        line-height: 1.5;
+        color: var(--muted-foreground);
       }
-      a {
-        color: var(--accent);
-        text-underline-offset: 0.15em;
+      main a {
+        color: var(--primary);
+        text-underline-offset: 3px;
+        border-radius: var(--radius-chip);
       }
-      a:focus-visible {
-        outline: 3px solid var(--accent);
+      main a:focus-visible {
+        outline: 2px solid var(--ring);
         outline-offset: 2px;
-        border-radius: 2px;
       }
       code,
       pre {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.92em;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
       }
       code {
-        background: var(--code);
-        padding: 0.05em 0.3em;
-        border-radius: 4px;
+        background: var(--muted);
+        padding: 1px 5px;
+        border-radius: var(--radius-chip);
       }
       pre {
-        background: var(--code);
-        padding: 1rem 1.1rem;
-        border-radius: 8px;
-        overflow-x: auto;
         margin: 0;
+        padding: var(--space-4);
+        background: var(--muted);
+        border-radius: var(--radius);
+        overflow-x: auto;
+        line-height: 1.6;
       }
       pre code {
         background: none;
         padding: 0;
       }
-      .grid {
-        display: grid;
-        gap: 2rem;
-        grid-template-columns: 1fr;
+      .card {
+        background: var(--card);
+        color: var(--card-foreground);
+        border: var(--border-w) solid var(--border);
+        border-radius: var(--radius-card);
+        box-shadow: var(--shadow-card);
+        padding: var(--space-6);
       }
-      @media (min-width: 52rem) {
-        .grid {
-          grid-template-columns: 1.15fr 1fr;
+      .top {
+        display: grid;
+        gap: var(--space-6);
+        grid-template-columns: minmax(0, 1fr);
+        margin-top: var(--space-12);
+      }
+      @media (min-width: 900px) {
+        .top {
+          grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
         }
+      }
+      .top p {
+        margin: var(--space-3) 0 0;
+      }
+      .top p:first-of-type {
+        margin-top: 0;
+      }
+      .top pre + p {
+        margin-top: var(--space-3);
       }
       ul.features {
         margin: 0;
-        padding-left: 1.1rem;
+        padding-left: var(--space-5);
       }
       ul.features li {
-        margin: 0.35rem 0;
+        margin: var(--space-2) 0;
       }
       .loop {
+        margin-top: var(--space-12);
+      }
+      .loop > p {
+        margin: 0 0 var(--space-6);
+        color: var(--muted-foreground);
+        max-width: 680px;
+      }
+      .loop__body {
         display: grid;
-        gap: 1.5rem;
-        grid-template-columns: 1fr;
+        gap: var(--space-6);
+        grid-template-columns: minmax(0, 1fr);
         align-items: center;
       }
-      @media (min-width: 52rem) {
-        .loop {
-          grid-template-columns: 1.3fr 1fr;
+      @media (min-width: 900px) {
+        .loop__body {
+          grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
         }
       }
       figure {
         margin: 0;
       }
-      svg {
+      figure svg {
         width: 100%;
         height: auto;
         display: block;
       }
       .node rect {
         fill: var(--card);
-        stroke: var(--line);
+        stroke: var(--border);
         stroke-width: 1.5;
+      }
+      .node.is-red rect {
+        fill: var(--bad-soft);
+        stroke: var(--bad);
+      }
+      .node.is-green rect {
+        fill: var(--ok-soft);
+        stroke: var(--ok);
       }
       .node text {
         text-anchor: middle;
-        fill: var(--fg);
-        font-family: inherit;
+        fill: var(--foreground);
+        font-family: var(--font-sans);
       }
       .node .t1 {
         font-weight: 650;
@@ -147,75 +346,118 @@
       }
       .node .t2 {
         font-size: 13px;
-        fill: var(--muted);
+        fill: var(--muted-foreground);
+      }
+      .node.is-red .t2 {
+        fill: var(--bad);
+      }
+      .node.is-green .t2 {
+        fill: var(--ok);
       }
       .arc {
         fill: none;
-        stroke: var(--accent);
+        stroke: var(--agent);
         stroke-width: 2;
       }
       .head {
-        fill: var(--accent);
+        fill: var(--agent);
       }
       .hub {
         text-anchor: middle;
-        fill: var(--muted);
+        fill: var(--muted-foreground);
         font-size: 14px;
-        font-family: inherit;
+        font-family: var(--font-sans);
       }
       ol.steps {
         margin: 0;
-        padding-left: 1.3rem;
+        padding-left: var(--space-6);
       }
       ol.steps li {
-        margin: 0.4rem 0;
+        margin: var(--space-2) 0;
       }
       .proof {
         display: grid;
-        gap: 1rem;
-        grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-        margin: 1.5rem 0 0;
+        gap: var(--space-4);
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        margin: var(--space-6) 0 0;
         padding: 0;
         list-style: none;
       }
       .proof li {
-        background: var(--card);
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        padding: 1rem;
+        padding: var(--space-5);
       }
       .proof strong {
         display: block;
-        font-size: 1.6rem;
-        line-height: 1.2;
+        font-size: var(--text-3xl);
+        font-weight: var(--font-weight-heading);
+        line-height: 1.15;
+        color: var(--agent);
       }
       .source {
-        color: var(--muted);
-        font-size: 0.95rem;
-        margin-top: 0.75rem;
-      }
-      footer {
-        border-top: 1px solid var(--line);
-        margin-top: 3rem;
-        padding-top: 1rem;
-        color: var(--muted);
-        font-size: 0.95rem;
+        margin: var(--space-4) 0 0;
+        color: var(--muted-foreground);
+        font-size: var(--text-sm);
       }
     </style>
   </head>
   <body>
-    <main>
-      <header>
-        <h1>loopfactory</h1>
-        <p class="lede">
-          A test-driven harness for coding agents: a Claude Code plugin and a
-          CLI that make an agent prove each change, and keep only the
-          instructions that measurably help.
-        </p>
-      </header>
+    <!-- site header: start -->
+    <a class="lf-skip" href="#main">Skip to content</a>
+    <header class="lf-site-header">
+      <div class="lf-site-header__inner">
+        <a class="lf-brand" href="./" aria-label="loopfactory, home">
+          <span class="lf-brand__mark" aria-hidden="true"
+            ><svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 4a8 8 0 1 0 8 8M20 4v6h-6" /></svg
+          ></span>
+          <span>loopfactory</span>
+        </a>
+        <nav class="lf-nav" aria-label="Products">
+          <ul>
+            <li>
+              <span class="lf-nav__link lf-nav__link--soon" aria-disabled="true"
+                >Platform <span class="lf-soon">soon</span></span
+              >
+            </li>
+            <li>
+              <a
+                class="lf-nav__link"
+                href="https://github.com/Nielshen/loopfactory-kit"
+                >Kit</a
+              >
+            </li>
+            <li>
+              <a
+                class="lf-nav__link"
+                href="https://github.com/Nielshen/loopfactory-agents"
+                aria-current="page"
+                >Harness</a
+              >
+            </li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+    <!-- site header: end -->
+    <main id="main" tabindex="-1">
+      <h1>loopfactory harness</h1>
+      <p class="lede">
+        A test-driven harness for coding agents: a Claude Code plugin and a CLI
+        that make an agent prove each change, and keep only the instructions
+        that measurably help.
+      </p>
 
-      <div class="grid">
-        <section aria-labelledby="what">
+      <div class="top">
+        <section class="card" aria-labelledby="what">
           <h2 id="what">What it does</h2>
           <ul class="features">
             <li>
@@ -243,7 +485,7 @@
             <li>A new app in one command, inheriting the shared configs.</li>
           </ul>
         </section>
-        <section aria-labelledby="start">
+        <section class="card" aria-labelledby="start">
           <h2 id="start">Quickstart</h2>
           <p>In Claude Code, in your repo:</p>
           <pre><code>/plugin marketplace add Nielshen/loopfactory-agents#v0.1.0
@@ -259,13 +501,13 @@
         </section>
       </div>
 
-      <section aria-labelledby="loop">
+      <section class="loop" aria-labelledby="loop">
         <h2 id="loop">The self-improving loop</h2>
         <p>
           loopfactory was built with this loop, and a product repo runs the same
           one.
         </p>
-        <div class="loop">
+        <div class="loop__body card">
           <figure>
             <svg
               viewBox="0 0 720 380"
@@ -330,12 +572,12 @@
                 <text x="360.0" y="46.0" class="t1">A lesson</text>
                 <text x="360.0" y="65.0" class="t2">from a real failure</text>
               </g>
-              <g class="node">
+              <g class="node is-red">
                 <rect x="507.5" y="93.0" width="164" height="54" rx="10" />
                 <text x="589.5" y="116.0" class="t1">Eval case</text>
                 <text x="589.5" y="135.0" class="t2">red first</text>
               </g>
-              <g class="node">
+              <g class="node is-green">
                 <rect x="507.5" y="233.0" width="164" height="54" rx="10" />
                 <text x="589.5" y="256.0" class="t1">Shortest fix</text>
                 <text x="589.5" y="275.0" class="t2">green 3 of 3</text>
@@ -380,14 +622,14 @@
           </ol>
         </div>
         <ul class="proof">
-          <li>
+          <li class="card">
             <strong>14 of 20</strong> skills shipped after red-first evaluation.
           </li>
-          <li>
+          <li class="card">
             <strong>5 dropped</strong> because the model already passed without
             them.
           </li>
-          <li>
+          <li class="card">
             <strong>3 of 4</strong> agents shipped; the planner passed unaided,
             3 of 3.
           </li>
@@ -396,20 +638,139 @@
           Every case runs 3 times per arm on a pinned model; the records are in
           the repo's <code>evals/history.jsonl</code> and its
           <a
-            href="https://github.com/Nielshen/loopfactory-agents/tree/main/docs/spikes"
+            href="https://github.com/Nielshen/loopfactory-agents/tree/HEAD/docs/spikes"
             >baseline write-ups</a
           >.
         </p>
       </section>
-
-      <footer>
-        <p>
-          Made by
-          <a href="https://www.linkedin.com/in/niels-hensler" rel="author"
-            >Niels Hensler</a
-          >. Apache License 2.0.
-        </p>
-      </footer>
     </main>
+    <!-- site footer: start -->
+    <footer class="lf-site-footer">
+      <div class="lf-site-footer__inner">
+        <div class="lf-site-footer__about">
+          <a class="lf-brand" href="./" aria-label="loopfactory, home">
+            <span class="lf-brand__mark" aria-hidden="true"
+              ><svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 4a8 8 0 1 0 8 8M20 4v6h-6" /></svg
+            ></span>
+            <span>loopfactory</span>
+          </a>
+          <p>Agents do the work. People decide.</p>
+        </div>
+        <nav class="lf-site-footer__col" aria-labelledby="lf-foot-kit">
+          <h2 id="lf-foot-kit">Kit</h2>
+          <ul>
+            <li>
+              <a href="https://github.com/Nielshen/loopfactory-kit"
+                >GitHub
+                <svg
+                  class="lf-ext"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 17 17 7M8 7h9v9" /></svg
+              ></a>
+            </li>
+            <li>
+              <a
+                href="https://github.com/Nielshen/loopfactory-kit/blob/HEAD/LICENSE.md"
+                >Licence (FSL-1.1-ALv2)
+                <svg
+                  class="lf-ext"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 17 17 7M8 7h9v9" /></svg
+              ></a>
+            </li>
+          </ul>
+        </nav>
+        <nav class="lf-site-footer__col" aria-labelledby="lf-foot-harness">
+          <h2 id="lf-foot-harness">Harness</h2>
+          <ul>
+            <li>
+              <a href="https://github.com/Nielshen/loopfactory-agents"
+                >GitHub
+                <svg
+                  class="lf-ext"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 17 17 7M8 7h9v9" /></svg
+              ></a>
+            </li>
+            <li>
+              <a
+                href="https://github.com/Nielshen/loopfactory-agents/blob/HEAD/LICENSE"
+                >Licence (Apache-2.0)
+                <svg
+                  class="lf-ext"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 17 17 7M8 7h9v9" /></svg
+              ></a>
+            </li>
+          </ul>
+        </nav>
+        <nav class="lf-site-footer__col" aria-labelledby="lf-foot-author">
+          <h2 id="lf-foot-author">Author</h2>
+          <ul>
+            <li>
+              <a href="https://www.linkedin.com/in/niels-hensler" rel="author"
+                >Niels Hensler (LinkedIn)
+                <svg
+                  class="lf-ext"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 17 17 7M8 7h9v9" /></svg
+              ></a>
+            </li>
+          </ul>
+        </nav>
+      </div>
+      <div class="lf-site-footer__base">
+        <p>
+          &copy; 2026 Nielshen. Each repository is published under its own
+          licence.
+        </p>
+      </div>
+    </footer>
+    <!-- site footer: end -->
   </body>
 </html>
