@@ -1,0 +1,19 @@
+tasks:
+  - id: T1
+    goal: Order
+    files: [a.ts]
+    depends_on: [T3]
+    interface: "a()"
+    covers: [AC-1]
+  - id: T2
+    goal: Reorder
+    files: [b.ts]
+    depends_on: [T1]
+    interface: "b()"
+    covers: [AC-2]
+  - id: T3
+    goal: Restart
+    files: [c.ts]
+    depends_on: [T2]
+    interface: "c()"
+    covers: [AC-3]

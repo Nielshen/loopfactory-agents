@@ -1,0 +1,5 @@
+name: planner-parallel-tasks
+tags: [agent:planner, lesson:serial-plan]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Bash, Write, Skill, Agent]
+timeout_seconds: 600

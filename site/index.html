@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="loopfactory: a test-driven harness for coding agents, shipped as a Claude Code plugin and a CLI."
+    />
+    <title>loopfactory: a test-driven harness for coding agents</title>
+    <style>
+      :root {
+        --bg: #f7f6f2;
+        --fg: #1d1d1b;
+        --muted: #5a5a55;
+        --line: #d9d6cc;
+        --card: #ffffff;
+        --accent: #0b6e4f;
+        --code: #ecebe4;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #141513;
+          --fg: #ecebe6;
+          --muted: #a6a59d;
+          --line: #34352f;
+          --card: #1d1e1b;
+          --accent: #5fd4a6;
+          --code: #24251f;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          1.0625rem/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+      }
+      main {
+        max-width: 60rem;
+        margin: 0 auto;
+        padding: 3rem 1.25rem 2rem;
+      }
+      h1 {
+        font-size: clamp(2rem, 5vw, 2.75rem);
+        line-height: 1.1;
+        margin: 0 0 0.5rem;
+        letter-spacing: -0.02em;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 2.5rem 0 0.75rem;
+      }
+      .lede {
+        font-size: 1.2rem;
+        color: var(--muted);
+        max-width: 42rem;
+        margin: 0 0 2rem;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.15em;
+      }
+      a:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+        border-radius: 2px;
+      }
+      code,
+      pre {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.92em;
+      }
+      code {
+        background: var(--code);
+        padding: 0.05em 0.3em;
+        border-radius: 4px;
+      }
+      pre {
+        background: var(--code);
+        padding: 1rem 1.1rem;
+        border-radius: 8px;
+        overflow-x: auto;
+        margin: 0;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      .grid {
+        display: grid;
+        gap: 2rem;
+        grid-template-columns: 1fr;
+      }
+      @media (min-width: 52rem) {
+        .grid {
+          grid-template-columns: 1.15fr 1fr;
+        }
+      }
+      ul.features {
+        margin: 0;
+        padding-left: 1.1rem;
+      }
+      ul.features li {
+        margin: 0.35rem 0;
+      }
+      .loop {
+        display: grid;
+        gap: 1.5rem;
+        grid-template-columns: 1fr;
+        align-items: center;
+      }
+      @media (min-width: 52rem) {
+        .loop {
+          grid-template-columns: 1.3fr 1fr;
+        }
+      }
+      figure {
+        margin: 0;
+      }
+      svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .node rect {
+        fill: var(--card);
+        stroke: var(--line);
+        stroke-width: 1.5;
+      }
+      .node text {
+        text-anchor: middle;
+        fill: var(--fg);
+        font-family: inherit;
+      }
+      .node .t1 {
+        font-weight: 650;
+        font-size: 15px;
+      }
+      .node .t2 {
+        font-size: 13px;
+        fill: var(--muted);
+      }
+      .arc {
+        fill: none;
+        stroke: var(--accent);
+        stroke-width: 2;
+      }
+      .head {
+        fill: var(--accent);
+      }
+      .hub {
+        text-anchor: middle;
+        fill: var(--muted);
+        font-size: 14px;
+        font-family: inherit;
+      }
+      ol.steps {
+        margin: 0;
+        padding-left: 1.3rem;
+      }
+      ol.steps li {
+        margin: 0.4rem 0;
+      }
+      .proof {
+        display: grid;
+        gap: 1rem;
+        grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+        margin: 1.5rem 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .proof li {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 1rem;
+      }
+      .proof strong {
+        display: block;
+        font-size: 1.6rem;
+        line-height: 1.2;
+      }
+      .source {
+        color: var(--muted);
+        font-size: 0.95rem;
+        margin-top: 0.75rem;
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        margin-top: 3rem;
+        padding-top: 1rem;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>loopfactory</h1>
+        <p class="lede">
+          A test-driven harness for coding agents: a Claude Code plugin and a
+          CLI that make an agent prove each change, and keep only the
+          instructions that measurably help.
+        </p>
+      </header>
+
+      <div class="grid">
+        <section aria-labelledby="what">
+          <h2 id="what">What it does</h2>
+          <ul class="features">
+            <li>
+              One <code>check</code> for lint, types, tests, docs, secrets and
+              pins, the same locally and in CI.
+            </li>
+            <li>
+              A test-driven loop: a test must fail for the right reason before
+              the fix lands.
+            </li>
+            <li>
+              Evals as TDD for prompts: every skill and agent has a case, red
+              without it and green with it, plus ablation.
+            </li>
+            <li>
+              A lean <code>unslop</code> cycle that removes what the model no
+              longer needs.
+            </li>
+            <li>
+              Planning into parallel tasks and stacks of small pull requests.
+            </li>
+            <li>
+              Review of foreign pull requests in a sandbox without credentials.
+            </li>
+            <li>A new app in one command, inheriting the shared configs.</li>
+          </ul>
+        </section>
+        <section aria-labelledby="start">
+          <h2 id="start">Quickstart</h2>
+          <p>In Claude Code, in your repo:</p>
+          <pre><code>/plugin marketplace add Nielshen/loopfactory-agents#v0.1.0
+/plugin install loopfactory@loopfactory
+/loopfactory:setup</code></pre>
+          <p>
+            Needs <a href="https://bun.sh">Bun</a> on the <code>PATH</code>.
+            Source, docs and license (Apache 2.0):
+            <a href="https://github.com/Nielshen/loopfactory-agents"
+              >github.com/Nielshen/loopfactory-agents</a
+            >.
+          </p>
+        </section>
+      </div>
+
+      <section aria-labelledby="loop">
+        <h2 id="loop">The self-improving loop</h2>
+        <p>
+          loopfactory was built with this loop, and a product repo runs the same
+          one.
+        </p>
+        <div class="loop">
+          <figure>
+            <svg
+              viewBox="0 0 720 380"
+              role="img"
+              aria-labelledby="loop-title loop-desc"
+            >
+              <title id="loop-title">The self-improving loop</title>
+              <desc id="loop-desc">
+                Six steps in a circle: a lesson from a real failure, an eval
+                case that is red first, the shortest fix that is green 3 of 3,
+                ablation with and without the plugin, unslop removing what is
+                not needed, and on a new model a rerun of the suite, which leads
+                back to new lessons.
+              </desc>
+              <defs>
+                <marker
+                  id="head"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto-start-reverse"
+                >
+                  <path class="head" d="M0 0 L10 5 L0 10 z" />
+                </marker>
+              </defs>
+              <text x="360" y="186" class="hub">every rule</text>
+              <text x="360" y="206" class="hub">earns its place</text>
+              <path
+                class="arc"
+                d="M437.5 56.1 L444.6 57.3 L451.7 58.7 L458.7 60.1 L465.7 61.6 L472.5 63.2 L479.3 65.0 L485.9 66.8 L492.5 68.8 L499.0 70.8 L505.3 72.9 L511.5 75.1 L517.6 77.5 L523.6 79.9 L529.5 82.4 L535.2 84.9 L540.7 87.6"
+                marker-end="url(#head)"
+              />
+              <path
+                class="arc"
+                d="M618.2 158.5 L619.8 162.4 L621.2 166.3 L622.3 170.2 L623.3 174.2 L624.0 178.1 L624.6 182.1 L624.9 186.0 L625.0 190.0 L624.9 194.0 L624.6 197.9 L624.0 201.9 L623.3 205.8 L622.3 209.8 L621.2 213.7 L619.8 217.6 L618.2 221.5"
+                marker-end="url(#head)"
+              />
+              <path
+                class="arc"
+                d="M540.7 292.4 L535.2 295.1 L529.5 297.6 L523.6 300.1 L517.6 302.5 L511.5 304.9 L505.3 307.1 L499.0 309.2 L492.5 311.2 L485.9 313.2 L479.3 315.0 L472.5 316.8 L465.7 318.4 L458.7 319.9 L451.7 321.3 L444.6 322.7 L437.5 323.9"
+                marker-end="url(#head)"
+              />
+              <path
+                class="arc"
+                d="M282.5 323.9 L275.4 322.7 L268.3 321.3 L261.3 319.9 L254.3 318.4 L247.5 316.8 L240.7 315.0 L234.1 313.2 L227.5 311.2 L221.0 309.2 L214.7 307.1 L208.5 304.9 L202.4 302.5 L196.4 300.1 L190.5 297.6 L184.8 295.1 L179.3 292.4"
+                marker-end="url(#head)"
+              />
+              <path
+                class="arc"
+                d="M101.8 221.5 L100.2 217.6 L98.8 213.7 L97.7 209.8 L96.7 205.8 L96.0 201.9 L95.4 197.9 L95.1 194.0 L95.0 190.0 L95.1 186.0 L95.4 182.1 L96.0 178.1 L96.7 174.2 L97.7 170.2 L98.8 166.3 L100.2 162.4 L101.8 158.5"
+                marker-end="url(#head)"
+              />
+              <path
+                class="arc"
+                d="M179.3 87.6 L184.8 84.9 L190.5 82.4 L196.4 79.9 L202.4 77.5 L208.5 75.1 L214.7 72.9 L221.0 70.8 L227.5 68.8 L234.1 66.8 L240.7 65.0 L247.5 63.2 L254.3 61.6 L261.3 60.1 L268.3 58.7 L275.4 57.3 L282.5 56.1"
+                marker-end="url(#head)"
+              />
+              <g class="node">
+                <rect x="278.0" y="23.0" width="164" height="54" rx="10" />
+                <text x="360.0" y="46.0" class="t1">A lesson</text>
+                <text x="360.0" y="65.0" class="t2">from a real failure</text>
+              </g>
+              <g class="node">
+                <rect x="507.5" y="93.0" width="164" height="54" rx="10" />
+                <text x="589.5" y="116.0" class="t1">Eval case</text>
+                <text x="589.5" y="135.0" class="t2">red first</text>
+              </g>
+              <g class="node">
+                <rect x="507.5" y="233.0" width="164" height="54" rx="10" />
+                <text x="589.5" y="256.0" class="t1">Shortest fix</text>
+                <text x="589.5" y="275.0" class="t2">green 3 of 3</text>
+              </g>
+              <g class="node">
+                <rect x="278.0" y="303.0" width="164" height="54" rx="10" />
+                <text x="360.0" y="326.0" class="t1">Ablation</text>
+                <text x="360.0" y="345.0" class="t2">with vs. without</text>
+              </g>
+              <g class="node">
+                <rect x="48.5" y="233.0" width="164" height="54" rx="10" />
+                <text x="130.5" y="256.0" class="t1">unslop</text>
+                <text x="130.5" y="275.0" class="t2">
+                  drops what is unneeded
+                </text>
+              </g>
+              <g class="node">
+                <rect x="48.5" y="93.0" width="164" height="54" rx="10" />
+                <text x="130.5" y="116.0" class="t1">New model?</text>
+                <text x="130.5" y="135.0" class="t2">rerun the suite</text>
+              </g>
+            </svg>
+          </figure>
+          <ol class="steps">
+            <li>A lesson starts from a real failure, never from a guess.</li>
+            <li>It becomes an eval case that fails first.</li>
+            <li>
+              The shortest text or check that turns it green 3 of 3 ships
+              (prompt TDD).
+            </li>
+            <li>Ablation runs each case with and without the plugin.</li>
+            <li>
+              <code>unslop</code> proposes removing what went unused for 30 days
+              or showed Δ ≤ 0 in ablation, and mines sessions for repeated
+              corrections.
+            </li>
+            <li>
+              New model?
+              <code>loopfactory unslop --model &lt;id&gt;</code> reruns the
+              suite.
+            </li>
+          </ol>
+        </div>
+        <ul class="proof">
+          <li>
+            <strong>14 of 20</strong> skills shipped after red-first evaluation.
+          </li>
+          <li>
+            <strong>5 dropped</strong> because the model already passed without
+            them.
+          </li>
+          <li>
+            <strong>3 of 4</strong> agents shipped; the planner passed unaided,
+            3 of 3.
+          </li>
+        </ul>
+        <p class="source">
+          Every case runs 3 times per arm on a pinned model; the records are in
+          the repo's <code>evals/history.jsonl</code> and its
+          <a
+            href="https://github.com/Nielshen/loopfactory-agents/tree/main/docs/spikes"
+            >baseline write-ups</a
+          >.
+        </p>
+      </section>
+
+      <footer>
+        <p>
+          Made by
+          <a href="https://www.linkedin.com/in/niels-hensler" rel="author"
+            >Niels Hensler</a
+          >. Apache License 2.0.
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>

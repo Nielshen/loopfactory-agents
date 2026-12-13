@@ -1,0 +1,266 @@
+/**
+ * Shapes as compositions (docs/plan/inheritance.md, section 5), imported by a
+ * product's `harness.config.ts` as `@nielshen/loopfactory/shape`:
+ *
+ *   export default defineConfig({
+ *     product: { summary, domain, dataBoundary, owner },
+ *     projects: [project('client', shape('bun-web'))],
+ *   });
+ *
+ * A shape is the repo base (`shapes/base/`) plus one composition of project
+ * pieces (`shapes/<name>/project/`, placed at the project's path) and, in a
+ * repo of its own, repo pieces (`shapes/<name>/repo/`). `defineConfig` checks
+ * the product block and the projects and fills in what the shape implies,
+ * such as the acceptance entry of a web project, so the file holds only
+ * what differs. The result is the plain object every reader of the file
+ * takes (src/harness-config.ts).
+ */
+import { join } from 'node:path';
+import { isRecord } from './check/shared.ts';
+
+const NAME = /^[a-z][a-z0-9-]*$/;
+/** `.` or a relative path of lowercase segments, never `..`. */
+const PROJECT_PATH = /^(?:\.|(?!\.)[a-z0-9._-]+(?:\/(?!\.)[a-z0-9._-]+)*)$/;
+/** Line and paragraph separators beside the ASCII control characters. */
+const SEPARATORS = new Set([0x20_28, 0x20_29]);
+const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9._-]+)?$/;
+
+/**
+ * The shapes: CI input, TypeScript base, acceptance adapter and the files a
+ * tool loads from outside (knip's entry points), per project.
+ */
+const SHAPES = {
+  'bun-web': {
+    toolchain: 'bun',
+    tsconfigLib: ['esnext', 'dom'],
+    ci: { bunVersionFile: 'package.json' },
+    entries: ['src/server.ts', 'src/main.ts'],
+    acceptance: (path: string) => ({
+      adapter: 'web',
+      url: 'http://127.0.0.1:{port}/',
+      start: ['bun', join(path, 'src/server.ts')],
+      ready: '#app[data-ready]',
+    }),
+  },
+} satisfies Record<string, ShapeDefinition>;
+
+/** The repo-level files a tool loads from outside, beside the projects' own. */
+const REPO_ENTRIES = ['*.config.ts', 'acceptance/*.spec.ts'];
+
+/** The whole config of a product repo, checked, with the shape's defaults filled in. */
+export function defineConfig<Config extends ConfigInput>(
+  config: Config,
+): Config & DefinedConfig {
+  const product = parseProduct(config.product);
+  if (product === undefined)
+    throw new Error(
+      'harness.config.ts: product must be { summary, domain, dataBoundary, owner, neverHost? }',
+    );
+  const projects = config.projects ?? [];
+  checkProjects(projects);
+  return {
+    ...config,
+    product,
+    projects,
+    acceptance: withShapeAcceptance(config.acceptance, projects),
+  };
+}
+
+/** One project of the product: its name, its shape and its directory (default the root). */
+export function project(
+  name: string,
+  shaped: ShapeRef,
+  options: ProjectOptions = {},
+): ShapedProject {
+  if (!NAME.test(name))
+    throw new Error(`project name "${name}" must be lowercase, e.g. client`);
+  return {
+    name,
+    shape: shaped.name,
+    path: projectPath(options.path ?? '.'),
+    stages: { ...options.stages },
+  };
+}
+
+/** A shape by name; throws for an unknown one. */
+export function shape(name: string): ShapeRef {
+  if (!isShapeName(name))
+    throw new Error(
+      `unknown shape "${name}"; known: ${Object.keys(SHAPES).join(', ')}`,
+    );
+  return { name };
+}
+
+/** The entry points of knip for a defined config: the repo's and each project's. */
+export function entryPoints(config: unknown): string[] {
+  const projects = isRecord(config) ? config.projects : undefined;
+  const shaped = Array.isArray(projects)
+    ? projects.filter(isShapedProject)
+    : [];
+  return [
+    ...REPO_ENTRIES,
+    ...shaped.flatMap((entry) =>
+      shapeDefinition(entry.shape).entries.map((file) =>
+        entry.path === '.' ? file : `${entry.path}/${file}`,
+      ),
+    ),
+  ];
+}
+
+/** The product block of a config, checked; undefined when it is missing or malformed. */
+export function parseProduct(value: unknown): Product | undefined {
+  if (!isRecord(value)) return undefined;
+  const { summary, domain, dataBoundary, owner, neverHost } = value;
+  if (
+    !isText(summary) ||
+    !isText(domain) ||
+    !isText(dataBoundary) ||
+    !isText(owner) ||
+    !OWNER.test(owner) ||
+    (neverHost !== undefined && typeof neverHost !== 'boolean')
+  )
+    return undefined;
+  return {
+    summary,
+    domain,
+    dataBoundary,
+    owner,
+    ...(neverHost === undefined ? {} : { neverHost }),
+  };
+}
+
+/** The projects of a config that name a shape. */
+export function shapedProjects(config: unknown): ShapedProject[] {
+  const projects = isRecord(config) ? config.projects : undefined;
+  return Array.isArray(projects) ? projects.filter(isShapedProject) : [];
+}
+
+function checkProjects(projects: readonly ProjectInput[]): void {
+  const names = new Set<string>();
+  const paths = new Set<string>();
+  for (const entry of projects) {
+    if (names.has(entry.name) || paths.has(entry.path))
+      throw new Error(
+        `harness.config.ts: project ${entry.name} at ${entry.path} is listed twice`,
+      );
+    names.add(entry.name);
+    paths.add(entry.path);
+  }
+}
+
+/** The acceptance section with an entry for every project whose shape has an adapter. */
+function withShapeAcceptance(
+  acceptance: unknown,
+  projects: readonly ProjectInput[],
+): Record<string, unknown> {
+  const given = isRecord(acceptance) ? acceptance : {};
+  const own = isRecord(given.projects) ? given.projects : {};
+  const derived = Object.fromEntries(
+    projects
+      .filter(isShapedProject)
+      .map((entry) => [
+        entry.name,
+        shapeDefinition(entry.shape).acceptance(entry.path),
+      ]),
+  );
+  return { ...given, projects: { ...derived, ...own } };
+}
+
+/** The definition of a known shape. */
+export function shapeDefinition(name: ShapeName): ShapeDefinition {
+  return SHAPES[name];
+}
+
+function isShapedProject(value: unknown): value is ShapedProject {
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    typeof value.path === 'string' &&
+    typeof value.shape === 'string' &&
+    isShapeName(value.shape)
+  );
+}
+
+export function isShapeName(name: string): name is ShapeName {
+  return Object.hasOwn(SHAPES, name);
+}
+
+function projectPath(path: string): string {
+  if (!PROJECT_PATH.test(path))
+    throw new Error(
+      `project path "${path}" must be . or a relative path of lowercase segments, e.g. apps/status`,
+    );
+  return path;
+}
+
+/** Non-empty text on one line: it goes into Markdown, TypeScript and CODEOWNERS. */
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && !hasControl(value);
+}
+
+function hasControl(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f || SEPARATORS.has(code)) return true;
+  }
+  return false;
+}
+
+export interface ShapeRef {
+  readonly name: ShapeName;
+}
+
+export interface ShapeDefinition {
+  /** The package manager the shape installs with; a host must use the same. */
+  readonly toolchain: string;
+  readonly tsconfigLib: readonly string[];
+  readonly ci: { readonly bunVersionFile: string };
+  /** Project-relative files a tool loads from outside. */
+  readonly entries: readonly string[];
+  /** The acceptance entry of a project at `path`. */
+  readonly acceptance: (path: string) => Record<string, unknown>;
+}
+
+export interface ProjectOptions {
+  /** Repo-relative directory; default `.`. */
+  readonly path?: string;
+  /** Extra stages run in the project directory when it changed. */
+  readonly stages?: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface ShapedProject extends ProjectInput {
+  readonly shape: ShapeName;
+}
+
+interface ConfigInput {
+  readonly product: Product;
+  readonly projects?: readonly ProjectInput[];
+  readonly acceptance?: unknown;
+}
+
+interface DefinedConfig {
+  readonly product: Product;
+  readonly projects: readonly ProjectInput[];
+  readonly acceptance: Record<string, unknown>;
+}
+
+/** The product block (docs/plan/placement.md, section 6.2), written once by `new-app` or `setup`. */
+export interface Product {
+  readonly summary: string;
+  readonly domain: string;
+  /** Who may see the data the product holds, e.g. `public` or `personal`. */
+  readonly dataBoundary: string;
+  /** The GitHub login or `org/team` that owns the code (`CODEOWNERS`). */
+  readonly owner: string;
+  /** A repo that may never host another product's project. */
+  readonly neverHost?: boolean;
+}
+
+interface ProjectInput {
+  readonly name: string;
+  readonly shape?: ShapeName;
+  readonly path: string;
+  readonly stages: Readonly<Record<string, readonly string[]>>;
+}
+
+export type ShapeName = keyof typeof SHAPES;

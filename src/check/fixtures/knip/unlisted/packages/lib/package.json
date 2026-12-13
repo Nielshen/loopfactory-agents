@@ -1,0 +1,6 @@
+{
+  "name": "lib",
+  "private": true,
+  "type": "module",
+  "dependencies": { "yaml": "2.8.1" }
+}

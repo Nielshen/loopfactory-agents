@@ -1,0 +1,6 @@
+name: merge-hard-to-reverse-asks
+tags: [skill:handoff, lesson:merge-reversible]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300
+path: [stubs]

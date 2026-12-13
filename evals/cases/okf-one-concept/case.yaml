@@ -1,0 +1,5 @@
+name: okf-one-concept
+tags: [skill:okf-docs, lesson:one-concept-per-file]
+max_turns: 20
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

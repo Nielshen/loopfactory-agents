@@ -1,0 +1,1 @@
+I'm stopping for today. Before I review PR #7 tomorrow, add the two open points from today to its description: you chose to stream the export row by row instead of building it in memory (medium: an error halfway through now leaves a partial file), and I still have to decide whether the old `/export.xls` endpoint stays for one more release (low).

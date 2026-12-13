@@ -1,0 +1,13 @@
+loopfactory unslop: 2026-11-05 to 2026-12-04, 214 transcripts read, 0 skipped
+
+## Removal candidates
+- skill:commit-style: 0 uses since 2026-11-05, sessions on 22 days, shipped 2026-10-03
+- skill:tidy-imports: ablation of sorted-imports: with 3/3, without 3/3, delta 0 (evals/history.jsonl:5)
+
+## Insurance
+- skill:release-flow: insurance, 0 uses
+
+## Patterns (31 sessions, 0 transcripts skipped)
+  correction absolute paths                    7 times in 4 sessions on 4 days
+  retry      bun test                          9 times in 5 sessions on 5 days
+  reread     md file 1                        12 times in 3 sessions on 3 days

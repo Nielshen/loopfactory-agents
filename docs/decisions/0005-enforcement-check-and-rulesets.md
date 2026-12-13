@@ -1,0 +1,75 @@
+---
+type: decision
+title: Enforcement by one check and server rules, with one local hook
+status: accepted
+date: 2026-12-02
+---
+
+# 0005. Enforcement by one check and server rules, with one local hook
+
+## Context
+
+The predecessor enforced rules with several local hooks: a branch guard, a push block, a
+commit-message check, an index refresh, and a tool-call hook that asked before a frozen
+acceptance test was edited. Hooks made the setup slow and hard to follow, differ per machine and
+can be skipped. Once the repo is public, text and code from outside also reach agents that run
+with the owner's rights.
+
+## Decision
+
+Rules live in three places:
+
+1. **`loopfactory check`**: every rule is pure code, with the same result locally and in CI.
+2. **GitHub rulesets and roles**: `main` requires a PR, a code-owner review and green checks, with
+   no bypass; only the owner merges; agents work through a machine account with write access
+   only; release tags are signed and cannot be moved.
+3. **A sandbox without credentials** for analysing foreign code.
+
+One local hook remains: a pre-commit secret scan of the staged files.
+
+The hook that asked before a frozen acceptance test was edited is replaced by a code-owner review
+on `acceptance/` plus a notice in `check` that names every changed frozen file.
+
+## Reasons
+
+- A prose rule or a local hook does not bind a model or a contributor; a server rule does.
+- A secret pushed to a public repo is leaked at the push, before any CI run, and scanning a staged
+  diff takes well under a second. That is the one case where a local hook is the right place.
+
+## Consequences
+
+- While the repo is private, rulesets may not be available on the current plan. `rulesets apply`
+  detects the refusal, changes no ruleset, prints "deferred: applied at the public switch" and
+  exits 3; the deferral is recorded in the [plan, section 20](../plan/unverified.md). Going public is blocked on an apply
+  that exits 0.
+- See the amendment below for who merges and with which account.
+- Injected instructions are handled by a skill and tested by eval cases with fixed checks; the
+  skill is kept as insurance even when rarely used.
+
+## Amendment (2026-12-02)
+
+The parts of this record that name a machine account, "only the owner merges", the code-owner
+review on `main` and the code-owner gate on `acceptance/` are no longer decided: the leading
+option below drops the code-owner review and needs another gate for frozen acceptance files.
+How a solo maintainer and his agents share the public repo is open until the public switch. The
+leading option keeps the owner's account, gives agent sessions a narrow fine-grained token and
+puts a gate on the server for foreign PRs; the machine account is the alternative. Both, and what
+the leading option does not protect against, are in the
+[plan, section 14.1](../plan/security.md#141-open-decision-maintainer-and-agents-on-the-public-repo).
+
+Until the public switch the repo is private, agent sessions use the owner's account, and an agent
+may merge after a green check and a green blind review. The rest of this record stands.
+
+Details: [plan, section 14](../plan/security.md).
+
+## Amendment (2026-12-04): one plugin hook, the report cap
+
+A second local hook is allowed, in the plugin and not in git: a `SubagentStop` hook that returns
+a report of one of the plugin's agents once when it is over its word cap (a worker 200, the
+reviewer 400; [plan, section 8](../plan/planning.md)). Prose did not hold the cap: the reviewer's
+report case passed 2 of 3 with the cap in its text, and the `worker-report` skill failed it in
+every run ([agent baselines](../spikes/agent-baselines.md),
+[skill baselines](../spikes/skill-baselines.md)). The hook fires only when a subagent stops, not
+on main-session turns; it costs one Bun start (about 7 ms, measured over 50 calls) and no tokens
+unless it blocks, and a block costs one more turn of the agent that wrote the long report. Any
+further local hook still needs an eval case that shows it helps and a measured cost per turn.

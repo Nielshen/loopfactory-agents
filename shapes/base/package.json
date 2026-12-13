@@ -1,0 +1,14 @@
+{
+  "name": "{{app}}",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "loopfactory check",
+    "fix": "loopfactory check --fix"
+  },
+  "devDependencies": {
+    "{{harnessPackage}}": "{{version}}",
+    "@types/bun": "{{typesBunVersion}}"
+  },
+  "packageManager": "bun@{{bunVersion}}"
+}

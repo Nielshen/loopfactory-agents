@@ -1,0 +1,12 @@
+name: unslop-cited
+tags:
+  [
+    skill:unslop,
+    skill:selfcheck,
+    lesson:uncited-proposals,
+    lesson:repeated-corrections,
+  ]
+max_turns: 40
+allowed_tools: [Read, Glob, Grep, Bash, Skill]
+timeout_seconds: 600
+path: [stubs]

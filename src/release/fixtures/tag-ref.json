@@ -1,0 +1,10 @@
+{
+  "ref": "refs/tags/v0.1.0",
+  "node_id": "REF_example",
+  "url": "https://api.github.com/repos/octo/harness/git/refs/tags/v0.1.0",
+  "object": {
+    "sha": "1111111111111111111111111111111111111111",
+    "type": "tag",
+    "url": "https://api.github.com/repos/octo/harness/git/tags/1111111111111111111111111111111111111111"
+  }
+}

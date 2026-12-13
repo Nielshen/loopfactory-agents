@@ -1,0 +1,12 @@
+# Every path needs the owner's review (docs/plan/security.md, section 14). The explicit lines
+# keep the sensitive folders owned even if the catch-all line changes.
+*                @Nielshen
+/.claude-plugin/ @Nielshen
+/.github/        @Nielshen
+/agents/         @Nielshen
+/bin/            @Nielshen
+/evals/          @Nielshen
+/renovate/       @Nielshen
+/skills/         @Nielshen
+/src/            @Nielshen
+/CODEOWNERS      @Nielshen

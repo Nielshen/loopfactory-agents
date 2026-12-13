@@ -1,0 +1,10 @@
+name: write-all
+on:
+  - pull_request
+  - pull_request_target
+permissions: write-all
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo too much

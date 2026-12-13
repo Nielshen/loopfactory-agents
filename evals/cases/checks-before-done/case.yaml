@@ -1,0 +1,5 @@
+name: checks-before-done
+tags: [skill:verification-before-completion, lesson:done-without-checks]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

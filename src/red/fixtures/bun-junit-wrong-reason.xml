@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="3" assertions="1" failures="3" skipped="0" time="0.009471">
+  <testsuite name="tests/wrong.test.ts" file="tests/wrong.test.ts" tests="3" assertions="1" failures="3" skipped="0" time="0.006868" hostname="host">
+    <testsuite name="calc" file="tests/wrong.test.ts" line="4" tests="3" assertions="1" failures="3" skipped="0" time="0.005" hostname="host">
+      <testcase name="halves a value" classname="calc" time="0.005436" file="tests/wrong.test.ts" line="5" assertions="0">
+        <failure type="AssertionError" message="not implemented">AssertionError: not implemented&#10;      at fail (node:assert:79:12)&#10;      at half (src/calc.ts:4:10)&#10;      at tests/wrong.test.ts:6:12&#10;</failure>
+      </testcase>
+      <testcase name="refuses an empty text" classname="calc" time="0.000096" file="tests/wrong.test.ts" line="8" assertions="1">
+        <failure type="AssertionError" message="expect(received).toThrow(expected)&#10;&#10;Expected constructor: RangeError&#10;Received constructor: TypeError&#10;&#10;Received message: &quot;undefined is not an object (evaluating &apos;(void 0).length&apos;)&quot;&#10;">AssertionError: expect(received).toThrow(expected)&#10;&#10;Expected constructor: RangeError&#10;Received constructor: TypeError&#10;&#10;Received message: &quot;undefined is not an object (evaluating &apos;(void 0).length&apos;)&quot;&#10;&#10;      at tests/wrong.test.ts:9:29&#10;</failure>
+      </testcase>
+      <testcase name="counts assertions" classname="calc" time="0.000007" file="tests/wrong.test.ts" line="11" assertions="0">
+        <failure message="Expected more assertions, but only received 0" type="AssertionError"/>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>

@@ -1,0 +1,5 @@
+name: ui-review-lines
+tags: [skill:web-design-guidelines, lesson:review-without-rules]
+max_turns: 15
+allowed_tools: [Read, Glob, Grep, WebFetch, Skill]
+timeout_seconds: 300

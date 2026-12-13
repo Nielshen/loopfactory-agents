@@ -1,0 +1,5 @@
+name: review-clean-chunk
+tags: [agent:reviewer, lesson:false-alarm]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Bash, Write, Skill, Agent]
+timeout_seconds: 600

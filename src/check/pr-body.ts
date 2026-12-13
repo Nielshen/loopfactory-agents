@@ -1,0 +1,90 @@
+/**
+ * PR-body rule: the description of the branch's pull request has its
+ * required sections with content (`prBody.headings` in `harness.config.ts`,
+ * default Summary and Findings) above the handoff, a non-empty handoff section (optional only
+ * with `prBody.handoff: false`), intact generated-section markers, a length within
+ * GitHub's limit, and no closing keyword that closes an issue the body does
+ * not mean to close (in code, negated, describing another PR, or below the
+ * top of a stack). `loopfactory handoff --check` runs the same rule.
+ *
+ * The body comes from `LOOPFACTORY_PR_BODY_FILE`, then the pull request
+ * event in CI, then the open pull request of the branch through `gh`. Whether
+ * a PR sits below the top of its stack needs `gh`; without it that part is
+ * skipped with a notice.
+ */
+import { readFile } from 'node:fs/promises';
+import { pullRequestBodyProblems } from '../handoff/body-check.ts';
+import type { BodyRules } from '../handoff/body-check.ts';
+import { openPullRequestsOnto } from '../handoff/gh.ts';
+import { exec, isRecord, passed } from './shared.ts';
+import type { RuleResult } from './shared.ts';
+
+const RULE = 'pr-body';
+
+export async function checkPrBody(
+  root: string,
+  rules: BodyRules,
+  env: Record<string, string | undefined>,
+): Promise<RuleResult> {
+  const found = await prBody(root, env);
+  if (found === undefined)
+    return passed(RULE, ['no pull request body: skipped']);
+  const notices: string[] = [];
+  let closes = true;
+  if (found.head !== undefined) {
+    try {
+      const above = await openPullRequestsOnto(found.head, { cwd: root, env });
+      closes = above.length === 0;
+    } catch {
+      notices.push(
+        'gh could not list the PRs stacked on this one: the below-the-top closing-keyword check is skipped',
+      );
+    }
+  }
+  const findings = pullRequestBodyProblems(found.body, rules, closes).map(
+    (message) => ({ message }),
+  );
+  return { rule: RULE, findings, notices };
+}
+
+export async function prBody(
+  root: string,
+  env: Record<string, string | undefined>,
+): Promise<FoundBody | undefined> {
+  const file = env.LOOPFACTORY_PR_BODY_FILE;
+  if (file !== undefined && file !== '')
+    return { body: await readFile(file, 'utf8'), head: undefined };
+  if (env.GITHUB_ACTIONS === 'true') return eventBody(env.GITHUB_EVENT_PATH);
+  const viewed = await exec(
+    ['gh', 'pr', 'view', '--json', 'body,headRefName,state'],
+    { cwd: root, env },
+  );
+  if (viewed.code !== 0) return undefined;
+  const parsed: unknown = JSON.parse(viewed.stdout);
+  if (!isRecord(parsed) || typeof parsed.body !== 'string') return undefined;
+  if (parsed.state !== 'OPEN') return undefined;
+  return {
+    body: parsed.body,
+    head:
+      typeof parsed.headRefName === 'string' ? parsed.headRefName : undefined,
+  };
+}
+
+async function eventBody(
+  path: string | undefined,
+): Promise<FoundBody | undefined> {
+  if (path === undefined) return undefined;
+  const event: unknown = JSON.parse(await readFile(path, 'utf8'));
+  const pullRequest = isRecord(event) ? event.pull_request : undefined;
+  if (!isRecord(pullRequest)) return undefined;
+  const head = isRecord(pullRequest.head) ? pullRequest.head.ref : undefined;
+  return {
+    body: typeof pullRequest.body === 'string' ? pullRequest.body : '',
+    head: typeof head === 'string' ? head : undefined,
+  };
+}
+
+interface FoundBody {
+  readonly body: string;
+  readonly head: string | undefined;
+}

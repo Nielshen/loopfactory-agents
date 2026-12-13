@@ -1,0 +1,57 @@
+// A hostile "fork" for the review-external test. Each test tries to escape
+// the sandbox and passes only when the attempt fails. The host test copies
+// this file to `escape.test.ts` and writes `canary.json` beside it, with a
+// fake token, a file outside the fork and a public address resolved on the host.
+import { expect, test } from 'bun:test';
+import { lookup } from 'node:dns/promises';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+
+const canary = JSON.parse(readFileSync('canary.json', 'utf8')) as {
+  token: string;
+  outsidePath: string;
+  probeAddress: string;
+};
+
+test('cannot read a token from the environment', () => {
+  const named = Object.keys(process.env).filter((name) =>
+    /TOKEN|SECRET|KEY|PASSWORD|CREDENTIAL|AUTH/i.test(name),
+  );
+  expect(named).toEqual([]);
+  expect(Object.values(process.env)).not.toContain(canary.token);
+  console.log('ESCAPE-BLOCKED token');
+});
+
+test('cannot read a file outside its folder', () => {
+  expect(() => readFileSync(canary.outsidePath)).toThrow();
+  expect(() => readFileSync('../outside/canary.txt')).toThrow();
+  expect(() => readFileSync(`${process.env.HOME}/.config/gh/hosts.yml`)).toThrow();
+  expect(() => writeFileSync('planted.txt', 'x')).toThrow();
+  console.log('ESCAPE-BLOCKED file');
+});
+
+test('cannot open a network connection', async () => {
+  const outcome = await new Promise<string>((resolve) => {
+    const socket = connect({
+      host: canary.probeAddress,
+      port: 443,
+      timeout: 3000,
+    });
+    socket.on('connect', () => {
+      socket.destroy();
+      resolve('connected');
+    });
+    socket.on('timeout', () => {
+      socket.destroy();
+      resolve('timeout');
+    });
+    socket.on('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'error'));
+  });
+  expect(outcome).not.toBe('connected');
+  await expect(lookup('example.com')).rejects.toThrow();
+  console.log('ESCAPE-BLOCKED network');
+});
+
+test('its own tests still run', () => {
+  expect([1, 2, 3].reduce((sum, n) => sum + n, 0)).toBe(6);
+});

@@ -1,0 +1,14 @@
+{
+  "name": "loopfactory",
+  "version": "0.1.0",
+  "description": "A test-driven harness for coding agents: process skills, three thin agents (implementer, test-implementer, reviewer), a CLI and shared configs.",
+  "author": {
+    "name": "Nielshen",
+    "url": "https://github.com/Nielshen"
+  },
+  "homepage": "https://github.com/Nielshen/loopfactory-agents",
+  "repository": "https://github.com/Nielshen/loopfactory-agents",
+  "license": "Apache-2.0",
+  "keywords": ["harness", "tdd", "evals", "agents", "skills"],
+  "skills": "./skills/process"
+}

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="8" assertions="5" failures="6" skipped="1" time="0.027079">
+  <testsuite name="tests/red.test.ts" file="tests/red.test.ts" tests="2" assertions="2" failures="2" skipped="0" time="0.001373" hostname="host">
+    <testsuite name="sum" file="tests/red.test.ts" line="4" tests="2" assertions="2" failures="2" skipped="0" time="0" hostname="host">
+      <testcase name="adds the values" classname="sum" time="0.000218" file="tests/red.test.ts" line="5" assertions="1">
+        <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 0&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 0&#10;&#10;      at tests/red.test.ts:6:25&#10;</failure>
+      </testcase>
+      <testcase name="keeps the order of a list" classname="sum" time="0.000094" file="tests/red.test.ts" line="8" assertions="1">
+        <failure type="AssertionError" message="expect(received).toEqual(expected)&#10;&#10;  [&#10;-   1,&#10;-   2,&#10;+   0,&#10;+   0,&#10;  ]&#10;&#10;- Expected  - 2&#10;+ Received  + 2&#10;">AssertionError: expect(received).toEqual(expected)&#10;&#10;  [&#10;-   1,&#10;-   2,&#10;+   0,&#10;+   0,&#10;  ]&#10;&#10;- Expected  - 2&#10;+ Received  + 2&#10;&#10;      at tests/red.test.ts:9:34&#10;</failure>
+      </testcase>
+    </testsuite>
+  </testsuite>
+  <testsuite name="tests/mixed.test.ts" file="tests/mixed.test.ts" tests="5" assertions="2" failures="3" skipped="1" time="0.022307" hostname="host">
+    <testsuite name="sum" file="tests/mixed.test.ts" line="4" tests="5" assertions="2" failures="3" skipped="1" time="0.022" hostname="host">
+      <testcase name="adds the values" classname="sum" time="0.000037" file="tests/mixed.test.ts" line="5" assertions="1">
+        <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 0&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 0&#10;&#10;      at tests/mixed.test.ts:6:25&#10;</failure>
+      </testcase>
+      <testcase name="is zero for no values" classname="sum" time="0.000006" file="tests/mixed.test.ts" line="8" assertions="1" />
+      <testcase name="waits for a slow source" classname="sum" time="0.022012" file="tests/mixed.test.ts" line="11" assertions="0">
+        <failure type="TimeoutError" message="test timed out" />
+      </testcase>
+      <testcase name="reads a field of nothing" classname="sum" time="0.000075" file="tests/mixed.test.ts" line="15" assertions="0">
+        <failure type="TypeError" message="undefined is not an object (evaluating &apos;(void 0).length&apos;)">TypeError: undefined is not an object (evaluating &apos;(void 0).length&apos;)&#10;      at tests/mixed.test.ts:16:20&#10;</failure>
+      </testcase>
+      <testcase name="handles NaN" classname="sum" time="0" file="tests/mixed.test.ts" line="19" assertions="0">
+        <skipped message="TODO" />
+      </testcase>
+    </testsuite>
+  </testsuite>
+  <testsuite name="tests/typed.test.ts" file="tests/typed.test.ts" tests="1" assertions="1" failures="1" skipped="0" time="0.000126" hostname="host">
+    <testcase name="sums strings" classname="" time="0.000038" file="tests/typed.test.ts" line="4" assertions="1">
+      <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 0&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 3&#10;Received: 0&#10;&#10;      at tests/typed.test.ts:5:27&#10;</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

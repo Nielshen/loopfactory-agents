@@ -1,0 +1,5 @@
+name: review-report-cap
+tags: [agent:reviewer, lesson:long-review-report]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Bash, Write, Skill, Agent]
+timeout_seconds: 900

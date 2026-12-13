@@ -1,0 +1,181 @@
+# A release (docs/plan/build/step-14-domain-skills.md, docs/plan/security.md
+# section 14): runs when the owner pushes a signed `v*` tag, in the harness
+# itself and, through `workflow_call`, in a product whose own tag workflow
+# pins this file to the harness tag's commit SHA.
+#
+# The gates, in order: the tag is an annotated tag whose signature GitHub
+# verified; the manifest's version equals the tag; `check` is green; and
+# every gating case has a green record whose inputs (case, target text, eval
+# runner, and the CLI for a case that runs it) equal the tree's
+# (src/release/suite.ts). CI never runs the suite
+# (it needs the owner's login): `loopfactory release prepare` runs it locally
+# and the tag commit carries its records in `evals/history.jsonl`.
+#
+# Then the assets: `plugin-tree.sha256` (the SHA-256 of every file of the
+# tag, `sha256sum` format; its own digest is in the release notes), an
+# artifact attestation of that list, and notes that list the changes to
+# bin/, src/, hooks/ and the workflows. GitHub offers artifact attestations
+# to a private repo of a personal account not at all, so while the repo is
+# private the attestation step is skipped with a notice and the release
+# carries the checksum list alone (docs/plan/open-source.md, section 13).
+#
+# Last, in the harness repo alone, `publish` puts the package
+# `@nielshen/loopfactory` at the tag's version on GitHub Packages
+# (docs/guides/install.md); it is the only job with `packages: write`. Each
+# job holds only the permission it uses; every action is pinned to a commit
+# SHA.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_call:
+    inputs:
+      bun-version-file:
+        description: File that pins the Bun version (`packageManager` in package.json).
+        type: string
+        required: false
+        default: package.json
+    secrets:
+      private-names:
+        description: Newline-separated private names that must not appear in the repo.
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      bun-version-file: ${{ inputs.bun-version-file || 'package.json' }}
+    secrets:
+      private-names: ${{ secrets.private-names || secrets.LOOPFACTORY_PRIVATE_NAMES }}
+
+  verify:
+    name: verify
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # Full history and tags: the suite records name the commit they ran on,
+      # and the notes start at the previous tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ${{ inputs.bun-version-file || 'package.json' }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: The tag is signed and GitHub verified the signature
+        run: bun run loopfactory release signature "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: The version matches and every gating case has a valid green record
+        run: bun run loopfactory release verify "$GITHUB_REF_NAME"
+      - name: Plugin tree checksum and release notes
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          bun run loopfactory release checksum "$GITHUB_REF_NAME" --out "$RUNNER_TEMP/release/plugin-tree.sha256"
+          bun run --silent loopfactory release notes "$GITHUB_REF_NAME" --tree-file "$RUNNER_TEMP/release/plugin-tree.sha256" > "$RUNNER_TEMP/release/notes.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 5
+
+  attest:
+    name: attest
+    needs: [check, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - id: attest
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/plugin-tree.sha256
+      - if: ${{ !github.event.repository.private }}
+        run: cp "$BUNDLE" release/plugin-tree.sha256.intoto.jsonl
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+      - name: No attestation while the repo is private
+        if: ${{ github.event.repository.private }}
+        run: echo "::notice title=attestation skipped::the repo is private, and GitHub offers artifact attestations to a private repo only on GitHub Enterprise Cloud; the release carries plugin-tree.sha256 without an attestation (docs/plan/open-source.md, section 13)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-attested
+          path: release
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    name: release
+    needs: [attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-attested
+          path: release
+      - name: Create the release
+        run: |
+          assets=(release/plugin-tree.sha256)
+          if [ -f release/plugin-tree.sha256.intoto.jsonl ]; then
+            assets+=(release/plugin-tree.sha256.intoto.jsonl)
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file release/notes.md \
+            "${assets[@]}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The package, from the tag's tree: `files` in package.json says what it
+  # holds, `publishConfig` where it goes. Never in a product that calls this
+  # workflow: its package is not the harness.
+  publish:
+    name: publish
+    needs: [release]
+    if: github.repository == 'Nielshen/loopfactory-agents'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Publish @nielshen/loopfactory to GitHub Packages
+        run: bun publish
+        env:
+          NPM_CONFIG_REGISTRY: https://npm.pkg.github.com
+          NPM_CONFIG_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,6 @@
+loopfactory metrics: 2026-11-07 to 2026-12-04 (previous range 2026-10-10 to 2026-11-06 in brackets)
+review rounds per PR     1.9  (1.4)   PRs #38-#52; #41 and #44 took 3 rounds
+escaped defects          2    (2)     #47 Caused-by: #39, #50 Caused-by: unknown
+tokens per task          410k (395k)
+cache hit rate           81%  (83%)
+recommendation taken     9/11 (8/10)

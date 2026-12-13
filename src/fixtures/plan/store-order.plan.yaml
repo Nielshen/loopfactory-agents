@@ -1,0 +1,29 @@
+tasks:
+  - id: T1
+    goal: Stored items keep their order
+    files: [packages/store/src/order.ts, packages/store/test/order.test.ts]
+    depends_on: []
+    interface: "sortItems(items: Item[]): Item[]"
+    covers: [AC-1]
+  - id: T2
+    goal: Reordering stores the new order
+    files: [packages/store/src/reorder.ts]
+    depends_on: []
+    interface: "reorder(items: Item[], from: number, to: number): Item[]"
+    covers: [AC-2]
+  - id: T3
+    goal: The order survives a restart
+    files: [packages/store/src/persist.ts, packages/store/src/order.ts]
+    depends_on: [T1]
+    interface: "persist(items: Item[]): Promise<void>"
+    covers: [AC-3]
+  - id: T4
+    goal: Reorder persists
+    files: [packages/store/src/persist.ts, packages/store/src/reorder.ts]
+    depends_on: [T2, T3]
+    interface: "persistReorder(): Promise<void>"
+    covers: [AC-2]
+  - id: T5
+    goal: Docs for the store
+    files: [packages/store/README.md]
+    interface: "none: docs only"

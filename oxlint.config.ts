@@ -1,0 +1,63 @@
+import { NAMING_CONVENTION, lintConfig, loosen } from './config/oxlint.ts';
+
+export default lintConfig({
+  ignore: ['src/**/fixtures/**', 'shapes/**'],
+  loosened: [
+    loosen('unicorn/no-null', 'off', {
+      files: ['src/review-external/agent.ts'],
+      reason:
+        'the Agent SDK spells a boolean CLI flag (--strict-mcp-config) as null in extraArgs',
+    }),
+    loosen('unicorn/no-null', 'off', {
+      files: ['src/issues.ts', 'src/issues.test.ts'],
+      reason: 'the GitHub issues API clears a milestone only with null',
+    }),
+    loosen('loopfactory/restricted-syntax', 'off', {
+      files: ['src/review-external.test.ts'],
+      reason:
+        'the sandbox case runs only where a container runtime is ready (macOS, or LOOPFACTORY_SANDBOX_TEST=1)',
+    }),
+    loosen('unicorn/no-null', 'off', {
+      files: ['src/review/**'],
+      reason:
+        'answers.jsonl stores an unpicked favourite as null, and the page works with DOM and RegExp results that are null',
+    }),
+    loosen('loopfactory/restricted-syntax', 'off', {
+      files: ['src/acceptance/web.test.ts'],
+      reason:
+        "the browser case runs only where Playwright's Chromium is installed (acceptance runs locally; CI has no browser), or when LOOPFACTORY_BROWSER=1 demands it",
+    }),
+    loosen('loopfactory/restricted-syntax', 'off', {
+      files: ['src/new-app.test.ts'],
+      reason:
+        "the first acceptance suite of a new app runs only where Playwright's Chromium is installed (acceptance runs locally; CI has no browser), or when LOOPFACTORY_BROWSER=1 demands it",
+    }),
+    loosen('import/no-default-export', 'off', {
+      files: ['src/lint-rules/index.ts'],
+      reason: 'Oxlint loads a JS plugin through its default export',
+    }),
+    loosen(
+      'loopfactory/identifier-case',
+      [
+        'error',
+        [...NAMING_CONVENTION, { selector: 'typeProperty', format: [] }],
+      ],
+      {
+        files: ['src/rulesets.ts'],
+        reason: 'the GitHub API bodies spell their fields in snake_case',
+      },
+    ),
+    loosen(
+      'loopfactory/identifier-case',
+      [
+        'error',
+        [...NAMING_CONVENTION, { selector: 'typeProperty', format: [] }],
+      ],
+      {
+        files: ['src/eval/records.ts'],
+        reason:
+          'the records in evals/history.jsonl spell their fields in snake_case (docs/plan/evals.md, 9.1)',
+      },
+    ),
+  ],
+});

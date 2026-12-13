@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SubagentStop": [
+      {
+        "matcher": "^loopfactory:(implementer|test-implementer|reviewer)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/hooks/report-cap.ts\""
+          }
+        ]
+      }
+    ]
+  }
+}

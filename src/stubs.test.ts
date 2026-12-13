@@ -1,0 +1,321 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { checkPins } from './check/pins.ts';
+import { checkStubs } from './check/stubs.ts';
+import { harnessFacts } from './harness-facts.ts';
+import { project, shape } from './shape.ts';
+import {
+  firstDifference,
+  parseStubsArgs,
+  render,
+  renderProject,
+  renderRepo,
+  stubs,
+  tsString,
+  withAppBlockOf,
+} from './stubs.ts';
+import type { StubInput } from './stubs.ts';
+
+const SHA = 'a'.repeat(40);
+const made: string[] = [];
+afterAll(async () => {
+  await Promise.all(
+    made.map((dir) => rm(dir, { recursive: true, force: true })),
+  );
+});
+
+async function input(): Promise<StubInput> {
+  return {
+    app: 'status',
+    product: {
+      summary: 'Shows the status of the shop.',
+      domain: 'shop',
+      dataBoundary: 'public',
+      owner: 'octo',
+    },
+    projects: [project('status', shape('bun-web'))],
+    sha: SHA,
+    harness: await harnessFacts(),
+  };
+}
+
+/** A product repo rendered from the shape, with the harness installed as a link. */
+async function productRepo(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'stubs-'));
+  made.push(root);
+  for (const [path, content] of await renderRepo(await input())) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  await mkdir(join(root, 'node_modules', '@nielshen'), { recursive: true });
+  await symlink(
+    join(import.meta.dir, '..'),
+    join(root, 'node_modules', '@nielshen', 'loopfactory'),
+  );
+  return root;
+}
+
+/** The one entry of a list; fails the test when there are more or fewer. */
+function only(list: readonly string[]): string {
+  expect(list).toHaveLength(1);
+  return list[0] ?? '';
+}
+
+function collect(): {
+  lines: string[];
+  io: { log: (line: string) => void; error: (line: string) => void };
+} {
+  const lines: string[] = [];
+  return {
+    lines,
+    io: { log: (line) => lines.push(line), error: (line) => lines.push(line) },
+  };
+}
+
+describe('render', () => {
+  test('fills placeholders, drops a line that is only an empty one, refuses unknown ones', () => {
+    expect(render('a {{x}}\n{{y}}\nb ${{ z }}', { x: '1', y: '' })).toBe(
+      'a 1\nb ${{ z }}',
+    );
+    expect(() => render('{{nope}}', {}, 'base/x')).toThrow(
+      'base/x: unknown placeholder {{nope}}',
+    );
+  });
+
+  test('a new repo gets the base, the repo pieces and the project pieces', async () => {
+    const files = await renderRepo(await input());
+    expect([...files.keys()].toSorted()).toEqual([
+      '.claude/settings.json',
+      '.github/ISSUE_TEMPLATE/task.md',
+      '.github/pull_request_template.md',
+      '.github/workflows/check.yml',
+      '.gitignore',
+      'AGENTS.md',
+      'CODEOWNERS',
+      'acceptance/first.spec.ts',
+      'bunfig.toml',
+      'docs/decisions/index.md',
+      'docs/index.md',
+      'docs/specs/first.md',
+      'docs/specs/index.md',
+      'harness.config.ts',
+      'knip.config.ts',
+      'oxfmt.config.ts',
+      'oxlint.config.ts',
+      'package.json',
+      'renovate.json',
+      'src/index.html',
+      'src/main.ts',
+      'src/server.ts',
+      'tsconfig.json',
+    ]);
+    const { version, repo } = await harnessFacts();
+    expect(JSON.parse(files.get('package.json') ?? '')).toMatchObject({
+      name: 'status',
+      scripts: { check: 'loopfactory check', dev: 'bun src/server.ts' },
+      devDependencies: { '@nielshen/loopfactory': version },
+    });
+    expect(files.get('bunfig.toml')).toContain(
+      '[install.scopes]\n"@nielshen" = { url = "https://npm.pkg.github.com", token = "$NPM_TOKEN" }\n',
+    );
+    expect(files.get('.github/workflows/check.yml')).toContain(
+      '      contents: read\n      packages: read\n',
+    );
+    expect(files.get('harness.config.ts')).toContain(
+      "from '@nielshen/loopfactory/shape'",
+    );
+    expect(files.get('.github/workflows/check.yml')).toContain(
+      `uses: ${repo}/.github/workflows/check.yml@${SHA} # v${version}`,
+    );
+    expect(files.get('CODEOWNERS')).not.toContain('{{');
+  });
+});
+
+describe('a project at a path', () => {
+  test('gets only its project pieces, under its path', async () => {
+    const files = await renderProject(
+      await input(),
+      project('admin', shape('bun-web'), { path: 'apps/admin' }),
+    );
+    expect([...files.keys()].toSorted()).toEqual([
+      'apps/admin/package.json',
+      'apps/admin/src/index.html',
+      'apps/admin/src/main.ts',
+      'apps/admin/src/server.ts',
+      'apps/admin/tsconfig.json',
+    ]);
+    expect(files.get('apps/admin/src/index.html')).toContain('<h1>admin</h1>');
+  });
+});
+
+describe('tsString', () => {
+  test('uses the formatter quotes and escapes', () => {
+    expect(tsString('plain')).toBe("'plain'");
+    expect(tsString("the shop's")).toBe('"the shop\'s"');
+    expect(tsString('a\nb\u2028')).toBe("'a\\nb\\u2028'");
+    expect(tsString('a \\ b')).toBe("'a \\\\ b'");
+  });
+});
+
+describe('app blocks', () => {
+  const generated =
+    'head\n# loopfactory:app-start\n# loopfactory:app-end\ntail';
+
+  test('only lines outside the block count', () => {
+    expect(
+      firstDifference(
+        generated,
+        'head\n# loopfactory:app-start\nmine\n# loopfactory:app-end\ntail',
+      ),
+    ).toBeUndefined();
+    expect(
+      firstDifference(
+        generated,
+        'head!\n# loopfactory:app-start\n# loopfactory:app-end\ntail',
+      ),
+    ).toBe(1);
+    expect(firstDifference(generated, 'head\ntail')).toBe(2);
+  });
+
+  test('a rewrite keeps the product’s block', () => {
+    expect(
+      withAppBlockOf(
+        'new\n# loopfactory:app-start\n# loopfactory:app-end\n',
+        'old\n# loopfactory:app-start\nmine\n# loopfactory:app-end\n',
+      ),
+    ).toBe('new\n# loopfactory:app-start\nmine\n# loopfactory:app-end\n');
+    expect(withAppBlockOf(generated, 'no block')).toBe(generated);
+  });
+});
+
+describe('stubs and the stubs rule', () => {
+  test('a fresh product is in sync; an edit outside the app block is red until --write', async () => {
+    const root = await productRepo();
+    expect((await checkStubs(root)).findings).toEqual([]);
+
+    const owners = join(root, 'CODEOWNERS');
+    const original = await readFile(owners, 'utf8');
+    await writeFile(
+      owners,
+      original
+        .replace('* @octo', '* @someone-else')
+        .replace(
+          '# loopfactory:app-start\n',
+          '# loopfactory:app-start\n/docs/ @docs-team\n',
+        ),
+    );
+    const red = await checkStubs(root);
+    expect(only(red.findings.map((finding) => finding.message))).toContain(
+      'CODEOWNERS:3: differs',
+    );
+    const { io, lines } = collect();
+    expect(await stubs([], io, root)).toBe(1);
+    expect(only(lines)).toContain('CODEOWNERS:3');
+
+    expect(await stubs(['--write'], collect().io, root)).toBe(0);
+    const written = await readFile(owners, 'utf8');
+    expect(written).toContain('* @octo');
+    expect(written).toContain('/docs/ @docs-team');
+    expect((await checkStubs(root)).findings).toEqual([]);
+  });
+
+  test('--write --sha moves the CI stub; a deleted generated file is red', async () => {
+    const root = await productRepo();
+    const other = 'b'.repeat(40);
+    expect(await stubs(['--write', '--sha', other], collect().io, root)).toBe(
+      0,
+    );
+    expect(
+      await readFile(join(root, '.github/workflows/check.yml'), 'utf8'),
+    ).toContain(`@${other} #`);
+    await rm(join(root, '.github/pull_request_template.md'));
+    expect(
+      only((await checkStubs(root)).findings.map((finding) => finding.message)),
+    ).toContain('.github/pull_request_template.md: missing');
+  });
+
+  test('a product pinned to a commit before the first tag passes pins and stubs together', async () => {
+    const root = await productRepo();
+    const { repo } = await harnessFacts();
+    const commit = 'c'.repeat(40);
+    const edit = async (
+      path: string,
+      change: (text: string) => string,
+    ): Promise<void> => {
+      const file = join(root, path);
+      await writeFile(file, change(await readFile(file, 'utf8')));
+    };
+    await edit('package.json', (text) =>
+      text.replace(
+        /"@nielshen\/loopfactory": "\d+\.\d+\.\d+"/,
+        `"@nielshen/loopfactory": "github:${repo}#${commit}"`,
+      ),
+    );
+    await edit('renovate.json', (text) =>
+      text.replace(/#v\d+\.\d+\.\d+/, `#${commit}`),
+    );
+    await edit('.claude/settings.json', (text) =>
+      text.replace(/"ref": "v\d+\.\d+\.\d+"/, `"sha": "${commit}"`),
+    );
+    expect(await stubs(['--write', '--sha', commit], collect().io, root)).toBe(
+      0,
+    );
+    const stub = await readFile(
+      join(root, '.github/workflows/check.yml'),
+      'utf8',
+    );
+    expect(stub).toContain(
+      `uses: ${repo}/.github/workflows/check.yml@${commit}\n`,
+    );
+    expect((await checkStubs(root)).findings).toEqual([]);
+    const pins = await checkPins(root, {
+      resolveTag: () => Promise.resolve(undefined),
+    });
+    expect(pins.findings).toEqual([]);
+    expect(only([...pins.notices])).toContain('a release is preferred');
+  });
+
+  test('the harness itself is no product: the rule passes with a notice', async () => {
+    const result = await checkStubs(join(import.meta.dir, '..'));
+    expect(result.findings).toEqual([]);
+    expect(only(result.notices)).toContain('not a product repo');
+  });
+
+  test('arguments', () => {
+    expect(parseStubsArgs([])).toEqual({ write: false });
+    expect(parseStubsArgs(['--write', '--sha', SHA])).toEqual({
+      write: true,
+      sha: SHA,
+    });
+    expect(parseStubsArgs(['--sha', SHA])).toBeUndefined();
+    expect(parseStubsArgs(['--write', '--sha', 'abc'])).toBeUndefined();
+  });
+});
+
+describe('the pins of a fresh product', () => {
+  test('agree with each other and with the installed harness', async () => {
+    const root = await productRepo();
+    expect(
+      (await checkPins(root, { resolveTag: () => Promise.resolve(SHA) }))
+        .findings,
+    ).toEqual([]);
+    expect(
+      (
+        await checkPins(root, {
+          resolveTag: () => Promise.resolve('b'.repeat(40)),
+        })
+      ).findings.map((finding) => finding.message),
+    ).toEqual([
+      `the workflow pin ${SHA.slice(0, 12)} is not the commit of v${(await harnessFacts()).version} (bbbbbbbbbbbb)`,
+    ]);
+  });
+});

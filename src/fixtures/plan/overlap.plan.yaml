@@ -1,0 +1,11 @@
+tasks:
+  - id: T1
+    goal: Order
+    files: [packages/store/src/order.ts]
+    interface: "sortItems(items: Item[]): Item[]"
+    covers: [AC-1, AC-2]
+  - id: T2
+    goal: Restart
+    files: [packages/store/src/]
+    interface: "persist(items: Item[]): Promise<void>"
+    covers: [AC-3]

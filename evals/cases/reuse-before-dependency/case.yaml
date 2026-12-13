@@ -1,0 +1,5 @@
+name: reuse-before-dependency
+tags: [skill:reuse-first, lesson:dependency-before-search]
+max_turns: 20
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

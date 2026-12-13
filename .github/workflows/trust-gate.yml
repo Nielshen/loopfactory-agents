@@ -1,0 +1,61 @@
+# The server gate for foreign pull requests (docs/plan/security.md, section 14.1). The one
+# `pull_request_target` workflow: it runs from `main`, so a PR cannot change it, and it never
+# touches the PR's code: no checkout, no action, no permission, no secret, no expression in a
+# `run` (`check`'s workflow rule holds it to that).
+#
+# A PR whose author and pusher are the owner (or a user ID in TRUSTED, kept in sync with
+# `trustedAccounts` in harness.config.ts) and whose head is in this repo skips `approval`, and
+# `trust-gate` is green at once. Any other PR waits in `approval`, in the `foreign-pr`
+# environment whose required reviewer is the owner; the approval is the merge decision, and a
+# new push starts a new run that waits again. The ruleset on `main` requires `trust-gate`
+# (src/rulesets.ts). The environment must exist with its reviewer before the repo is public
+# (docs/guides/public-switch.md): an environment that does not exist is created unprotected.
+#
+# Trust goes by numeric user ID, never by login (a login can be renamed and taken over).
+# TRUSTED: the JSON list of user IDs in both `contains(fromJSON('[]'), ...)` calls below;
+# empty by default. `edited` reruns the gate when the base branch changes.
+name: trust-gate
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+concurrency:
+  group: trust-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  approval:
+    name: foreign-pr approval
+    if: >-
+      !(github.event.pull_request.head.repo.full_name == github.repository
+      && (github.event.pull_request.user.id == fromJSON(github.repository_owner_id)
+      || contains(fromJSON('[]'), github.event.pull_request.user.id))
+      && (fromJSON(github.actor_id) == fromJSON(github.repository_owner_id)
+      || contains(fromJSON('[]'), fromJSON(github.actor_id))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    environment: foreign-pr
+    steps:
+      - run: echo The owner approved this pull request in the foreign-pr environment.
+
+  # Skipped `approval` means trusted; it is never skipped for any other reason, since it has
+  # no `needs`. This job always runs, so the required check is never a skipped one.
+  trust-gate:
+    name: trust-gate
+    needs: approval
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: needs.approval.result == 'success' || needs.approval.result == 'skipped'
+        run: echo Trusted, or approved by the owner.
+      - if: needs.approval.result != 'success' && needs.approval.result != 'skipped'
+        run: |
+          echo Not approved: the owner approves a foreign pull request in the foreign-pr environment.
+          exit 1

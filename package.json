@@ -1,0 +1,65 @@
+{
+  "name": "@nielshen/loopfactory",
+  "version": "0.1.0",
+  "description": "A test-driven harness for coding agents, shipped as a Claude Code plugin.",
+  "license": "Apache-2.0",
+  "repository": "github:Nielshen/loopfactory-agents",
+  "bin": {
+    "loopfactory": "bin/loopfactory"
+  },
+  "files": [
+    ".claude-plugin/plugin.json",
+    "NOTICE",
+    "agents/",
+    "bin/",
+    "config/",
+    "evals/bun.lock",
+    "evals/package.json",
+    "hooks/",
+    "shapes/",
+    "skills/process/",
+    "src/",
+    "!**/*.test.ts",
+    "!src/**/fixtures/"
+  ],
+  "type": "module",
+  "exports": {
+    "./oxlint": "./config/oxlint.ts",
+    "./oxfmt": "./config/oxfmt.ts",
+    "./remark": "./config/remark.ts",
+    "./knip": "./config/knip.ts",
+    "./lint-config-test": "./src/lint-rules/config-test.ts",
+    "./tsconfig.base.json": "./config/tsconfig.base.json",
+    "./acceptance": "./src/acceptance/suite.ts",
+    "./shape": "./src/shape.ts"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "check": "bun bin/loopfactory check",
+    "fix": "bun bin/loopfactory check --fix",
+    "loopfactory": "bun bin/loopfactory",
+    "rulesets": "bun src/rulesets.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "knip": "6.50.0",
+    "oxc-parser": "0.160.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "playwright-core": "1.65.2",
+    "remark": "15.0.1",
+    "remark-frontmatter": "5.0.0",
+    "remark-validate-links": "13.1.0",
+    "typescript": "7.0.2",
+    "unified-engine": "12.0.1",
+    "unified-lint-rule": "3.0.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5"
+  },
+  "packageManager": "bun@1.4.5"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "fixture-unlisted",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"]
+}

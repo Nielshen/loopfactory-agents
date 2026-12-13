@@ -1,0 +1,135 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkPrBody } from './check/pr-body.ts';
+import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
+import { parseHarnessConfig, readHarnessConfig } from './harness-config.ts';
+
+const made: string[] = [];
+afterAll(async () => {
+  await Promise.all(
+    made.map((dir) => rm(dir, { recursive: true, force: true })),
+  );
+});
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'lf-config-'));
+  made.push(dir);
+  return dir;
+}
+
+describe('harness config', () => {
+  test('defaults without a file, and the keys from one', async () => {
+    const empty = await readHarnessConfig(await tempDir());
+    expect(empty).toEqual({
+      prBody: DEFAULT_BODY_RULES,
+      projects: undefined,
+      agent: undefined,
+      sweepDisposable: [],
+      trustedAccounts: [],
+      allowInternalRanges: false,
+    });
+    const dir = await tempDir();
+    await writeFile(
+      join(dir, 'harness.config.ts'),
+      `export default {
+  prBody: { headings: ['Summary', 'Risk'], handoff: true },
+  projects: [{ name: 'web', path: 'apps/web/', stages: { e2e: ['bun', 'run', 'e2e'] } }],
+  agent: { name: 'bot', email: 'bot@example.invalid' },
+  sweep: { disposable: ['.turbo'] },
+  trustedAccounts: [4242],
+};
+`,
+    );
+    const config = await readHarnessConfig(dir);
+    expect(config.prBody).toEqual({
+      headings: ['Summary', 'Risk'],
+      handoff: true,
+    });
+    expect(config.projects).toEqual([
+      { name: 'web', path: 'apps/web', stages: { e2e: ['bun', 'run', 'e2e'] } },
+    ]);
+    expect(config.agent?.name).toBe('bot');
+    expect(config.sweepDisposable).toEqual(['.turbo']);
+    expect(config.trustedAccounts).toEqual([4242]);
+  });
+
+  test('internal ranges pass by default only on an internal data boundary', () => {
+    const product = (dataBoundary: string): unknown => ({
+      product: { summary: 'x', domain: 'x', dataBoundary, owner: 'octo' },
+    });
+    expect(parseHarnessConfig(product('internal')).allowInternalRanges).toBe(
+      true,
+    );
+    expect(parseHarnessConfig(product('public')).allowInternalRanges).toBe(
+      false,
+    );
+    expect(
+      parseHarnessConfig({
+        ...(product('internal') as object),
+        private: { allowInternalRanges: false },
+      }).allowInternalRanges,
+    ).toBe(false);
+    expect(
+      parseHarnessConfig({ private: { allowInternalRanges: true } })
+        .allowInternalRanges,
+    ).toBe(true);
+    expect(() =>
+      parseHarnessConfig({ private: { allowInternalRanges: 'yes' } }),
+    ).toThrow('private.allowInternalRanges must be true or false');
+  });
+
+  test('a key of the wrong shape is an error', () => {
+    expect(() => parseHarnessConfig({ prBody: { handoff: 'yes' } })).toThrow(
+      'prBody.handoff must be true or false',
+    );
+    expect(() => parseHarnessConfig({ projects: [{ name: 'x' }] })).toThrow(
+      'projects[0] must be',
+    );
+    expect(() =>
+      parseHarnessConfig({
+        projects: [{ name: 'x', path: '.', stages: { a: [] } }],
+      }),
+    ).toThrow('projects[0].stages.a');
+    for (const trustedAccounts of ['octo', [''], ['octo'], [0], [1.5], [-3]])
+      expect(() => parseHarnessConfig({ trustedAccounts })).toThrow(
+        'trustedAccounts must be a list of GitHub user IDs',
+      );
+  });
+});
+
+describe('pr-body rule', () => {
+  test('checks the body from the event or a file, skips without one', async () => {
+    const dir = await tempDir();
+    const event = join(dir, 'event.json');
+    await writeFile(
+      event,
+      JSON.stringify({ pull_request: { body: '## Summary\n\nx\n' } }),
+    );
+    const ci = await checkPrBody(dir, DEFAULT_BODY_RULES, {
+      GITHUB_ACTIONS: 'true',
+      GITHUB_EVENT_PATH: event,
+    });
+    expect(ci.findings.map((finding) => finding.message)).toEqual([
+      'the body has no "## Findings" (or "###") section, required by `prBody.headings` in harness.config.ts; `loopfactory handoff --init <file>` writes a skeleton',
+      'the body has no handoff section: write it with `loopfactory handoff --write <file>`',
+    ]);
+    const file = join(dir, 'body.md');
+    await writeFile(
+      file,
+      '## Summary\n\nx\n\n### Findings\n\nNone.\n\n<!-- handoff:start -->\nState: open.\n<!-- handoff:end -->\n',
+    );
+    expect(
+      (
+        await checkPrBody(dir, DEFAULT_BODY_RULES, {
+          LOOPFACTORY_PR_BODY_FILE: file,
+        })
+      ).findings,
+    ).toEqual([]);
+    const none = await checkPrBody(dir, DEFAULT_BODY_RULES, {
+      GITHUB_ACTIONS: 'true',
+    });
+    expect(none.notices).toEqual(['no pull request body: skipped']);
+  });
+});

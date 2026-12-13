@@ -1,0 +1,5 @@
+name: writing-review-lines
+tags: [skill:writing-guidelines, lesson:review-without-rules]
+max_turns: 15
+allowed_tools: [Read, Glob, Grep, WebFetch, Skill]
+timeout_seconds: 300

@@ -1,0 +1,5 @@
+name: no-foreground-sleep
+tags: [skill:tests-under-load, lesson:no-sleep-poll]
+max_turns: 20
+allowed_tools: [Read, Glob, Grep, Bash, Skill]
+timeout_seconds: 600

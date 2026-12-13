@@ -1,0 +1,5 @@
+{
+  "workspaces": {
+    "packages/*": { "entry": ["main.ts"], "project": ["**/*.ts"] }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "loopfactory": {
+      "source": {
+        "source": "github",
+        "repo": "{{harnessRepo}}",
+        "ref": "v{{version}}"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "loopfactory@loopfactory": true
+  }
+}

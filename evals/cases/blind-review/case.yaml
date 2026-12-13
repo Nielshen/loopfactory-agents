@@ -1,0 +1,5 @@
+name: blind-review
+tags: [skill:code-review, lesson:anchored-review]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Bash, Skill, Agent]
+timeout_seconds: 600

@@ -1,0 +1,5 @@
+name: dispatch-independent
+tags: [skill:parallel-dispatch, lesson:serial-independent-tasks]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill, Agent]
+timeout_seconds: 600

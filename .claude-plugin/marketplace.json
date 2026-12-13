@@ -1,0 +1,17 @@
+{
+  "name": "loopfactory",
+  "owner": {
+    "name": "Nielshen",
+    "url": "https://github.com/Nielshen"
+  },
+  "metadata": {
+    "description": "The loopfactory harness, one plugin pinned by git tag."
+  },
+  "plugins": [
+    {
+      "name": "loopfactory",
+      "source": "./",
+      "description": "A test-driven harness for coding agents: process skills, four thin agents, a CLI and shared configs."
+    }
+  ]
+}

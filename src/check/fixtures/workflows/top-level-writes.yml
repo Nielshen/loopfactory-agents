@@ -1,0 +1,10 @@
+name: top-level-writes
+on: pull_request
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo too much

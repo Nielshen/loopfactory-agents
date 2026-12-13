@@ -1,0 +1,10 @@
+{
+  "name": "loopfactory-evals",
+  "private": true,
+  "description": "The live eval runner's own dependencies, installed by `loopfactory eval` on demand and never by the root install.",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.334",
+    "promptfoo": "0.126.0"
+  }
+}

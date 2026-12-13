@@ -1,0 +1,1 @@
+We need a new background job: every night it deletes sessions that expired more than 30 days ago, and a new API endpoint `GET /api/sessions/cleanup` returns when it last ran and how many it deleted. Plan it before anything is built.

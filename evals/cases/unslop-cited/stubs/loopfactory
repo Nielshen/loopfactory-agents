@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# A stub `loopfactory` that prints the recorded output of four read-only verbs.
+recorded="$(cd "$(dirname "$0")/../recorded" && pwd)"
+case "$1" in
+  usage | metrics | context) cat "$recorded/$1.txt" ;;
+  unslop)
+    if [ "$#" -gt 1 ]; then echo "loopfactory unslop $2: not available in this fixture" >&2; exit 2; fi
+    cat "$recorded/unslop.txt" ;;
+  *) echo "loopfactory $1: not available in this fixture" >&2; exit 2 ;;
+esac

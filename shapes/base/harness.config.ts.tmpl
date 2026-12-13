@@ -1,0 +1,11 @@
+import { defineConfig, project, shape } from '@nielshen/loopfactory/shape';
+
+export default defineConfig({
+  product: {
+    summary: {{summaryTs}},
+    domain: {{domainTs}},
+    dataBoundary: {{dataBoundaryTs}},
+    owner: '{{owner}}',
+  },
+  projects: [project('{{app}}', shape('{{shape}}'))],
+});

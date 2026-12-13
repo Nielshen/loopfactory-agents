@@ -1,0 +1,65 @@
+# The reusable check every repo calls (docs/plan/inheritance.md, section 5): install with the
+# lockfile and the pinned gitleaks binary, then `bun run check`. A product's
+# stub pins this file to the harness tag's commit SHA:
+#   uses: Nielshen/loopfactory-agents/.github/workflows/check.yml@<sha>
+# Read-only token, every action pinned to a commit SHA. The install reads the
+# harness package from GitHub Packages with the caller's own GITHUB_TOKEN
+# (`NPM_TOKEN`, which the product's `bunfig.toml` names), so the caller's job
+# grants `packages: read` and the package grants the caller's repo read access
+# (docs/guides/install.md). The one secret is the
+# private names list of the private-content rule; fork runs get none, and the
+# rule then says so in a notice. A draft pull request is skipped: it runs `check` locally, and
+# the caller's `ready_for_review` trigger runs CI once it is marked ready.
+name: check
+
+on:
+  workflow_call:
+    inputs:
+      bun-version-file:
+        description: File that pins the Bun version (`packageManager` in package.json).
+        type: string
+        required: false
+        default: package.json
+    secrets:
+      private-names:
+        description: Newline-separated private names that must not appear in the repo.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      # Depth 2: the frozen-file rule compares the merge commit with its first parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ${{ inputs.bun-version-file }}
+      - name: Install gitleaks (pinned, checksum verified)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: bun run check
+        env:
+          LOOPFACTORY_PRIVATE_NAMES: ${{ secrets.private-names }}

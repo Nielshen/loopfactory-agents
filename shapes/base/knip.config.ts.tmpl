@@ -1,0 +1,5 @@
+import { base } from '@nielshen/loopfactory/knip';
+import { entryPoints } from '@nielshen/loopfactory/shape';
+import config from './harness.config.ts';
+
+export default base({ entry: entryPoints(config) });

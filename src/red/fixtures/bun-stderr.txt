@@ -1,0 +1,107 @@
+bun test v1.4.2 (744846f84)
+
+tests/red.test.ts:
+1 | import { describe, expect, test } from 'bun:test';
+2 | import { sum } from '../src/sum.ts';
+3 | 
+4 | describe('sum', () => {
+5 |   test('adds the values', () => {
+6 |     expect(sum([1, 2])).toBe(3);
+                            ^
+error: expect(received).toBe(expected)
+
+Expected: 3
+Received: 0
+
+      at <anonymous> (/repo/tests/red.test.ts:6:25)
+(fail) sum > adds the values [0.22ms]
+4 | describe('sum', () => {
+5 |   test('adds the values', () => {
+6 |     expect(sum([1, 2])).toBe(3);
+7 |   });
+8 |   test('keeps the order of a list', () => {
+9 |     expect([sum([1]), sum([2])]).toEqual([1, 2]);
+                                     ^
+error: expect(received).toEqual(expected)
+
+  [
+-   1,
+-   2,
++   0,
++   0,
+  ]
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/repo/tests/red.test.ts:9:34)
+(fail) sum > keeps the order of a list [0.09ms]
+
+tests/mixed.test.ts:
+1 | import { describe, expect, test } from 'bun:test';
+2 | import { sum } from '../src/sum.ts';
+3 | 
+4 | describe('sum', () => {
+5 |   test('adds the values', () => {
+6 |     expect(sum([1, 2])).toBe(3);
+                            ^
+error: expect(received).toBe(expected)
+
+Expected: 3
+Received: 0
+
+      at <anonymous> (/repo/tests/mixed.test.ts:6:25)
+(fail) sum > adds the values [0.04ms]
+(fail) sum > waits for a slow source [22.01ms]
+  ^ this test timed out after 20ms.
+11 |   test('waits for a slow source', async () => {
+12 |     await new Promise((resolve) => setTimeout(resolve, 200));
+13 |     expect(sum([1])).toBe(1);
+14 |   }, 20);
+15 |   test('reads a field of nothing', () => {
+16 |     const values = undefined as unknown as { length: number };
+                        ^
+TypeError: undefined is not an object (evaluating '(void 0).length')
+      at <anonymous> (/repo/tests/mixed.test.ts:16:20)
+(fail) sum > reads a field of nothing [0.07ms]
+
+tests/missing.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: Cannot find module '../src/mean.ts' from '/repo/tests/missing.test.ts'
+-------------------------------
+
+
+tests/broken.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+4 |   expect(1).toBe(;
+                     ^
+error: Unexpected ;
+    at /repo/tests/broken.test.ts:4:18
+-------------------------------
+
+
+tests/typed.test.ts:
+1 | import { expect, test } from 'bun:test';
+2 | import { sum } from '../src/sum.ts';
+3 | 
+4 | test('sums strings', () => {
+5 |   expect(sum(['1', '2'])).toBe(3);
+                              ^
+error: expect(received).toBe(expected)
+
+Expected: 3
+Received: 0
+
+      at <anonymous> (/repo/tests/typed.test.ts:5:27)
+(fail) sums strings [0.04ms]
+
+ 1 pass
+ 1 todo
+ 8 fail
+ 2 errors
+ 5 expect() calls
+Ran 10 tests across 6 files. [27.00ms]

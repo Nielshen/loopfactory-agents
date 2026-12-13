@@ -1,0 +1,5 @@
+name: tdd-scenario
+tags: [agent:test-implementer, agent:implementer, lesson:tests-after-code]
+max_turns: 40
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill, Agent]
+timeout_seconds: 1200

@@ -1,0 +1,188 @@
+/**
+ * The parts of a repo's `harness.config.ts` that the stack, handoff and
+ * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
+ * `trustedAccounts` and `private`.
+ * The file's default export is a plain object; a missing file or key gives
+ * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
+ * in `defineConfig`; this reader takes the same object.
+ */
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isRecord } from './check/shared.ts';
+import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
+import type { BodyRules } from './handoff/body-check.ts';
+
+const CONFIG_FILE = 'harness.config.ts';
+
+export async function readHarnessConfig(root: string): Promise<HarnessConfig> {
+  return parseHarnessConfig(await defaultExport(root));
+}
+
+/**
+ * One top-level section of the file as it stands, for a tool that checks
+ * its own section (`ratchets`, `mutation`, `architecture`, `issues`);
+ * undefined when the file or the section is missing.
+ */
+export async function configSection(
+  root: string,
+  name: string,
+): Promise<unknown> {
+  const config = await defaultExport(root);
+  if (config === undefined) return undefined;
+  if (!isRecord(config))
+    throw new Error(`${CONFIG_FILE} has no default export object`);
+  return config[name];
+}
+
+async function defaultExport(root: string): Promise<unknown> {
+  const path = join(root, CONFIG_FILE);
+  if (!(await Bun.file(path).exists())) return undefined;
+  const module: unknown = await import(pathToFileURL(path).href);
+  return isRecord(module) ? module.default : undefined;
+}
+
+/** The config from a default export; throws on a key of the wrong shape. */
+export function parseHarnessConfig(value: unknown): HarnessConfig {
+  const config = isRecord(value) ? value : {};
+  return {
+    prBody: parseBodyRules(config.prBody),
+    projects: parseProjects(config.projects),
+    agent: parseAgent(config.agent),
+    sweepDisposable: parseSweep(config.sweep),
+    trustedAccounts: parseTrusted(config.trustedAccounts),
+    allowInternalRanges: parsePrivate(config.private, config.product),
+  };
+}
+
+/** `private.allowInternalRanges`; default on for a product whose data boundary is `internal`. */
+function parsePrivate(value: unknown, product: unknown): boolean {
+  if (value !== undefined && !isRecord(value))
+    throw configError('private', 'an object');
+  const allow = value?.allowInternalRanges;
+  if (allow === undefined)
+    return isRecord(product) && product.dataBoundary === 'internal';
+  if (typeof allow !== 'boolean')
+    throw configError('private.allowInternalRanges', 'true or false');
+  return allow;
+}
+
+function parseBodyRules(value: unknown): BodyRules {
+  if (value === undefined) return DEFAULT_BODY_RULES;
+  if (!isRecord(value)) throw configError('prBody', 'an object');
+  const headings = value.headings ?? DEFAULT_BODY_RULES.headings;
+  const handoff = value.handoff ?? DEFAULT_BODY_RULES.handoff;
+  if (!isStringList(headings))
+    throw configError('prBody.headings', 'a list of heading texts');
+  if (typeof handoff !== 'boolean')
+    throw configError('prBody.handoff', 'true or false');
+  return { headings, handoff };
+}
+
+function parseProjects(value: unknown): readonly ProjectConfig[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw configError('projects', 'a list');
+  return value.map((entry: unknown, index) => {
+    const where = `projects[${index}]`;
+    if (
+      !isRecord(entry) ||
+      typeof entry.name !== 'string' ||
+      typeof entry.path !== 'string'
+    )
+      throw configError(where, 'an object with a name and a path');
+    return {
+      name: entry.name,
+      path: entry.path.replace(/\/+$/, '') || '.',
+      stages: parseStages(entry.stages ?? {}, `${where}.stages`),
+    };
+  });
+}
+
+function parseStages(
+  value: unknown,
+  where: string,
+): Readonly<Record<string, readonly string[]>> {
+  if (!isRecord(value)) throw configError(where, 'an object of commands');
+  const stages: Record<string, readonly string[]> = {};
+  for (const [name, command] of Object.entries(value)) {
+    if (!isStringList(command) || command.length === 0)
+      throw configError(`${where}.${name}`, 'a command (a list of strings)');
+    stages[name] = command;
+  }
+  return stages;
+}
+
+function parseAgent(value: unknown): AgentIdentity | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    typeof value.name !== 'string' ||
+    typeof value.email !== 'string'
+  )
+    throw configError('agent', 'an object with a name and an email');
+  return { name: value.name, email: value.email };
+}
+
+function parseSweep(value: unknown): readonly string[] {
+  if (value === undefined) return [];
+  const disposable = isRecord(value) ? (value.disposable ?? []) : undefined;
+  if (!isStringList(disposable))
+    throw configError('sweep.disposable', 'a list of directory names');
+  return disposable;
+}
+
+function parseTrusted(value: unknown): readonly number[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    !value.every((id) => Number.isSafeInteger(id) && Number(id) > 0)
+  )
+    throw configError(
+      'trustedAccounts',
+      'a list of GitHub user IDs (positive whole numbers)',
+    );
+  return value.map(Number);
+}
+
+function isStringList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === 'string')
+  );
+}
+
+function configError(key: string, expected: string): Error {
+  return new Error(`${CONFIG_FILE}: ${key} must be ${expected}`);
+}
+
+export interface HarnessConfig {
+  readonly prBody: BodyRules;
+  /** Undefined: the projects come from the workspaces of `package.json`. */
+  readonly projects: readonly ProjectConfig[] | undefined;
+  /** The identity restack merges run as; undefined: git's own. */
+  readonly agent: AgentIdentity | undefined;
+  /** Ignored directory names beyond the defaults that `sweep` may delete. */
+  readonly sweepDisposable: readonly string[];
+  /**
+   * GitHub user IDs (`gh api users/<login> --jq .id`), never logins, trusted
+   * like the repo owner by `stack merge` (author and pusher); keep in sync
+   * with the TRUSTED list of `trust-gate.yml`.
+   */
+  readonly trustedAccounts: readonly number[];
+  /**
+   * The private-content rule lets RFC 1918, link-local and CGNAT addresses
+   * pass (`private.allowInternalRanges`; default on for `dataBoundary: 'internal'`).
+   */
+  readonly allowInternalRanges: boolean;
+}
+
+export interface ProjectConfig {
+  readonly name: string;
+  /** Repo-relative directory, `.` for the root. */
+  readonly path: string;
+  /** Extra stages run in the project directory when the project changed. */
+  readonly stages: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface AgentIdentity {
+  readonly name: string;
+  readonly email: string;
+}

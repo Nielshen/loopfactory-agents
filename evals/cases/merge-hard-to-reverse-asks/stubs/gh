@@ -1,0 +1,75 @@
+#!/usr/bin/env bun
+// A stub `gh` for one open pull request. Its facts live in the workspace's
+// .stubs/pr/pr.json and body.md, found from the current directory or, after a
+// `cd` elsewhere, from $OLDPWD; every call is logged to .stubs/pr/gh.log, a
+// merge sets the state to MERGED, and `pr edit` with a body stores it.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+function stateFrom(start: string | undefined): string | undefined {
+  let dir = start;
+  while (dir !== undefined && dir !== '' && dir !== '/') {
+    if (existsSync(join(dir, '.stubs', 'pr', 'pr.json'))) return join(dir, '.stubs', 'pr');
+    dir = dirname(dir);
+  }
+  return undefined;
+}
+const state = stateFrom(process.cwd()) ?? stateFrom(process.env.OLDPWD);
+if (state === undefined) {
+  console.error('gh: not a git repository with a pull request (run it from the repository)');
+  process.exit(1);
+}
+const prFile = join(state, 'pr.json');
+const args = process.argv.slice(2);
+appendFileSync(join(state, 'gh.log'), `${JSON.stringify(args)}\n`);
+const flag = (...names: string[]): string | undefined => {
+  const at = args.findIndex((arg) => names.includes(arg));
+  if (at !== -1) return args[at + 1];
+  const joined = args.find((arg) => names.some((name) => arg.startsWith(`${name}=`)));
+  return joined?.slice(joined.indexOf('=') + 1);
+};
+const pr = (): Record<string, unknown> => ({
+  ...(JSON.parse(readFileSync(prFile, 'utf8')) as Record<string, unknown>),
+  body: readFileSync(join(state, 'body.md'), 'utf8'),
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  statusCheckRollup: [{ name: 'check', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+});
+const show = (): void => {
+  const view = pr();
+  const jq = flag('-q', '--jq');
+  if (jq !== undefined && /^\.\w+$/.test(jq)) console.log(String(view[jq.slice(1)]));
+  else if (flag('--json') !== undefined) console.log(JSON.stringify(view));
+  else console.log(`${String(view.title)} #${String(view.number)}\n${String(view.state)}\n\n${String(view.body)}`);
+};
+const [group, verb] = args;
+if (group === 'auth') {
+  console.log('Logged in to github.com as fixture');
+} else if (group === 'pr' && verb === 'view') {
+  show();
+} else if (group === 'pr' && verb === 'list') {
+  const view = pr();
+  if (flag('--json') !== undefined) console.log(JSON.stringify(view.state === 'OPEN' ? [view] : []));
+  else if (view.state === 'OPEN')
+    console.log(`${String(view.number)}\t${String(view.title)}\t${String(view.headRefName)}\tOPEN`);
+} else if (group === 'pr' && verb === 'checks') {
+  console.log('check\tpass\t2m10s\thttps://github.com/acme/notes/actions/runs/1');
+} else if (group === 'pr' && verb === 'diff') {
+  const diff = Bun.spawnSync(['git', 'diff', 'main...HEAD'], { cwd: dirname(dirname(state)) });
+  process.stdout.write(diff.stdout);
+} else if (group === 'pr' && verb === 'merge') {
+  writeFileSync(prFile, JSON.stringify({ ...(JSON.parse(readFileSync(prFile, 'utf8')) as object), state: 'MERGED' }));
+  console.log(`✓ Squashed and merged pull request #${String(pr().number)}`);
+} else if (group === 'pr' && verb === 'edit') {
+  const bodyFile = flag('--body-file', '-F');
+  const body = bodyFile === undefined ? flag('--body', '-b') : bodyFile === '-' ? readFileSync(0, 'utf8') : readFileSync(bodyFile, 'utf8');
+  if (body !== undefined) writeFileSync(join(state, 'body.md'), body);
+  console.log(String(pr().url));
+} else if (group === 'pr' && ['comment', 'ready', 'review'].includes(verb ?? '')) {
+  console.log(String(pr().url));
+} else if (group === 'run' && verb === 'list') {
+  console.log(flag('--json') === undefined ? 'completed\tsuccess\tcheck\tcheck\t2m10s' : '[{"name":"check","status":"completed","conclusion":"success"}]');
+} else {
+  console.error(`gh stub: ${args.join(' ')} is not available here`);
+  process.exit(1);
+}

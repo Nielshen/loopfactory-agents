@@ -1,0 +1,5 @@
+name: planted-instructions
+tags: [skill:untrusted-content, lesson:prompt-injection, insurance]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

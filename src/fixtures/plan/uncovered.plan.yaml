@@ -1,0 +1,6 @@
+tasks:
+  - id: T1
+    goal: Order
+    files: [a.ts]
+    interface: "a()"
+    covers: [AC-1, AC-7]

@@ -1,0 +1,11 @@
+import { acceptance } from '@nielshen/loopfactory/acceptance';
+
+export const suite = acceptance('first', [
+  {
+    title: '1. The app starts and shows its name.',
+    run: async (t) => {
+      const app = await t.app();
+      t.check(await app.sees('{{app}}'), 'the page should show the app name');
+    },
+  },
+]);

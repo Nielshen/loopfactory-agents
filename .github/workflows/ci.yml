@@ -1,0 +1,29 @@
+# The harness's own CI: the same reusable check a product calls. Triggered by
+# `pull_request`, never `pull_request_target`, so a fork's run gets a read-only
+# token and no secrets (docs/plan/security.md, section 14). `edited` reruns the PR-title rule
+# when the title changes; `ready_for_review` runs it when a draft is marked ready. The reusable
+# check skips drafts: a draft runs `check` locally. `push` to `main` checks the squashed result
+# too, which no PR run saw; a run on `main` is never cancelled by the next push.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+      packages: read
+    secrets:
+      private-names: ${{ secrets.LOOPFACTORY_PRIVATE_NAMES }}

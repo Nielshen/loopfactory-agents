@@ -1,0 +1,8 @@
+tests/broken.test.ts(4,18): error TS1005: ')' expected.
+src/sum.ts
+tests/broken.test.ts
+tests/empty.test.ts
+tests/missing.test.ts
+tests/mixed.test.ts
+tests/red.test.ts
+tests/typed.test.ts

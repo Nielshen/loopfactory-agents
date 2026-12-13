@@ -1,0 +1,6 @@
+import page from './index.html';
+
+const port = Number(process.env.PORT ?? '3000');
+
+Bun.serve({ hostname: '127.0.0.1', port, routes: { '/': page } });
+console.log(`{{app}}: http://127.0.0.1:${port}/`);

@@ -1,0 +1,7 @@
+  540   ~180  memory   AGENTS.md
+  130    ~44  skill    loopfactory:review-notes
+  118    ~40  skill    loopfactory:commit-style
+  121    ~41  skill    loopfactory:tidy-imports
+  116    ~39  skill    loopfactory:release-flow
+ 1025   ~344  total    characters, ~estimated tokens
+budget: 1100 characters, ok (previous total 990)

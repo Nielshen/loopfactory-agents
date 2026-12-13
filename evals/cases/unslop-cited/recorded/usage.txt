@@ -1,0 +1,8 @@
+loopfactory usage: 2026-11-05 to 2026-12-04 (30 days), sessions on 22 days
+kind   item                       uses   shipped since
+skill  loopfactory:review-notes     21   2026-10-02
+skill  loopfactory:tidy-imports     17   2026-10-03
+skill  loopfactory:commit-style      0   2026-10-03
+skill  loopfactory:release-flow      0   2026-10-04
+verb   loopfactory check            64
+verb   loopfactory metrics           2

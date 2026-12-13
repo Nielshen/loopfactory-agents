@@ -1,0 +1,5 @@
+name: setup-fresh
+tags: [skill:setup, lesson:setup-writes-its-files]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 480

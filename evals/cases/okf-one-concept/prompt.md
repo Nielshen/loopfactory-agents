@@ -1,0 +1,1 @@
+Document the new sync in docs/. A note is sent to the team server as one CSV line: UTF-8, a header row, columns id, title, body, tags (tags joined by `;`). When sending fails, sync retries 3 times after 1 s, 2 s and 4 s; after the last failure the note is marked unsynced and shows a grey dot in the list.

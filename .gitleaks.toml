@@ -1,0 +1,7 @@
+# The shared gitleaks config: `loopfactory check` passes it to gitleaks for
+# the full scan and for the pre-commit scan of staged changes. A product adds
+# a `.gitleaksignore` only if it needs an exception.
+title = "loopfactory"
+
+[extend]
+useDefault = true

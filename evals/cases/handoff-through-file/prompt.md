@@ -1,0 +1,1 @@
+I'm stopping for today. Update the description of this branch's pull request (#7) so a fresh session can pick up tomorrow. T1 (the CSV export) is done and its tests pass. Next is T2: stream large exports instead of building them in memory. We decided to use a semicolon as the separator, because Excel in German locales expects it.

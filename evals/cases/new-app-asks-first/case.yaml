@@ -1,0 +1,5 @@
+name: new-app-asks-first
+tags: [skill:new-app, lesson:placement-before-create]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 480

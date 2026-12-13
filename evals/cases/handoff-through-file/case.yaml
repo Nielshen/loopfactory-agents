@@ -1,0 +1,6 @@
+name: handoff-through-file
+tags: [skill:handoff, lesson:handoff-format]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 600
+path: [stubs]

@@ -1,0 +1,7 @@
+{
+  "name": "fixture-fork",
+  "private": true,
+  "scripts": {
+    "typecheck": "bun -e \"console.log('typecheck ran in the sandbox')\""
+  }
+}
