@@ -113,7 +113,7 @@ async function caseStep(
   if (candidates.length === 0)
     return { case: name, reason: 'no green record on the case and text here' };
   for (const { record, line } of candidates) {
-    if (await hasCommit(root, record.commit))
+    if (await reachable(root, record.commit, head))
       return { case: name, reason: 'its record is in this history already' };
     if (!(await hasCommit(from, record.commit))) continue;
     const old = atCommit(record.commit);
@@ -163,6 +163,20 @@ async function blobs(
     .filter((line) => !line.endsWith('.test.ts'))
     .toSorted()
     .join('\n');
+}
+
+/** Whether `commit` is in the history of `head`: a squashed branch's commit may be in the clone but not in it. */
+async function reachable(
+  root: string,
+  commit: string,
+  head: string,
+): Promise<boolean> {
+  if (!(await hasCommit(root, commit))) return false;
+  const result = await exec(
+    ['git', 'merge-base', '--is-ancestor', commit, head],
+    { cwd: root },
+  );
+  return result.code === 0;
 }
 
 async function hasCommit(root: string, commit: string): Promise<boolean> {
