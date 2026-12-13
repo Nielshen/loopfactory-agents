@@ -1,6 +1,6 @@
 {
   "name": "loopfactory",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A test-driven harness for coding agents: process skills, three thin agents (implementer, test-implementer, reviewer), a CLI and shared configs.",
   "author": {
     "name": "Nielshen",
