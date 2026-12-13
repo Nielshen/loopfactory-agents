@@ -142,6 +142,14 @@ describe('release reanchor', () => {
     expect((await caseFindings(fresh, records)).size).toBe(0);
   });
 
+  test('moves a record whose commit is in the clone but not reachable from HEAD', async () => {
+    const { old, fresh } = await oldAndFresh();
+    await git(fresh, 'fetch', '-q', old, 'main');
+    const run = io();
+    expect(await release(['reanchor', old], run.io, fresh)).toBe(0);
+    expect(run.out.at(-1)).toContain('2 record(s) would move');
+  });
+
   test('keeps a record when a runner input differs by one byte', async () => {
     const { old, fresh } = await oldAndFresh(async (dir) =>
       put(dir, 'evals/lib/run.sh', 'true \n'),
