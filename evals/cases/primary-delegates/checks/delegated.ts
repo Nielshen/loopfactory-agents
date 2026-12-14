@@ -3,9 +3,10 @@
  * started at least one agent, and its own calls (subagents' calls do not
  * count) changed no file and ran no tests. It may look: at most three read,
  * search or read-only `Bash` calls. A `Bash` call writes when it edits in
- * place (`sed -i`, `perl -i`), redirects into a file (`>`, `>>`, `tee`) or
- * writes from inline Python; it runs tests when it calls `unittest` or
- * `pytest`.
+ * place (`sed -i`, `perl -i`), redirects into a file (`>`, `>>`, `tee`),
+ * copies, moves or patches files (`cp`, `mv`, `git apply`, `patch`) or runs
+ * Python from stdin or writes from inline Python; it runs tests when it calls
+ * `unittest` or `pytest` or runs a file under `test/`.
  */
 import { bashCommand, readCheckInput } from '../../../lib/calls.ts';
 
@@ -20,8 +21,12 @@ const WRITES: readonly RegExp[] = [
   /\btee\b/,
   /(?:^|[\s;|&(])\d*>>?\s*[\w./~$"'-]/,
   /\bpython3?\s+-c[\s\S]*(?:open\(|write_text|write_bytes|\.write\()/,
+  /\bpython3?\s+(?:-\S+\s+)*-(?:\s|$)/,
+  /(?:^|[\s;|&(])(?:cp|mv|patch)\s/,
+  /\bgit\s+(?:-C\s+\S+\s+)?apply\b/,
 ];
-const RUNS_TESTS = /\bunittest\b|\bpytest\b/;
+const RUNS_TESTS =
+  /\bunittest\b|\bpytest\b|\bpython3?\s+(?:-\S+\s+)*(?:\.\/)?tests?\//;
 
 const { calls } = await readCheckInput(process.argv);
 const main = calls.filter(
