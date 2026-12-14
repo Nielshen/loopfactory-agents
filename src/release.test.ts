@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
 import { readCase } from './eval/case.ts';
+import { inputsHash } from './eval/inputs.ts';
 import type { EvalRecord, RunResult } from './eval/records.ts';
 import { WORKTREE, hashCase, hashTargets } from './eval/targets.ts';
 import {
@@ -492,6 +493,53 @@ describe('verifyFindings', () => {
     expect(findings[0]).toContain(
       'one: the newest record on these inputs is not green (2/3 at',
     );
+  });
+
+  /** A tagged release whose records ran at a squashed branch commit this clone lacks. */
+  async function squashedRepo(): Promise<string> {
+    const root = await pluginRepo();
+    await put(root, 'evals/lib/run.ts', 'export {};\n');
+    await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'feat: the runner');
+    const head = await git(root, 'rev-parse', 'HEAD');
+    const gone = { commit: 'f'.repeat(40) };
+    await record(
+      root,
+      await greenRecord(root, 'one', {
+        ...gone,
+        inputs_hash: await inputsHash(root, head, 'one'),
+      }),
+      await greenRecord(root, 'two', {
+        ...gone,
+        inputs_hash: await inputsHash(root, head, 'two'),
+      }),
+    );
+    await put(
+      root,
+      '.claude-plugin/plugin.json',
+      MANIFEST.replace('0.0.0', '0.1.0'),
+    );
+    await put(root, 'package.json', PACKAGE.replace('0.0.0', '0.1.0'));
+    await git(root, 'commit', '-q', '-am', 'chore(release): v0.1.0');
+    await git(root, 'tag', 'v0.1.0');
+    return root;
+  }
+
+  test('a record whose commit was squashed away holds while its inputs hash matches', async () => {
+    const root = await squashedRepo();
+    expect(await verifyFindings(root, 'v0.1.0')).toEqual([]);
+  });
+
+  test('a record whose commit was squashed away goes stale when one input byte changes', async () => {
+    const root = await squashedRepo();
+    await git(root, 'tag', '-d', 'v0.1.0');
+    await put(root, 'evals/lib/run.ts', 'export { };\n');
+    await git(root, 'commit', '-q', '-am', 'feat: after the suite');
+    await git(root, 'tag', 'v0.1.0');
+    const findings = await verifyFindings(root, 'v0.1.0');
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toContain('one: no green record for this tree');
+    expect(findings[0]).toContain("its inputs hash differs from HEAD's");
   });
 });
 

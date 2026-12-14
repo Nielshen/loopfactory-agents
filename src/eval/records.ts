@@ -85,6 +85,8 @@ function isEvalRecord(value: unknown): value is EvalRecord {
     (value.dirty === undefined || typeof value.dirty === 'boolean') &&
     typeof value.text_hash === 'string' &&
     typeof value.case_hash === 'string' &&
+    (value.inputs_hash === undefined ||
+      typeof value.inputs_hash === 'string') &&
     typeof value.model === 'string' &&
     typeof value.runner === 'string' &&
     typeof value.verdict === 'string' &&
@@ -118,6 +120,8 @@ export interface EvalRecord {
   readonly dirty?: boolean;
   readonly text_hash: string;
   readonly case_hash: string;
+  /** The hash of the run's inputs beside case and text at `commit` (`src/eval/inputs.ts`); absent in older records. */
+  readonly inputs_hash?: string;
   readonly model: string;
   readonly runner: string;
   readonly date: string;

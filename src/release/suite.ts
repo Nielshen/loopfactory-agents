@@ -15,7 +15,11 @@
  *   runner's `package.json` and lockfile, `src/eval.ts` and `src/eval/`),
  *   and, for a case that runs the CLI (its fixture sources
  *   `evals/lib/offer-cli.sh`, or a check imports from `src/`), `bin/` and
- *   `src/`. Test files (`*.test.ts`) never run in a case and do not count.
+ *   `src/`. Test files (`*.test.ts`) never run in a case and do not count
+ *   (`src/eval/inputs.ts`). When that commit is not in the clone, as after
+ *   a squash merge of the branch it ran on, the record's `inputs_hash`
+ *   must equal the hash of the same inputs at HEAD, and the working tree
+ *   must not differ from HEAD in them; a record without one is skipped.
  *
  * The newest record on the case's current inputs decides (a rejected run,
  * stopped by a usage limit or a timeout, has no result and is skipped), so
@@ -34,6 +38,7 @@ import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import { readCase } from '../eval/case.ts';
 import { DEFAULT_MODEL } from '../eval/config.ts';
+import { inputsHash, runInputs } from '../eval/inputs.ts';
 import { HISTORY_FILE, greenVerdict } from '../eval/records.ts';
 import type { EvalRecord } from '../eval/records.ts';
 import {
@@ -44,18 +49,6 @@ import {
   hashTargets,
 } from '../eval/targets.ts';
 import { VERSIONED_FILES } from './version.ts';
-
-/** What every run depends on beside its case and text: the eval library and runner. */
-const RUNNER_PATHS: readonly string[] = [
-  'evals/lib/',
-  'evals/package.json',
-  'evals/bun.lock',
-  'src/eval.ts',
-  'src/eval/',
-];
-/** What a case that runs the CLI depends on as well. */
-const CLI_PATHS: readonly string[] = ['bin/', 'src/'];
-const USES_CLI = /offer-cli\.sh|\.\.\/\.\.\/\.\.\/\.\.\/src\//;
 
 /** The files a release commit may change after the suite ran. */
 export const RELEASE_FILES: readonly string[] = [
@@ -88,12 +81,14 @@ export async function caseFindings(
   records: readonly EvalRecord[],
   model: string = DEFAULT_MODEL,
 ): Promise<Map<string, string>> {
-  const changedSince = memo(async (commit: string) =>
-    changedFiles(root, commit),
-  );
+  const head = await exec(['git', 'rev-parse', 'HEAD'], { cwd: root });
+  const diffs: Diffs = {
+    changedSince: memo(async (commit: string) => changedFiles(root, commit)),
+    ...(head.code === 0 ? { head: head.stdout.trim() } : {}),
+  };
   const findings = new Map<string, string>();
   for (const name of (await gateSplit(root)).gating) {
-    const finding = await caseFinding(root, name, records, model, changedSince);
+    const finding = await caseFinding(root, name, records, model, diffs);
     if (finding !== undefined) findings.set(name, finding);
   }
   return findings;
@@ -132,7 +127,7 @@ async function caseFinding(
   name: string,
   records: readonly EvalRecord[],
   model: string,
-  changedSince: (commit: string) => Promise<string[] | undefined>,
+  diffs: Diffs,
 ): Promise<string | undefined> {
   const evalCase = await readCase(root, name);
   const caseHash = await hashCase(root, name, WORKTREE);
@@ -154,18 +149,11 @@ async function caseFinding(
     return `${name}: no green record on ${model} for the case and text in this tree (loopfactory eval green ${name})`;
   let newest: string | undefined;
   for (const record of candidates) {
-    const changed = await changedSince(record.commit);
-    if (changed === undefined) {
-      newest ??= `its record's commit ${record.commit} is not in this clone`;
+    const extra = await inputChanges(root, name, record, inputs, diffs);
+    if (extra === undefined) {
+      newest ??= `its record's commit ${record.commit} is not in this clone${record.inputs_hash === undefined ? '' : ", and its inputs hash differs from HEAD's"}`;
       continue;
     }
-    const extra = changed.filter(
-      (file) =>
-        !file.endsWith('.test.ts') &&
-        inputs.some((path) =>
-          path.endsWith('/') ? file.startsWith(path) : file === path,
-        ),
-    );
     if (extra.length > 0) {
       newest ??= `its inputs changed since its run at ${record.commit.slice(0, 12)}: ${shortList(extra)}`;
       continue;
@@ -178,33 +166,43 @@ async function caseFinding(
   return `${name}: no green record for this tree; ${newest ?? ''}`;
 }
 
-/** The paths a case's run depended on beside its case and text: the runner, and the CLI where the case runs it. */
-export async function runInputs(
+/**
+ * The inputs that differ between the record's run and the working tree;
+ * `undefined` when that is unknown. A record whose commit is not in the
+ * clone (a squash merge drops a branch's commits) is compared by its
+ * `inputs_hash` with HEAD's, and HEAD with the working tree.
+ */
+async function inputChanges(
   root: string,
   name: string,
-): Promise<readonly string[]> {
-  return [...RUNNER_PATHS, ...((await usesCli(root, name)) ? CLI_PATHS : [])];
+  record: EvalRecord,
+  inputs: readonly string[],
+  diffs: Diffs,
+): Promise<string[] | undefined> {
+  const changed = await diffs.changedSince(record.commit);
+  if (changed !== undefined) return onlyInputs(changed, inputs);
+  if (
+    record.inputs_hash === undefined ||
+    diffs.head === undefined ||
+    record.inputs_hash !== (await inputsHash(root, diffs.head, name))
+  )
+    return undefined;
+  const sinceHead = await diffs.changedSince(diffs.head);
+  return sinceHead === undefined ? undefined : onlyInputs(sinceHead, inputs);
 }
 
-/** Whether a case runs the CLI: its fixture offers it, or a check imports its code. */
-async function usesCli(root: string, name: string): Promise<boolean> {
-  const listed = await exec(
-    [
-      'git',
-      'ls-files',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-      '--',
-      `evals/cases/${name}`,
-    ],
-    { cwd: root },
+/** The files among `changed` under `inputs`, test files aside. */
+function onlyInputs(
+  changed: readonly string[],
+  inputs: readonly string[],
+): string[] {
+  return changed.filter(
+    (file) =>
+      !file.endsWith('.test.ts') &&
+      inputs.some((path) =>
+        path.endsWith('/') ? file.startsWith(path) : file === path,
+      ),
   );
-  for (const file of listed.stdout.split('\n').filter((line) => line !== '')) {
-    const text = await Bun.file(join(root, file)).text();
-    if (USES_CLI.test(text)) return true;
-  }
-  return false;
 }
 
 /** A green record of 3 passing runs on `model`, not dirty. */
@@ -261,4 +259,10 @@ function memo<T>(
     cache.set(key, loading);
     return loading;
   };
+}
+
+/** How the working tree differs from a commit, and the commit HEAD names when there is one. */
+interface Diffs {
+  readonly changedSince: (commit: string) => Promise<string[] | undefined>;
+  readonly head?: string;
 }

@@ -24,10 +24,11 @@ import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import { readCase } from '../eval/case.ts';
 import { DEFAULT_MODEL } from '../eval/config.ts';
+import { inputBlobs, runInputs } from '../eval/inputs.ts';
 import { HISTORY_FILE, parseHistory } from '../eval/records.ts';
 import type { EvalRecord } from '../eval/records.ts';
 import { atCommit, hashCase, hashTargets } from '../eval/targets.ts';
-import { gateSplit, isGreenRun, runInputs } from './suite.ts';
+import { gateSplit, isGreenRun } from './suite.ts';
 
 /** The plan for every gating case of `root`, checked against the old clone `from`. */
 export async function reanchorPlan(
@@ -123,8 +124,8 @@ async function caseStep(
     )
       continue;
     const [before, after] = await Promise.all([
-      blobs(from, record.commit, inputs),
-      blobs(root, head, inputs),
+      inputBlobs(from, record.commit, inputs),
+      inputBlobs(root, head, inputs),
     ]);
     if (before !== after) continue;
     if (!isGreenRun(record, model))
@@ -144,25 +145,6 @@ async function caseStep(
     case: name,
     reason: 'no record whose inputs are byte-identical to HEAD',
   };
-}
-
-/** `<blob> <path>` of every file under `paths` at `commit`, test files aside, sorted. */
-async function blobs(
-  root: string,
-  commit: string,
-  paths: readonly string[],
-): Promise<string> {
-  const listed = await git(root, ['ls-tree', '-r', commit, '--', ...paths]);
-  return listed
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => {
-      const [meta = '', path = ''] = line.split('\t');
-      return `${meta.split(' ')[2] ?? ''} ${path}`;
-    })
-    .filter((line) => !line.endsWith('.test.ts'))
-    .toSorted()
-    .join('\n');
 }
 
 /** Whether `commit` is in the history of `head`: a squashed branch's commit may be in the clone but not in it. */

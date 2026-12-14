@@ -39,6 +39,7 @@ import { readCase } from './eval/case.ts';
 import type { EvalCase } from './eval/case.ts';
 import { DEFAULT_MODEL, promptfooConfig } from './eval/config.ts';
 import type { Arm } from './eval/config.ts';
+import { inputsHash } from './eval/inputs.ts';
 import { fixtureEnv, runnerEnv } from './eval/isolation.ts';
 import {
   appendRecord,
@@ -335,6 +336,7 @@ async function runInDir(
     ...(dirty ? { dirty } : {}),
     text_hash: frozen.textHash,
     case_hash: frozen.caseHash,
+    inputs_hash: await inputsHash(root, textCommit, evalCase.name),
     model: options.model,
     runner: await runnerName(root),
     date: new Date().toISOString(),
