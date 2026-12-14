@@ -9,14 +9,16 @@
  * has nobody to answer and the call is refused. Best effort: least privilege
  * and short-lived credentials are the real protection.
  *
- * Heredoc bodies and quoted message arguments (`-m`, `--body`, `--title`,
- * unless they run a command) are text, not commands, and are dropped first.
+ * Heredoc bodies (unless a shell, ssh or an interpreter reads them) and
+ * quoted message arguments (`-m`, `--body`, `--title`, git's and gh's `-t`
+ * and `-b`, unless they run a command) are text and are dropped first.
  * Each simple command of the line (split at `;`, `&&`, `||`, `|`, `&`,
  * newlines, `$(`, `(`, `)` and backticks, leading `VAR=value`, `sudo`,
  * `command`, `exec`, `nohup` and `time` removed, output redirections removed
  * because a write prints nothing, a path before the program dropped,
- * `sh -c '…'` read inside) is matched against the defaults first, then the
- * repo's own patterns. A dump piped straight into a count-only filter (`wc`,
+ * `sh -c '…'` and ssh's quoted command read inside) is matched. The defaults
+ * run on the whole line before the repo's own patterns, so a slow repo
+ * pattern cannot time the hook out before they ran. A dump piped straight into a count-only filter (`wc`,
  * `grep -c`, `grep -q`) prints no value and passes.
  *
  * A repo extends the list in its `harness.config.ts` under
@@ -67,13 +69,27 @@ const BROKER_WAY =
 const COUNT_ONLY = /^(?:wc\b|grep\s+(?:-\w*[cq]\w*|--count|--quiet)\b)/;
 const PREFIX =
   /^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+|(?:sudo|command|exec|nohup|time)\s+)+/;
-const SHELL_C = /^(?:ba|z|da)?sh\s+-c\s+(['"])([\s\S]*)\1\s*$/;
-/** A heredoc body up to its end word (or the end of the line): text, not commands. */
+/** A command line run by another program: `sh -c '…'`, or ssh's quoted remote command. */
+const INNER = /^(?:(?:ba|z|da)?sh\s+-c\s+|ssh\s.*?)(['"])([\s\S]*)\1\s*$/;
+/**
+ * A heredoc body up to its end word (or the end of the line): text, not
+ * commands, unless a shell, ssh or an interpreter reads it (`RUNS_BODY`).
+ */
 const HEREDOC =
   /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g;
+const RUNS_BODY =
+  /^(?:(?:ba|z|da|k)?sh|ssh|python\d*(?:\.\d+)?|node|bun|deno|ruby|perl|php)$/;
 /** A quoted message argument; a double-quoted one that runs a command stays. */
-const MESSAGE =
-  /(\s(?:-m|--message|-b|--body|-t|--title|--notes)(?:\s+|=))(?:'[^']*'|"(?:\\.|[^"\\$`]|\$(?!\())*")/g;
+const QUOTED = String.raw`(?:'[^']*'|"(?:\\.|[^"\\$\x60]|\$(?!\())*")`;
+const MESSAGE = new RegExp(
+  String.raw`(\s(?:-m|--message|--body|--title|--notes)(?:\s+|=))${QUOTED}`,
+  'g',
+);
+/** `-t` and `-b` are the title and body only for git and gh. */
+const SHORT_MESSAGE = new RegExp(
+  String.raw`(?<=\b(?:git|gh)\s[^;&|\n]*)(\s-[tb](?:\s+|=))${QUOTED}`,
+  'g',
+);
 /** An output redirection and its target: a write prints nothing. */
 const REDIRECT = /(?:\d|&)?>>?\s*(?:'[^']*'|"[^"]*"|[^\s;&|<>]+)/g;
 const FILE_TOOLS: Readonly<Record<string, readonly string[]>> = {
@@ -96,7 +112,10 @@ export function decide(
   const dump =
     tool === 'Bash'
       ? typeof fields.command === 'string'
-        ? findDump(fields.command, patterns(extra))
+        ? (findDump(fields.command) ??
+          (extra.length > 0
+            ? findDump(fields.command, compile(extra))
+            : undefined))
         : undefined
       : secretFileUse(tool, fields);
   if (dump === undefined) return undefined;
@@ -115,11 +134,14 @@ export function findDump(
   line: string,
   compiled: readonly RegExp[] = patterns(),
 ): string | undefined {
-  const commands = line.replace(HEREDOC, ' $3').replace(MESSAGE, "$1''");
+  const commands = line
+    .replace(HEREDOC, textBody)
+    .replace(MESSAGE, "$1''")
+    .replace(SHORT_MESSAGE, "$1''");
   for (const pipeline of commands.split(/;|&&|\|\||\n|&(?!>)|\$\(|[()`]/)) {
     const parts = pipeline.split('|').map(simple);
     for (const [index, part] of parts.entries()) {
-      const inner = SHELL_C.exec(part)?.[2];
+      const inner = INNER.exec(part)?.[2];
       if (inner !== undefined) {
         const found = findDump(inner, compiled);
         if (found !== undefined) return found;
@@ -132,6 +154,22 @@ export function findDump(
     }
   }
   return undefined;
+}
+
+/** A heredoc without its body, unless the program it feeds runs the body. */
+function textBody(
+  heredoc: string,
+  _quote: string,
+  _word: string,
+  rest: string,
+  offset: number,
+  line: string,
+): string {
+  const before = line.slice(line.lastIndexOf('\n', offset - 1) + 1, offset);
+  const command = simple(
+    before.split(/;|&&|\|\||\||&|\$\(|[()`]/).at(-1) ?? '',
+  );
+  return RUNS_BODY.test(command.split(/\s/)[0] ?? '') ? heredoc : ` ${rest}`;
 }
 
 /** `Read <path>` or `Grep <path>` when a file tool's path or glob names a secret file. */
@@ -148,7 +186,12 @@ function secretFileUse(
 
 /** The default patterns plus a repo's own, compiled; an invalid one is skipped. */
 export function patterns(extra: readonly string[] = []): RegExp[] {
-  return [...DEFAULT_COMMANDS, ...extra].flatMap((source) => {
+  return compile([...DEFAULT_COMMANDS, ...extra]);
+}
+
+/** Each source as a case-insensitive pattern; an invalid one is skipped. */
+function compile(sources: readonly string[]): RegExp[] {
+  return sources.flatMap((source) => {
     try {
       return [new RegExp(source, 'i')];
     } catch {

@@ -119,6 +119,32 @@ describe('secret guard: guard-blocks-dump', () => {
     expect(findDump('git commit -m "$(cat .env)"')).toBe('cat .env');
   });
 
+  test('a heredoc read by a shell, ssh or an interpreter is checked', () => {
+    expect(findDump('bash <<EOF\nprintenv\nEOF')).toBe('printenv');
+    expect(findDump("cd x && ssh host <<'EOF'\ncat .env\nEOF")).toBe(
+      'cat .env',
+    );
+    expect(findDump('python3 - <<EOF\nprint(1)\nEOF\nenv')).toBe('env');
+    expect(findDump('cat <<EOF\nprintenv\nEOF')).toBeUndefined();
+  });
+
+  test('-t and -b are message flags only for git and gh', () => {
+    expect(findDump('ssh -t host "cat .env"')).toBe('cat .env');
+    expect(
+      findDump('gh pr create -t "cat .env" -b "printenv"'),
+    ).toBeUndefined();
+  });
+
+  test('the defaults run on the whole line before a repo pattern', () => {
+    const slow = String.raw`(a+)+$`;
+    const line = `echo ${'a'.repeat(27)}!; cat .env`;
+    const start = performance.now();
+    expect(
+      decide(bash(line), [slow])?.hookSpecificOutput.permissionDecision,
+    ).toBe('ask');
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
   test('Read and Grep on a secret file are held too', () => {
     const tool = (
       name: string,
