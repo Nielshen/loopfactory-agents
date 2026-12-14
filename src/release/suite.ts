@@ -133,6 +133,9 @@ async function caseFinding(
   const caseHash = await hashCase(root, name, WORKTREE);
   const textHash = await hashTargets(root, evalCase.targets, WORKTREE);
   const inputs = await runInputs(root, name);
+  const hashAt = memo(async (commit: string) =>
+    inputsHash(root, commit, inputs),
+  );
   const candidates = records
     .filter(
       (record) =>
@@ -149,9 +152,9 @@ async function caseFinding(
     return `${name}: no green record on ${model} for the case and text in this tree (loopfactory eval green ${name})`;
   let newest: string | undefined;
   for (const record of candidates) {
-    const extra = await inputChanges(root, name, record, inputs, diffs);
-    if (extra === undefined) {
-      newest ??= `its record's commit ${record.commit} is not in this clone${record.inputs_hash === undefined ? '' : ", and its inputs hash differs from HEAD's"}`;
+    const extra = await inputChanges(record, inputs, diffs, hashAt);
+    if (typeof extra === 'string') {
+      newest ??= `its record's commit ${record.commit} is not in this clone${extra}`;
       continue;
     }
     if (extra.length > 0) {
@@ -167,28 +170,28 @@ async function caseFinding(
 }
 
 /**
- * The inputs that differ between the record's run and the working tree;
- * `undefined` when that is unknown. A record whose commit is not in the
- * clone (a squash merge drops a branch's commits) is compared by its
- * `inputs_hash` with HEAD's, and HEAD with the working tree.
+ * The inputs that differ between the record's run and the working tree, or,
+ * when that is unknown because the record's commit is not in the clone (a
+ * squash merge drops a branch's commits), why its `inputs_hash` cannot
+ * stand in: it is compared with the hash at HEAD (`hashAt`), and HEAD with
+ * the working tree. The reason is empty for a record without the hash.
  */
 async function inputChanges(
-  root: string,
-  name: string,
   record: EvalRecord,
   inputs: readonly string[],
   diffs: Diffs,
-): Promise<string[] | undefined> {
+  hashAt: (commit: string) => Promise<string>,
+): Promise<string[] | string> {
   const changed = await diffs.changedSince(record.commit);
   if (changed !== undefined) return onlyInputs(changed, inputs);
-  if (
-    record.inputs_hash === undefined ||
-    diffs.head === undefined ||
-    record.inputs_hash !== (await inputsHash(root, diffs.head, name))
-  )
-    return undefined;
+  if (record.inputs_hash === undefined) return '';
+  if (diffs.head === undefined) return ', and HEAD names no commit';
+  if (record.inputs_hash !== (await hashAt(diffs.head)))
+    return ", and its inputs hash differs from HEAD's";
   const sinceHead = await diffs.changedSince(diffs.head);
-  return sinceHead === undefined ? undefined : onlyInputs(sinceHead, inputs);
+  return sinceHead === undefined
+    ? ', and git cannot diff the working tree against HEAD'
+    : onlyInputs(sinceHead, inputs);
 }
 
 /** The files among `changed` under `inputs`, test files aside. */

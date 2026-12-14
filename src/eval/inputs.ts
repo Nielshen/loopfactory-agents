@@ -26,14 +26,42 @@ const RUNNER_PATHS: readonly string[] = [
 const CLI_PATHS: readonly string[] = ['bin/', 'src/'];
 const USES_CLI = /offer-cli\.sh|\.\.\/\.\.\/\.\.\/\.\.\/src\//;
 
-/** The sha256 of the case's run inputs at `commit`: of `inputBlobs`. */
+/** The sha256 of `inputBlobs` at `commit`. */
 export async function inputsHash(
   root: string,
   commit: string,
-  name: string,
+  inputs: readonly string[],
 ): Promise<string> {
-  const listed = await inputBlobs(root, commit, await runInputs(root, name));
+  const listed = await inputBlobs(root, commit, inputs);
   return createHash('sha256').update(listed).digest('hex');
+}
+
+/** The files under `inputs` that differ from HEAD or are untracked, test files aside, sorted. */
+export async function dirtyInputs(
+  root: string,
+  inputs: readonly string[],
+): Promise<string[]> {
+  const status = await exec(
+    [
+      'git',
+      'status',
+      '--porcelain',
+      '-z',
+      '--untracked-files=all',
+      '--no-renames',
+      '--',
+      ...inputs,
+    ],
+    { cwd: root },
+  );
+  if (status.code !== 0)
+    throw new Error(`git status failed: ${status.stderr.trim()}`);
+  return status.stdout
+    .split('\0')
+    .filter((entry) => entry !== '')
+    .map((entry) => entry.slice(3))
+    .filter((path) => !path.endsWith('.test.ts'))
+    .toSorted();
 }
 
 /** The paths a case's run depended on beside its case and text: the runner, and the CLI where the case runs it. */
@@ -44,7 +72,7 @@ export async function runInputs(
   return [...RUNNER_PATHS, ...((await usesCli(root, name)) ? CLI_PATHS : [])];
 }
 
-/** `<blob> <path>` of every file under `paths` at `commit`, test files aside, sorted. */
+/** `<mode> blob <id> <path>` of every file under `paths` at `commit`, test files aside, sorted: a mode change counts. */
 export async function inputBlobs(
   root: string,
   commit: string,
@@ -60,7 +88,7 @@ export async function inputBlobs(
     .filter((line) => line !== '')
     .map((line) => {
       const [meta = '', path = ''] = line.split('\t');
-      return `${meta.split(' ')[2] ?? ''} ${path}`;
+      return `${meta} ${path}`;
     })
     .filter((line) => !line.endsWith('.test.ts'))
     .toSorted()

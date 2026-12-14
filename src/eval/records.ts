@@ -116,11 +116,11 @@ export interface EvalRecord {
   readonly targets: readonly string[];
   /** The commit the text came from: the base for red, the head for green. */
   readonly commit: string;
-  /** True when the case, or for green and ablation the text, that ran differed from HEAD. */
+  /** True when the case, the run's inputs, or for green and ablation the text, that ran differed from HEAD. */
   readonly dirty?: boolean;
   readonly text_hash: string;
   readonly case_hash: string;
-  /** The hash of the run's inputs beside case and text at `commit` (`src/eval/inputs.ts`); absent in older records. */
+  /** The hash of the run's inputs beside case and text at the HEAD it ran from, the `commit` of a green record (`src/eval/inputs.ts`); absent in older records. */
   readonly inputs_hash?: string;
   readonly model: string;
   readonly runner: string;

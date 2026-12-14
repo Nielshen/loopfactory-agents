@@ -39,7 +39,7 @@ import { readCase } from './eval/case.ts';
 import type { EvalCase } from './eval/case.ts';
 import { DEFAULT_MODEL, promptfooConfig } from './eval/config.ts';
 import type { Arm } from './eval/config.ts';
-import { inputsHash } from './eval/inputs.ts';
+import { dirtyInputs, inputsHash, runInputs } from './eval/inputs.ts';
 import { fixtureEnv, runnerEnv } from './eval/isolation.ts';
 import {
   appendRecord,
@@ -269,6 +269,9 @@ async function runInDir(
   const textCommit =
     textSource.kind === 'commit' ? textSource.commit : headCommit;
   const frozen = await freeze(root, runDir, evalCase, textSource);
+  const inputs = await runInputs(root, evalCase.name);
+  const inputsAtHead = await inputsHash(root, headCommit, inputs);
+  const inputsDirty = (await dirtyInputs(root, inputs)).length > 0;
   const copy = await readCase(frozen.repo, evalCase.name);
   const workspace = join(runDir, 'workspace');
   await buildFixture(frozen.repo, copy.name, workspace, env);
@@ -323,6 +326,7 @@ async function runInDir(
         ? greenVerdict(withRuns)
         : 'ablation';
   const dirty =
+    inputsDirty ||
     frozen.caseHash !==
       (await hashCase(root, evalCase.name, atCommit(headCommit))) ||
     (textSource.kind === 'worktree' &&
@@ -336,7 +340,7 @@ async function runInDir(
     ...(dirty ? { dirty } : {}),
     text_hash: frozen.textHash,
     case_hash: frozen.caseHash,
-    inputs_hash: await inputsHash(root, textCommit, evalCase.name),
+    inputs_hash: inputsAtHead,
     model: options.model,
     runner: await runnerName(root),
     date: new Date().toISOString(),

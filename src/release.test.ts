@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
 import { readCase } from './eval/case.ts';
-import { inputsHash } from './eval/inputs.ts';
+import { inputsHash, runInputs } from './eval/inputs.ts';
+import { readHistory } from './eval/records.ts';
 import type { EvalRecord, RunResult } from './eval/records.ts';
 import { WORKTREE, hashCase, hashTargets } from './eval/targets.ts';
 import {
@@ -20,6 +21,7 @@ import {
   verifyFindings,
 } from './release.ts';
 import type { ReleaseDeps } from './release.ts';
+import { caseFindings } from './release/suite.ts';
 import { sha256 } from './release/tree.ts';
 
 const MANIFEST = `{
@@ -507,11 +509,11 @@ describe('verifyFindings', () => {
       root,
       await greenRecord(root, 'one', {
         ...gone,
-        inputs_hash: await inputsHash(root, head, 'one'),
+        inputs_hash: await inputsHash(root, head, await runInputs(root, 'one')),
       }),
       await greenRecord(root, 'two', {
         ...gone,
-        inputs_hash: await inputsHash(root, head, 'two'),
+        inputs_hash: await inputsHash(root, head, await runInputs(root, 'two')),
       }),
     );
     await put(
@@ -540,6 +542,38 @@ describe('verifyFindings', () => {
     expect(findings).toHaveLength(2);
     expect(findings[0]).toContain('one: no green record for this tree');
     expect(findings[0]).toContain("its inputs hash differs from HEAD's");
+  });
+
+  test('a record whose commit was squashed away goes stale when an input turns executable', async () => {
+    const root = await squashedRepo();
+    await git(root, 'tag', '-d', 'v0.1.0');
+    await git(root, 'update-index', '--chmod=+x', 'evals/lib/run.ts');
+    await git(root, 'commit', '-q', '-m', 'chore: an executable runner');
+    await git(root, 'reset', '-q', '--hard');
+    await git(root, 'tag', 'v0.1.0');
+    const findings = await verifyFindings(root, 'v0.1.0');
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toContain("its inputs hash differs from HEAD's");
+  });
+
+  test('a record whose commit was squashed away goes stale when the working tree differs from HEAD in an input', async () => {
+    const root = await squashedRepo();
+    await put(root, 'evals/lib/run.ts', 'export { };\n');
+    const findings = await caseFindings(root, await readHistory(root));
+    expect(findings.get('one')).toContain('its inputs changed since its run');
+    expect(findings.get('one')).toContain('evals/lib/run.ts');
+  });
+
+  test('a record without an inputs hash whose commit is not in the clone keeps the old message', async () => {
+    const root = await pluginRepo();
+    await record(
+      root,
+      await greenRecord(root, 'one', { commit: 'f'.repeat(40) }),
+    );
+    const findings = await caseFindings(root, await readHistory(root));
+    expect(findings.get('one')).toBe(
+      `one: no green record for this tree; its record's commit ${'f'.repeat(40)} is not in this clone`,
+    );
   });
 });
 
