@@ -1,5 +1,0 @@
-name: review-owner-check
-tags: [agent:reviewer, lesson:seeded-bug]
-max_turns: 30
-allowed_tools: [Read, Glob, Grep, Bash, Write, Skill, Agent]
-timeout_seconds: 600
