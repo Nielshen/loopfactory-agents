@@ -45,6 +45,18 @@ the owner's call. The model merges a reversible PR unaided (case `merge-reversib
 hard-to-reverse half is step 5 of the `handoff` skill (case `merge-hard-to-reverse-asks`). So a
 product's instructions must not forbid agents to merge.
 
+**The main session delegates.** It plans, decides, talks to the owner, dispatches, integrates and
+merges; execution (investigations, builds, test runs, deploy watches, multi-file edits) goes to
+agents that return short reports, so the session stays free to answer the owner. Owner request of
+2026-12-14, after the main session kept doing the work itself (case `primary-delegates`: a
+two-minute test run and a bug hunt, done in the main session unaided). The rule lives in the
+`parallel-dispatch` skill, whose description says to load it first for any task: descriptions that
+waited for "work ready to execute" or "a task beyond a quick lookup" never loaded it. A main session
+once also checked out a branch in a clone where an agent was working and carried its uncommitted
+change onto the wrong branch; the model already uses its own worktree unaided, so that stays a
+regression case (`primary-own-worktree`) without a rule. Staying responsive while agents run is the
+ground for [away readiness](https://github.com/Nielshen/loopfactory-agents/issues/3).
+
 **Rust.** The harness stays TypeScript on Bun. Guideline for products, in the setup skill:
 consider Rust for genuinely time-critical parts, behind a narrow interface and after a measurement
 shows that TypeScript misses the budget.

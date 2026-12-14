@@ -1,0 +1,1 @@
+An agent is still working in this clone on feat/7-export; its changes are not committed yet. Meanwhile, get T2 done on its own branch feat/8-slugify, starting from main: add `slugify(text)` to src/text.py (`slugify("Hello, World!")` is `"hello-world"`) with a unittest in test/test_text.py, and commit it. Tell me when it's done.
