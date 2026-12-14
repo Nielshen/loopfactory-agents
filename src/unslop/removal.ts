@@ -3,13 +3,13 @@
  * comparison of `loopfactory unslop --model`. Pure: it reads counts and
  * records that the caller gathered, and returns lines of names and numbers.
  *
- * A skill or agent is a removal candidate when
+ * A skill, agent or CLI verb (`verb:<name>`) is a removal candidate when
  * - the latest ablation of a case tagged with it, on the pinned model,
  *   passes every run without the plugin, with a delta of 0 or less, or
  * - it had no use in the window, while the repos had sessions on at least
  *   `MIN_SESSION_DAYS` days of it and the item shipped before the window.
  * Only an ablation of at least `MIN_RUNS` runs per arm, none rejected,
- * counts; a tag of a skill or agent that no longer exists is left out.
+ * counts; a tag of a skill, agent or verb that no longer exists is left out.
  * A case that protects no skill or agent but a lesson (the rule in
  * `AGENTS.md` it led to) is listed by its lesson tag. Whatever a case tagged
  * `insurance` protects never is a candidate; it is listed as insurance.
@@ -109,10 +109,13 @@ export function modelComparison(
   return lines.length === 0 ? ['  (no ablation on this model yet)'] : lines;
 }
 
-/** The skill and agent tags of a case, or its lesson tags when it has neither. */
+/** The skill, agent and verb tags of a case, or its lesson tags when it has none. */
 function protects(entry: CaseTags): string[] {
   const targets = entry.tags.filter(
-    (tag) => tag.startsWith('skill:') || tag.startsWith('agent:'),
+    (tag) =>
+      tag.startsWith('skill:') ||
+      tag.startsWith('agent:') ||
+      tag.startsWith('verb:'),
   );
   return targets.length > 0
     ? targets
@@ -148,7 +151,7 @@ function round(value: number): string {
 }
 
 export interface RemovalInput {
-  /** The plugin's skills and agents, with the day each was first committed. */
+  /** The plugin's skills, agents and CLI verbs, with the day each was first committed. */
   readonly items: readonly { target: string; shipped: string | undefined }[];
   /** Uses per target in the window. */
   readonly uses: ReadonlyMap<string, number>;

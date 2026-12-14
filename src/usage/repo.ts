@@ -7,7 +7,7 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { cliVerbs } from './cli-verbs.ts';
+import { scriptVerb } from './cli-verbs.ts';
 import { safeName } from './transcript.ts';
 
 /** The repo name of a working directory outside every repo. */
@@ -41,14 +41,17 @@ export function repoResolver(): RepoResolver {
   };
 }
 
-/** The scripts in `<root>/package.json` whose command runs a `loopfactory` verb. */
+/**
+ * The scripts in `<root>/package.json` whose command runs a `loopfactory`
+ * verb, or the CLI without one (`CLI_SCRIPT`).
+ */
 export function verbScripts(root: string): ReadonlyMap<string, string> {
   const scripts = new Map<string, string>();
   const manifest = readJson(join(root, 'package.json'));
   if (!isRecord(manifest) || !isRecord(manifest.scripts)) return scripts;
   for (const [name, command] of Object.entries(manifest.scripts)) {
     if (typeof command !== 'string') continue;
-    const [verb] = cliVerbs(command);
+    const verb = scriptVerb(command);
     if (verb !== undefined) scripts.set(name, verb);
   }
   return scripts;

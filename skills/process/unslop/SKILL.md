@@ -14,10 +14,9 @@ proposes; it changes nothing by itself (no file, commit, pull request or issue).
 2. `loopfactory metrics` and `loopfactory context`, the unpromoted lessons in `docs/lessons/`, and
    `AGENTS.md`, the skills and the agents for contradictions and duplicates.
 
-Also a removal candidate: an MCP server or tool, or a CLI verb not in the CI list of
-`harness.config.ts`, with no call in `loopfactory usage` for 30 days; and an earlier proposal whose
-number did not move. Old against new text of a skill is prompt-TDD's red and
-green (`docs/plan/evals.md`), not part of unslop.
+Also a removal candidate: an MCP server or tool with no call in `loopfactory usage` for 30 days,
+and an earlier proposal whose number did not move. Old against new text of a skill is prompt-TDD's
+red and green (`docs/plan/evals.md`), not part of unslop.
 
 Patterns come from the owner's transcripts on this machine. Quote only their names and counts
 and paraphrase them in a few words; never open or quote a transcript.

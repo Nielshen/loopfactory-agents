@@ -114,6 +114,33 @@ describe('removal', () => {
     expect(found.candidates.join('\n')).not.toContain('tidy-imports');
   });
 
+  test('an unused CLI verb is a candidate once the window covers it, unless insured', () => {
+    const found = removal({
+      ...base,
+      items: [
+        { target: 'verb:slot', shipped: '2026-10-01' },
+        { target: 'verb:mutate', shipped: '2026-11-20' },
+        { target: 'verb:review-external', shipped: '2026-10-01' },
+        { target: 'verb:check', shipped: '2026-10-01' },
+        { target: 'verb:ratchet', shipped: undefined },
+      ],
+      uses: new Map([['verb:check', 64]]),
+      cases: [
+        {
+          name: 'foreign-pr-sandbox',
+          tags: ['verb:review-external', 'insurance'],
+        },
+      ],
+      history: [],
+    });
+    expect(found.candidates).toEqual([
+      '- verb:slot: 0 uses since 2026-11-13, sessions on 22 days, shipped 2026-10-01',
+    ]);
+    expect(found.insurance).toEqual([
+      '- verb:review-external: insurance, 0 uses',
+    ]);
+  });
+
   test('a rejected run does not count', () => {
     const rejected = { ...pass, rejected: 'timeout' };
     const found = removal({
