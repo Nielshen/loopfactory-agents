@@ -1,7 +1,8 @@
 /**
  * What a case's run depends on beside its case and text: the eval library
  * and runner (`evals/lib/`, the runner's `package.json` and lockfile,
- * `src/eval.ts` and `src/eval/`) and, for a case that runs the CLI (its
+ * `src/eval.ts` and `src/eval/`), the tool guards every run with the plugin
+ * loads (`hooks/guards/`) and, for a case that runs the CLI (its
  * fixture sources `evals/lib/offer-cli.sh`, or a check imports from
  * `src/`), `bin/` and `src/`. Test files (`*.test.ts`) never run in a case
  * and do not count.
@@ -13,6 +14,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { GUARDS_DIR } from './targets.ts';
 
 /** What every run depends on beside its case and text: the eval library and runner. */
 const RUNNER_PATHS: readonly string[] = [
@@ -21,6 +23,7 @@ const RUNNER_PATHS: readonly string[] = [
   'evals/bun.lock',
   'src/eval.ts',
   'src/eval/',
+  GUARDS_DIR,
 ];
 /** What a case that runs the CLI depends on as well. */
 const CLI_PATHS: readonly string[] = ['bin/', 'src/'];

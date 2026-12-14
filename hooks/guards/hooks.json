@@ -2,11 +2,12 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Read|Grep",
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/hooks/guards/secret-guard.ts\""
+            "command": "bun \"${CLAUDE_PLUGIN_ROOT}/hooks/guards/secret-guard.ts\"",
+            "timeout": 5
           }
         ]
       }

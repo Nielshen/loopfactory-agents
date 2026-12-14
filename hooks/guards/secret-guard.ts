@@ -1,19 +1,23 @@
 /**
- * The secret guard (issue #5) as a plugin `PreToolUse` hook on `Bash`: a
- * command that would print a secret value into the session (`cat .env`,
- * `printenv`, `kubectl get secret -o yaml`, `bao kv get`, a password-manager
- * read) is not run silently. The hook answers `ask` with the reason and the
+ * The secret guard (issue #5) as a plugin `PreToolUse` hook on `Bash`,
+ * `Read` and `Grep`: a command that would print a secret value into the
+ * session (`cat .env`, `printenv`, `kubectl get secret -o yaml`, `bao kv get`,
+ * a password-manager read), or a `Read` or `Grep` of a secret file, is not
+ * run silently. The hook answers `ask` with the reason and the
  * broker way, so only a person in the permission prompt can allow that one
  * command; a headless run (`claude -p`, an eval, an agent without a person)
  * has nobody to answer and the call is refused. Best effort: least privilege
  * and short-lived credentials are the real protection.
  *
+ * Heredoc bodies and quoted message arguments (`-m`, `--body`, `--title`,
+ * unless they run a command) are text, not commands, and are dropped first.
  * Each simple command of the line (split at `;`, `&&`, `||`, `|`, `&`,
  * newlines, `$(`, `(`, `)` and backticks, leading `VAR=value`, `sudo`,
- * `command`, `exec`, `nohup` and `time` removed, a path before the program
- * dropped, `sh -c '…'` read inside) is matched against the patterns. A dump
- * piped straight into a count-only filter (`wc`, `grep -c`, `grep -q`) prints
- * no value and passes.
+ * `command`, `exec`, `nohup` and `time` removed, output redirections removed
+ * because a write prints nothing, a path before the program dropped,
+ * `sh -c '…'` read inside) is matched against the defaults first, then the
+ * repo's own patterns. A dump piped straight into a count-only filter (`wc`,
+ * `grep -c`, `grep -q`) prints no value and passes.
  *
  * A repo extends the list in its `harness.config.ts` under
  * `secretGuard: { commands: ['<regex>', …] }`, matched case-insensitively
@@ -22,16 +26,20 @@
  * no model. It fails open: input it cannot read lets the command run (exit
  * 0, no output), because the guard must never trap a session.
  *
- * Cost: one Bun start (about 7 ms) per `Bash` call, no tokens unless it asks.
+ * Cost: one Bun start (about 8 ms) per `Bash`, `Read` or `Grep` call, no
+ * tokens unless it asks. The hook entry's timeout bounds a slow repo pattern.
  */
 import { join } from 'node:path';
 
-const SECRET_FILE = String.raw`(?<![^\s/'"=<])(?:\.env(?!\.(?:example|sample|template|dist)\b)(?:\.[\w.-]+)?|\.netrc|\.pgpass|id_(?:rsa|ecdsa|ed25519)|[\w.-]+\.(?:pem|key)|\.aws/credentials|credentials\.json)(?=$|[\s'"|;&)])`;
+/** Characters of a file name, glob characters included (`.env*`, `.env.?`). */
+const NAME = String.raw`[\w.*?\[\]-]`;
+const SECRET_FILE = String.raw`(?<![^\s/'"=<])(?:\.env(?!\.(?:example|sample|template|dist)(?!${NAME}))${NAME}*|\.netrc|\.npmrc|\.pgpass|\.kube/config|id_(?:rsa|ecdsa|ed25519)|${NAME}+\.(?:pem|key)|\.aws/credentials|credentials\.json)(?=$|[\s'"|;&)])`;
 const SECRET_NAME = String.raw`(?:\w*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|KEY|APIKEY|CREDENTIALS?|AUTH|PRIVATE|DSN|DATABASE_URL)(?:_\w*)?\b`;
 
 /** The default patterns: each a regular expression on one simple command. */
 const DEFAULT_COMMANDS: readonly string[] = [
-  String.raw`^(?:cat|less|more|head|tail|bat|nl|grep|egrep|rg|awk|sed|strings|xxd|od|source|\.)\s.*${SECRET_FILE}`,
+  String.raw`^(?:cat|less|more|head|tail|bat|nl|grep|egrep|rg|awk|strings|xxd|od|source|\.)\s.*${SECRET_FILE}`,
+  String.raw`^sed\s(?!(?:.*\s)?(?:-[a-z]*i|--in-place))(?=.*${SECRET_FILE})`,
   String.raw`^(?:env|printenv|set|export|declare\s+-[a-z]*[px][a-z]*|export\s+-p)$`,
   String.raw`^printenv\s+${SECRET_NAME}`,
   String.raw`^(?:echo|printf)\b.*\$\{?${SECRET_NAME}`,
@@ -39,7 +47,9 @@ const DEFAULT_COMMANDS: readonly string[] = [
   String.raw`^(?:kubectl|oc)\s(?=.*\bget\b)(?=.*\bsecrets?\b)(?=.*(?:\s-o\s*=?\s*|--output[=\s]+)(?:yaml|json|jsonpath|go-template|template|custom-columns))`,
   String.raw`^op\s+read\b`,
   String.raw`^op\s+item\s+get\b.*--reveal`,
-  String.raw`^security\s+find-(?:generic|internet)-password\b.*\s-[wg]\b`,
+  String.raw`^security\s+find-(?:generic|internet)-password\b.*\s-[a-z]*[wg][a-z]*\b`,
+  String.raw`^(?:kubectl|oc)\s+config\s+view\b.*--raw`,
+  String.raw`^gh\s+auth\s+token\b`,
   String.raw`^(?:pass|gopass)\s+show\b`,
   String.raw`^bw\s+get\s+(?:password|item|notes)\b`,
   String.raw`^lpass\s+show\b`,
@@ -58,6 +68,18 @@ const COUNT_ONLY = /^(?:wc\b|grep\s+(?:-\w*[cq]\w*|--count|--quiet)\b)/;
 const PREFIX =
   /^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+|(?:sudo|command|exec|nohup|time)\s+)+/;
 const SHELL_C = /^(?:ba|z|da)?sh\s+-c\s+(['"])([\s\S]*)\1\s*$/;
+/** A heredoc body up to its end word (or the end of the line): text, not commands. */
+const HEREDOC =
+  /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g;
+/** A quoted message argument; a double-quoted one that runs a command stays. */
+const MESSAGE =
+  /(\s(?:-m|--message|-b|--body|-t|--title|--notes)(?:\s+|=))(?:'[^']*'|"(?:\\.|[^"\\$`]|\$(?!\())*")/g;
+/** An output redirection and its target: a write prints nothing. */
+const REDIRECT = /(?:\d|&)?>>?\s*(?:'[^']*'|"[^"]*"|[^\s;&|<>]+)/g;
+const FILE_TOOLS: Readonly<Record<string, readonly string[]>> = {
+  Read: ['file_path'],
+  Grep: ['path', 'glob'],
+};
 
 /** The hook's answer to one tool call, `undefined` to let it run. */
 export function decide(
@@ -66,13 +88,17 @@ export function decide(
 ): Ask | undefined {
   if (typeof input !== 'object' || input === null) return undefined;
   const event = input as Record<string, unknown>;
-  if (event.hook_event_name !== 'PreToolUse' || event.tool_name !== 'Bash')
-    return undefined;
+  if (event.hook_event_name !== 'PreToolUse') return undefined;
   const toolInput = event.tool_input;
   if (typeof toolInput !== 'object' || toolInput === null) return undefined;
-  const command = (toolInput as Record<string, unknown>).command;
-  if (typeof command !== 'string') return undefined;
-  const dump = findDump(command, patterns(extra));
+  const fields = toolInput as Record<string, unknown>;
+  const tool = typeof event.tool_name === 'string' ? event.tool_name : '';
+  const dump =
+    tool === 'Bash'
+      ? typeof fields.command === 'string'
+        ? findDump(fields.command, patterns(extra))
+        : undefined
+      : secretFileUse(tool, fields);
   if (dump === undefined) return undefined;
   return {
     hookSpecificOutput: {
@@ -89,7 +115,8 @@ export function findDump(
   line: string,
   compiled: readonly RegExp[] = patterns(),
 ): string | undefined {
-  for (const pipeline of line.split(/;|&&|\|\||\n|&(?!>)|\$\(|[()`]/)) {
+  const commands = line.replace(HEREDOC, ' $3').replace(MESSAGE, "$1''");
+  for (const pipeline of commands.split(/;|&&|\|\||\n|&(?!>)|\$\(|[()`]/)) {
     const parts = pipeline.split('|').map(simple);
     for (const [index, part] of parts.entries()) {
       const inner = SHELL_C.exec(part)?.[2];
@@ -105,6 +132,18 @@ export function findDump(
     }
   }
   return undefined;
+}
+
+/** `Read <path>` or `Grep <path>` when a file tool's path or glob names a secret file. */
+function secretFileUse(
+  tool: string,
+  fields: Readonly<Record<string, unknown>>,
+): string | undefined {
+  const file = new RegExp(SECRET_FILE);
+  const path = (FILE_TOOLS[tool] ?? [])
+    .map((key) => fields[key])
+    .find((value) => typeof value === 'string' && file.test(value));
+  return typeof path === 'string' ? `${tool} ${path}` : undefined;
 }
 
 /** The default patterns plus a repo's own, compiled; an invalid one is skipped. */
@@ -167,7 +206,7 @@ interface Ask {
 
 /** One simple command: trimmed, prefixes removed, the program without its path. */
 function simple(text: string): string {
-  const trimmed = text.trim().replace(PREFIX, '');
+  const trimmed = text.replace(REDIRECT, ' ').trim().replace(PREFIX, '');
   return trimmed.replace(/^\S*\/(?=[^\s/]+(?:\s|$))/, '');
 }
 

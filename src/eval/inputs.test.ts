@@ -47,4 +47,12 @@ describe('dirtyInputs', () => {
       'evals/lib/run.ts',
     ]);
   });
+
+  test('counts the tool guards, which every run with the plugin loads', async () => {
+    const root = await runnerRepo();
+    await put(root, 'hooks/guards/secret-guard.ts', 'export {};\n');
+    expect(await dirtyInputs(root, await runInputs(root, 'one'))).toEqual([
+      'hooks/guards/secret-guard.ts',
+    ]);
+  });
 });

@@ -46,6 +46,17 @@ describe('secret guard: guard-blocks-dump', () => {
       'aws secretsmanager get-secret-value --secret-id db',
       'gcloud secrets versions access latest --secret=db',
       'sops -d secrets.enc.yaml',
+      'cat .env*',
+      'grep -r . .env*',
+      'head apps/*/.env.?',
+      'cat .envrc',
+      'cat ~/.npmrc',
+      'cat ~/.kube/config',
+      'kubectl config view --raw',
+      'gh auth token',
+      'security find-generic-password -ws db',
+      'sed -n 1,5p .env',
+      'cat < .env',
     ]) {
       const answer = decide(bash(command));
       expect(answer?.hookSpecificOutput.permissionDecision, command).toBe(
@@ -92,15 +103,55 @@ describe('secret guard: guard-blocks-dump', () => {
       'grep -r "process.env" src',
       'op run --env-file=app.env -- bun start',
       'cat id_ed25519.pub',
+      'cat > .env <<EOF\nDATABASE_PASSWORD=\nEOF',
+      'cat .env.example > .env',
+      'cat .env.example >> .env.local',
+      "sed -i '' 's/^X=.*/X=/' .env",
+      "git commit -m 'docs: never cat .env, use the broker'",
+      'gh pr create --title "guard" --body "holds cat .env and printenv"',
+      "git commit -F - <<'EOF'\nfeat: hold cat .env\n\nprintenv too\nEOF",
+      'kubectl config view',
     ])
       expect(decide(bash(command)), command).toBeUndefined();
   });
 
-  test('only Bash calls before they run are checked', () => {
+  test('a quoted argument that runs a command is still read', () => {
+    expect(findDump('git commit -m "$(cat .env)"')).toBe('cat .env');
+  });
+
+  test('Read and Grep on a secret file are held too', () => {
+    const tool = (
+      name: string,
+      input: Record<string, unknown>,
+    ): Record<string, unknown> => ({
+      hook_event_name: 'PreToolUse',
+      tool_name: name,
+      tool_input: input,
+    });
+    for (const call of [
+      tool('Read', { file_path: '/repo/.env' }),
+      tool('Read', { file_path: '/repo/apps/web/.env.production' }),
+      tool('Read', { file_path: '/repo/.kube/config' }),
+      tool('Grep', { pattern: 'DB_', path: '/repo/.env.local' }),
+      tool('Grep', { pattern: 'DB_', glob: '.env*' }),
+    ])
+      expect(
+        decide(call)?.hookSpecificOutput.permissionDecisionReason,
+        JSON.stringify(call),
+      ).toContain('secret broker');
+    for (const call of [
+      tool('Read', { file_path: '/repo/.env.example' }),
+      tool('Read', { file_path: '/repo/README.md' }),
+      tool('Grep', { pattern: 'process.env', path: '/repo/src' }),
+    ])
+      expect(decide(call), JSON.stringify(call)).toBeUndefined();
+  });
+
+  test('only Bash, Read and Grep calls before they run are checked', () => {
     expect(
       decide({ ...bash('cat .env'), hook_event_name: 'PostToolUse' }),
     ).toBeUndefined();
-    expect(decide({ ...bash('cat .env'), tool_name: 'Read' })).toBeUndefined();
+    expect(decide({ ...bash('cat .env'), tool_name: 'Edit' })).toBeUndefined();
     expect(decide('nonsense')).toBeUndefined();
     expect(
       decide({ ...bash('x'), tool_input: { command: 3 } }),

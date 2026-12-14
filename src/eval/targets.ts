@@ -16,7 +16,8 @@
  * as text of every agent: a hook file is part of each agent target's hash,
  * and a changed hook file changes every agent that exists. The tool guards
  * in `hooks/guards/` (the secret guard, its own `hooks.json` named by the
- * manifest) are deterministic and unit-tested, so they are no agent text.
+ * manifest) count into the hashes like any hook, but they are deterministic
+ * and unit-tested, so `prompt-tdd` asks no eval case for them.
  *
  * A case is `evals/cases/<name>/`. A hash covers every file of the unit, by
  * path and content, either at a commit or in the working tree, so a record
@@ -32,6 +33,8 @@ const DEFAULT_AGENTS = 'agents';
 export const IN_PROGRESS = 'skills/in-progress';
 /** The plugin's hooks: text of every agent target. */
 export const HOOKS_DIR = 'hooks';
+/** The plugin's tool guards: hook files, tested by unit tests, not by evals. */
+export const GUARDS_DIR = 'hooks/guards/';
 
 /** True for a path inside the layout: prompt text that `prompt-tdd` guards. */
 export function isPromptText(path: string, layout: PluginLayout): boolean {
@@ -77,11 +80,14 @@ export async function agentTargets(
   return unique(targets.filter((target) => target !== undefined)).toSorted();
 }
 
-/** True for a file of the plugin's hooks, which belong to every agent; the tool guards do not. */
+/** True for a file of the plugin's hooks, which belong to every agent. */
 export function isHookFile(path: string): boolean {
-  return (
-    path.startsWith(`${HOOKS_DIR}/`) && !path.startsWith(`${HOOKS_DIR}/guards/`)
-  );
+  return path.startsWith(`${HOOKS_DIR}/`);
+}
+
+/** True for a file of the plugin's tool guards, which need no eval case. */
+export function isGuardFile(path: string): boolean {
+  return path.startsWith(GUARDS_DIR);
 }
 
 /** The plugin's skill and agent locations at `source`, defaults included. */

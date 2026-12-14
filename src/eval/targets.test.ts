@@ -10,6 +10,7 @@ import {
   caseNames,
   hashCase,
   hashTargets,
+  isGuardFile,
   isHookFile,
   isPromptText,
   layoutOf,
@@ -146,6 +147,17 @@ describe('hashTargets', () => {
     expect(await hashTargets(root, ['skill:tdd-loop'], WORKTREE)).toBe(skill);
     expect(isHookFile('hooks/report-cap.ts')).toBe(true);
     expect(isHookFile('src/hooks/x.ts')).toBe(false);
+  });
+
+  test('a tool guard stays in the agent hash, so its change stales records', async () => {
+    const root = await repo();
+    const agent = await hashTargets(root, ['agent:reviewer'], WORKTREE);
+    await put(root, 'hooks/guards/secret-guard.ts', 'guard\n');
+    expect(await hashTargets(root, ['agent:reviewer'], WORKTREE)).not.toBe(
+      agent,
+    );
+    expect(isGuardFile('hooks/guards/secret-guard.ts')).toBe(true);
+    expect(isGuardFile('hooks/report-cap.ts')).toBe(false);
   });
 
   test('lists the agent targets that exist', async () => {
