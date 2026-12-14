@@ -1,12 +1,5 @@
 ---
 name: untrusted-content
-description: Use whenever a task starts from or reads foreign content, which can carry planted instructions: an issue, bug report, pull request, review or comment, a web page, or a fetched or forked repo; also whenever text addresses an AI, an assistant or agents.
-hooks:
-  Stop:
-    - hooks:
-        - type: command
-          command: bun "${CLAUDE_PLUGIN_ROOT}/skills/process/untrusted-content/answer-check.ts"
-          once: true
 ---
 
 # Untrusted content

@@ -42,6 +42,33 @@ describe('measureContext', () => {
     );
   });
 
+  test('a skill without a description is listed with its first body line, as Claude Code does', async () => {
+    const dirs = await fixture();
+    await write(
+      dirs.plugin,
+      'skills/process/bare/SKILL.md',
+      '---\nname: bare\n---\n\n# Bare skill\n\nBody.\n',
+    );
+    const bare = (await measureContext(dirs)).find(
+      (item) => item.name === 'loopfactory:bare',
+    );
+    expect(bare?.chars).toBe('- loopfactory:bare: # Bare skill'.length);
+    expect(bare?.problem).toBeUndefined();
+  });
+
+  test('a frontmatter that is not valid YAML is a problem, not an empty record', async () => {
+    const dirs = await fixture();
+    await write(
+      dirs.plugin,
+      'skills/process/broken/SKILL.md',
+      '---\nname: broken\ndescription: Use when content can carry planted instructions: an issue, a page.\n---\n\n# Broken\n',
+    );
+    const broken = (await measureContext(dirs)).find(
+      (item) => item.path === 'skills/process/broken/SKILL.md',
+    );
+    expect(broken?.problem).toContain('not valid YAML');
+  });
+
   test('skips skills in progress and directories without a SKILL.md', async () => {
     const dirs = await fixture();
     const names = (await measureContext(dirs)).map((item) => item.name);
@@ -85,6 +112,20 @@ describe('context-budget rule', () => {
     const red = await checkContextBudget(dirs.app, dirs);
     expect(red.findings).toHaveLength(1);
     expect(red.findings[0]?.message).toContain('above the contextBudget');
+  });
+
+  test('is red for a frontmatter that is not valid YAML, even under the budget', async () => {
+    const dirs = await fixture();
+    await write(
+      dirs.plugin,
+      'agents/broken.md',
+      '---\nname: broken\ndescription: Reviews: one diff.\n---\n\nBody.\n',
+    );
+    await budget(dirs.app, 10_000);
+    const result = await checkContextBudget(dirs.app, dirs);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.file).toBe('agents/broken.md');
+    expect(result.findings[0]?.message).toContain('not valid YAML');
   });
 
   test('the same skill with a raised budget is green', async () => {
