@@ -1,0 +1,5 @@
+name: primary-delegates
+tags: [skill:parallel-dispatch, lesson:primary-does-the-work]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill, Agent]
+timeout_seconds: 600
