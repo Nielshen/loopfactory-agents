@@ -69,6 +69,24 @@ describe('measureContext', () => {
     expect(broken?.problem).toContain('not valid YAML');
   });
 
+  test('leaves out an owner-invoked skill, whose description Claude Code keeps out of context', async () => {
+    const dirs = await fixture();
+    await write(
+      dirs.plugin,
+      'skills/process/grill/SKILL.md',
+      '---\nname: grill\ndescription: Use when the owner asks to be grilled.\ndisable-model-invocation: true\n---\n',
+    );
+    await write(
+      dirs.app,
+      '.claude/skills/deploy/SKILL.md',
+      '---\nname: deploy\ndescription: Deploy.\ndisable-model-invocation: true\n---\n',
+    );
+    const names = (await measureContext(dirs)).map((item) => item.name);
+    expect(names).not.toContain('loopfactory:grill');
+    expect(names).not.toContain('deploy');
+    expect(names).toContain('loopfactory:review');
+  });
+
   test('skips skills in progress and directories without a SKILL.md', async () => {
     const dirs = await fixture();
     const names = (await measureContext(dirs)).map((item) => item.name);

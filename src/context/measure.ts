@@ -17,7 +17,9 @@
  * A frontmatter that is not valid YAML is counted the way Claude Code reads
  * it (left out, so the body's first line) and carries a `problem`, which the
  * `context-budget` rule reports: Claude Code drops such a frontmatter whole,
- * description and hooks included.
+ * description and hooks included. A skill with `disable-model-invocation:
+ * true` is left out: only the owner invokes it, and Claude Code keeps its
+ * description out of context.
  *
  * Tokens are an estimate: characters divided by `CHARS_PER_TOKEN`. Claude's
  * tokenizer is not published, and an exact count needs the `count_tokens`
@@ -137,6 +139,7 @@ async function skills(
       if (!(await file.exists())) continue;
       const source = await file.text();
       const { meta, problem } = frontmatter(source);
+      if (meta['disable-model-invocation'] === true) continue;
       const extra = text(meta.when_to_use);
       const description = [text(meta.description) || firstLine(source), extra]
         .filter((part) => part !== '')

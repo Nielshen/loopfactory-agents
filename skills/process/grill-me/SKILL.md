@@ -1,6 +1,7 @@
 ---
 name: grill-me
-description: Use when the user asks to be grilled on a plan or design, to stress-test it, or to be interviewed about it until it is clear.
+description: Interview the user about a plan or design, one question at a time, until it is clear.
+disable-model-invocation: true
 ---
 
 # Grill me

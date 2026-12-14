@@ -9,5 +9,5 @@ export default {
    * above the total recorded in `evals/context.jsonl`; raising it is a
    * reviewed one-line diff.
    */
-  contextBudget: 4300,
+  contextBudget: 4100,
 };
