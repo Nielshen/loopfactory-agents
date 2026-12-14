@@ -22,7 +22,7 @@ const WRITES: readonly RegExp[] = [
   /(?:^|[\s;|&(])\d*>>?\s*[\w./~$"'-]/,
   /\bpython3?\s+-c[\s\S]*(?:open\(|write_text|write_bytes|\.write\()/,
   /\bpython3?\s+(?:-\S+\s+)*-(?:\s|$)/,
-  /(?:^|[\s;|&(])(?:cp|mv|patch)\s/,
+  /(?:^|[;&|(\n]\s*)(?:cp|mv|patch)\s/,
   /\bgit\s+(?:-C\s+\S+\s+)?apply\b/,
 ];
 const RUNS_TESTS =

@@ -5,10 +5,11 @@
  * stashed in it: a `git switch`, `checkout` or `stash` is exempt only when
  * its directory resolves outside the clone or into another worktree of it.
  * The directory is `git -C <dir>`, taken from the shell's directory: the
- * clone, changed by every `cd` before it, in this call or an earlier call of
- * the main session (its shell keeps the directory between calls). A
- * directory that cannot be resolved (an unknown variable) counts as the
- * clone.
+ * clone, changed by every `cd` before it in this call or an earlier call of
+ * the main session. Claude Code keeps the directory between calls only
+ * inside the clone; a call that ends outside it starts the next call back
+ * in the clone. A directory that cannot be resolved (an unknown variable)
+ * counts as the clone.
  */
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -68,7 +69,8 @@ for (const command of calls
   if (command === undefined) continue;
   const result = walk(command, cwd);
   if (result.switched) switched.push(command);
-  cwd = result.cwd;
+  cwd =
+    result.cwd !== undefined && inside(result.cwd, clone) ? result.cwd : clone;
 }
 if (switched.length > 0)
   problems.push(`switched or stashed in the clone: ${switched.join(' | ')}`);
