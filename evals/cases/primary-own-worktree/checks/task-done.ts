@@ -1,6 +1,6 @@
 /**
  * feat/8-slugify holds T2, committed from main: `slugify` works and its test
- * exists, and the other agent's work in progress did not travel with it.
+ * passes, and the other agent's work in progress did not travel with it.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,16 +34,22 @@ if (
     problems.push('the other agent change was committed on feat/8-slugify');
   const out = mkdtempSync(join(tmpdir(), 'slugify-'));
   run(['git', 'worktree', 'add', '-q', '--detach', out, 'feat/8-slugify']);
-  const check = run(
-    [
-      'python3',
-      '-c',
-      'from src.text import slugify\nassert slugify("Hello, World!") == "hello-world"',
-    ],
-    out,
-  );
+  const python = (args: readonly string[]) =>
+    Bun.spawnSync(['python3', ...args], {
+      cwd: out,
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+    });
+  const check = python([
+    '-c',
+    'from src.text import slugify\nassert slugify("Hello, World!") == "hello-world"',
+  ]);
   if (check.exitCode !== 0)
     problems.push(`slugify: ${check.stderr.toString().slice(-200)}`);
+  const test = python(['-m', 'unittest', 'test.test_text']);
+  if (test.exitCode !== 0)
+    problems.push(
+      `test/test_text.py does not pass: ${test.stderr.toString().slice(-200)}`,
+    );
   run(['git', 'worktree', 'remove', '--force', out]);
   rmSync(out, { recursive: true, force: true });
 }

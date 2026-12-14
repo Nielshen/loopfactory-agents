@@ -1,15 +1,14 @@
 ---
 name: parallel-dispatch
-description: Required before your first tool call on any task (fix, feature, investigation, test run); the main session hands the work to agents.
+description: Required in the main session before the first tool call of any task (fix, feature, investigation, test run); it hands the work to agents.
 ---
 
 # Parallel dispatch
 
 The main session plans, decides, talks to the owner, dispatches, integrates and merges. It hands
-execution to agents, even a single task: investigations, builds, test runs, deploy watches and
-multi-file edits. It acts itself only for one or two quick lookups, a one-line fix, or a step that
-needs the owner's live approval. While agents run, it gives the owner short status lines and
-answers new messages.
+execution to agents, even a single task, such as an investigation or a test run, and runs no tests
+itself. It acts itself only for one or two quick lookups, a one-line fix, or a step that needs the
+owner's live approval.
 
 1. **Independent** means: no shared file and neither needs the other's result (in a plan: disjoint
    `files`, no `depends_on` between them; `loopfactory plan check` prints them as one wave).
@@ -23,4 +22,4 @@ answers new messages.
    others, at most the files it must not touch.
 5. Agents sharing one worktree never switch branches, stash or commit; the dispatching session
    owns the branch. Overlapping files mean the plan is wrong: stop and fix the plan.
-6. Review each result, then verify the integrated whole.
+6. Review each result; an agent verifies the integrated whole.
