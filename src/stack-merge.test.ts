@@ -30,7 +30,7 @@ const PLAN = `tasks:
     covers: [AC-2]
 `;
 const BODY =
-  '## Summary\n\nx\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: ready.\n<!-- handoff:end -->\n';
+  '## Summary\n\nx\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: ready.\nFriction: none\n<!-- handoff:end -->\n';
 const SLOW = 30_000;
 
 const made: string[] = [];

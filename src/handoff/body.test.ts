@@ -38,12 +38,20 @@ const BODY = [
   '## Handoff',
   '',
   'State: T1 done.',
+  'Friction: none',
   '<!-- handoff:end -->',
 ].join('\n');
 
+const NO_FRICTION =
+  'the handoff section has no "Friction:" line: write "Friction: none", or a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link';
+const EMPTY_FRICTION =
+  'the "Friction:" line of the handoff is empty: write "none", or a short lesson draft of what cost extra rounds with an evidence link';
+
 describe('sections', () => {
   test('reads, replaces, inserts and removes a marked section', () => {
-    expect(readSection(BODY, 'handoff')).toBe('## Handoff\n\nState: T1 done.');
+    expect(readSection(BODY, 'handoff')).toBe(
+      '## Handoff\n\nState: T1 done.\nFriction: none',
+    );
     const replaced = upsertSection(
       BODY,
       'handoff',
@@ -103,6 +111,7 @@ describe('body rules', () => {
       '## Handoff',
       '',
       'State: T1 done.',
+      'Friction: none',
       '<!-- handoff:end -->',
       '',
       '## Findings',
@@ -130,6 +139,42 @@ describe('body rules', () => {
       'the handoff section is empty: write it with `loopfactory handoff --write <file>`',
     ]);
     expect(handoffContent('## Handoff\n\n<!-- x -->')).toBeUndefined();
+  });
+
+  test('the handoff carries a filled Friction line', () => {
+    const without = BODY.replace('Friction: none\n', '');
+    expect(bodyProblems(without, DEFAULT_BODY_RULES)).toEqual([NO_FRICTION]);
+    for (const empty of ['Friction:', '- **Friction:** <!-- lesson -->'])
+      expect(
+        bodyProblems(BODY.replace('Friction: none', empty), DEFAULT_BODY_RULES),
+      ).toEqual([EMPTY_FRICTION]);
+    for (const filled of [
+      '- **Friction:** none',
+      '**Friction**: the same lint failure twice (#12)',
+      '* Friction: NONE',
+    ])
+      expect(
+        bodyProblems(
+          BODY.replace('Friction: none', filled),
+          DEFAULT_BODY_RULES,
+        ),
+      ).toEqual([]);
+  });
+
+  test('a Friction line in fenced code or alone does not count', () => {
+    const fenced = BODY.replace('Friction: none', '```\nFriction: none\n```');
+    expect(bodyProblems(fenced, DEFAULT_BODY_RULES)).toEqual([NO_FRICTION]);
+    const alone = BODY.replace('State: T1 done.\n', '');
+    expect(bodyProblems(alone, DEFAULT_BODY_RULES)).toEqual([
+      'the handoff section is empty: write it with `loopfactory handoff --write <file>`',
+    ]);
+    expect(handoffContent('## Handoff\n\nFriction: none')).toBeUndefined();
+    expect(
+      bodyProblems(removeSection(BODY, 'handoff'), {
+        ...DEFAULT_BODY_RULES,
+        handoff: false,
+      }),
+    ).toEqual([]);
   });
 
   test('markers, length and write problems', () => {

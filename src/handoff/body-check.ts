@@ -1,9 +1,10 @@
 /**
  * Structure checks of a pull request description: the generated sections'
  * markers, the required headings with content under them and above the
- * handoff, the handoff
- * section and GitHub's length limit. A write checks only what it would break
- * (`writeProblems`); `bodyProblems` checks a whole body.
+ * handoff, the handoff section with its `Friction:` line (`none`, or a lesson
+ * draft of what cost extra rounds) and GitHub's length limit. A write checks
+ * only what it would break (`writeProblems`); `bodyProblems` checks a whole
+ * body.
  */
 import { closingKeywordProblems } from './closing-keywords.ts';
 import { fencedRanges, inRanges, readSection } from './sections.ts';
@@ -14,6 +15,15 @@ const BODY_LIMIT = 65_536;
 /** A body longer than this gets a warning before it hits the limit. */
 const BODY_WARN = 60_000;
 const SHORTEN = 'shorten what is done to "as built"';
+
+/**
+ * The handoff's `Friction:` line: plain, as a list item, or bold
+ * (`- **Friction:** none`); group 1 is its value.
+ */
+const FRICTION =
+  /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?Friction(?:\*\*|__)?:(?:\*\*|__)?(.*)$/;
+const FRICTION_FILL =
+  'a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link';
 
 /** Without a `prBody` block in `harness.config.ts`. */
 export const DEFAULT_BODY_RULES: BodyRules = {
@@ -42,7 +52,14 @@ export function bodySkeleton(rules: BodyRules): string {
   return [
     ...rules.headings.flatMap((heading) => [`## ${heading}`, '']),
     ...(rules.handoff
-      ? ['<!-- handoff:start -->', '## Handoff', '', '<!-- handoff:end -->', '']
+      ? [
+          '<!-- handoff:start -->',
+          '## Handoff',
+          '',
+          'Friction: none',
+          '<!-- handoff:end -->',
+          '',
+        ]
       : []),
   ].join('\n');
 }
@@ -187,14 +204,33 @@ function handoffProblem(body: string, required: boolean): string | undefined {
     return required
       ? 'the body has no handoff section: write it with `loopfactory handoff --write <file>`'
       : undefined;
-  return handoffContent(section) === undefined
-    ? 'the handoff section is empty: write it with `loopfactory handoff --write <file>`'
+  if (handoffContent(section) === undefined)
+    return 'the handoff section is empty: write it with `loopfactory handoff --write <file>`';
+  const friction = frictionOf(section);
+  if (friction === undefined)
+    return `the handoff section has no "Friction:" line: write "Friction: none", or ${FRICTION_FILL}`;
+  return friction === ''
+    ? 'the "Friction:" line of the handoff is empty: write "none", or a short lesson draft of what cost extra rounds with an evidence link'
     : undefined;
 }
 
 /**
+ * The value of the first `Friction:` line of a handoff outside fenced code,
+ * without HTML comments and bold marks; undefined without the line.
+ */
+export function frictionOf(section: string): string | undefined {
+  const line = frictionLines(section)[0];
+  if (line === undefined) return undefined;
+  const value = FRICTION.exec(line.text)?.[1] ?? '';
+  return withoutComments(value)
+    .replaceAll(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
+    .trim();
+}
+
+/**
  * The handoff text without its `## Handoff` heading; undefined when nothing
- * but HTML comments (a template placeholder) and whitespace remain.
+ * but HTML comments (a template placeholder), the `Friction:` line and
+ * whitespace remain.
  */
 export function handoffContent(
   section: string | undefined,
@@ -204,7 +240,26 @@ export function handoffContent(
     .trim()
     .replace(/^## Handoff[ \t]*(?:\r?\n|$)/, '')
     .trim();
-  return withoutComments(text) === '' ? undefined : text;
+  const rest = frictionLines(text)
+    .toReversed()
+    .reduce(
+      (kept, line) =>
+        kept.slice(0, line.index) + kept.slice(line.index + line.text.length),
+      text,
+    );
+  return withoutComments(rest) === '' ? undefined : text;
+}
+
+/** The handoff's `Friction:` lines outside fenced code, with their offsets. */
+function frictionLines(
+  section: string,
+): { readonly text: string; readonly index: number }[] {
+  const fences = fencedRanges(section);
+  return [...section.matchAll(/^.*$/gm)]
+    .filter(
+      (match) => !inRanges(match.index, fences) && FRICTION.test(match[0]),
+    )
+    .map((match) => ({ text: match[0], index: match.index }));
 }
 
 /** The `##` and `###` headings outside fenced code and generated sections. */
