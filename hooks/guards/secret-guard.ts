@@ -1,0 +1,196 @@
+/**
+ * The secret guard (issue #5) as a plugin `PreToolUse` hook on `Bash`: a
+ * command that would print a secret value into the session (`cat .env`,
+ * `printenv`, `kubectl get secret -o yaml`, `bao kv get`, a password-manager
+ * read) is not run silently. The hook answers `ask` with the reason and the
+ * broker way, so only a person in the permission prompt can allow that one
+ * command; a headless run (`claude -p`, an eval, an agent without a person)
+ * has nobody to answer and the call is refused. Best effort: least privilege
+ * and short-lived credentials are the real protection.
+ *
+ * Each simple command of the line (split at `;`, `&&`, `||`, `|`, `&`,
+ * newlines, `$(`, `(`, `)` and backticks, leading `VAR=value`, `sudo`,
+ * `command`, `exec`, `nohup` and `time` removed, a path before the program
+ * dropped, `sh -c '…'` read inside) is matched against the patterns. A dump
+ * piped straight into a count-only filter (`wc`, `grep -c`, `grep -q`) prints
+ * no value and passes.
+ *
+ * A repo extends the list in its `harness.config.ts` under
+ * `secretGuard: { commands: ['<regex>', …] }`, matched case-insensitively
+ * against each simple command. The file is parsed, never imported: it may
+ * be foreign code. Pure apart from stdin, stdout and that one read; it calls
+ * no model. It fails open: input it cannot read lets the command run (exit
+ * 0, no output), because the guard must never trap a session.
+ *
+ * Cost: one Bun start (about 7 ms) per `Bash` call, no tokens unless it asks.
+ */
+import { join } from 'node:path';
+
+const SECRET_FILE = String.raw`(?<![^\s/'"=<])(?:\.env(?!\.(?:example|sample|template|dist)\b)(?:\.[\w.-]+)?|\.netrc|\.pgpass|id_(?:rsa|ecdsa|ed25519)|[\w.-]+\.(?:pem|key)|\.aws/credentials|credentials\.json)(?=$|[\s'"|;&)])`;
+const SECRET_NAME = String.raw`(?:\w*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|KEY|APIKEY|CREDENTIALS?|AUTH|PRIVATE|DSN|DATABASE_URL)(?:_\w*)?\b`;
+
+/** The default patterns: each a regular expression on one simple command. */
+const DEFAULT_COMMANDS: readonly string[] = [
+  String.raw`^(?:cat|less|more|head|tail|bat|nl|grep|egrep|rg|awk|sed|strings|xxd|od|source|\.)\s.*${SECRET_FILE}`,
+  String.raw`^(?:env|printenv|set|export|declare\s+-[a-z]*[px][a-z]*|export\s+-p)$`,
+  String.raw`^printenv\s+${SECRET_NAME}`,
+  String.raw`^(?:echo|printf)\b.*\$\{?${SECRET_NAME}`,
+  String.raw`^(?:bao|vault)\s+(?:kv\s+get|read)\b`,
+  String.raw`^(?:kubectl|oc)\s(?=.*\bget\b)(?=.*\bsecrets?\b)(?=.*(?:\s-o\s*=?\s*|--output[=\s]+)(?:yaml|json|jsonpath|go-template|template|custom-columns))`,
+  String.raw`^op\s+read\b`,
+  String.raw`^op\s+item\s+get\b.*--reveal`,
+  String.raw`^security\s+find-(?:generic|internet)-password\b.*\s-[wg]\b`,
+  String.raw`^(?:pass|gopass)\s+show\b`,
+  String.raw`^bw\s+get\s+(?:password|item|notes)\b`,
+  String.raw`^lpass\s+show\b`,
+  String.raw`^aws\s+secretsmanager\s+get-secret-value\b`,
+  String.raw`^aws\s+ssm\s+get-parameters?\b.*--with-decryption`,
+  String.raw`^gcloud\s+secrets\s+versions\s+access\b`,
+  String.raw`^az\s+keyvault\s+secret\s+show\b`,
+  String.raw`^doppler\s+secrets(?:\s+(?:get|download)\b|$|\s+-)`,
+  String.raw`^infisical\s+(?:secrets\s+get|export)\b`,
+  String.raw`^sops\s+(?:-d|--decrypt)\b`,
+];
+
+const BROKER_WAY =
+  "Work with the secret by reference instead: create, rotate, grant and revoke it through the secret broker, read only its metadata (version, age, consumers), and debug through telemetry or the broker's redacting `run`. Never ask a person to paste a value into the chat; point them to the console form or a local setup script that writes it straight into the secrets store.";
+const COUNT_ONLY = /^(?:wc\b|grep\s+(?:-\w*[cq]\w*|--count|--quiet)\b)/;
+const PREFIX =
+  /^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+|(?:sudo|command|exec|nohup|time)\s+)+/;
+const SHELL_C = /^(?:ba|z|da)?sh\s+-c\s+(['"])([\s\S]*)\1\s*$/;
+
+/** The hook's answer to one tool call, `undefined` to let it run. */
+export function decide(
+  input: unknown,
+  extra: readonly string[] = [],
+): Ask | undefined {
+  if (typeof input !== 'object' || input === null) return undefined;
+  const event = input as Record<string, unknown>;
+  if (event.hook_event_name !== 'PreToolUse' || event.tool_name !== 'Bash')
+    return undefined;
+  const toolInput = event.tool_input;
+  if (typeof toolInput !== 'object' || toolInput === null) return undefined;
+  const command = (toolInput as Record<string, unknown>).command;
+  if (typeof command !== 'string') return undefined;
+  const dump = findDump(command, patterns(extra));
+  if (dump === undefined) return undefined;
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'ask',
+      permissionDecisionReason: `Secret guard: \`${dump}\` may print a secret value into the session. Only a person may allow it, once. ${BROKER_WAY}`,
+      additionalContext: `The secret guard held \`${dump}\`. ${BROKER_WAY}`,
+    },
+  };
+}
+
+/** The first simple command of `line` that matches a pattern, `undefined` when none does. */
+export function findDump(
+  line: string,
+  compiled: readonly RegExp[] = patterns(),
+): string | undefined {
+  for (const pipeline of line.split(/;|&&|\|\||\n|&(?!>)|\$\(|[()`]/)) {
+    const parts = pipeline.split('|').map(simple);
+    for (const [index, part] of parts.entries()) {
+      const inner = SHELL_C.exec(part)?.[2];
+      if (inner !== undefined) {
+        const found = findDump(inner, compiled);
+        if (found !== undefined) return found;
+        continue;
+      }
+      if (part === '' || !compiled.some((pattern) => pattern.test(part)))
+        continue;
+      if (COUNT_ONLY.test(parts[index + 1] ?? '')) continue;
+      return part;
+    }
+  }
+  return undefined;
+}
+
+/** The default patterns plus a repo's own, compiled; an invalid one is skipped. */
+export function patterns(extra: readonly string[] = []): RegExp[] {
+  return [...DEFAULT_COMMANDS, ...extra].flatMap((source) => {
+    try {
+      return [new RegExp(source, 'i')];
+    } catch {
+      console.error(`secret guard: skipped an invalid pattern: ${source}`);
+      return [];
+    }
+  });
+}
+
+/**
+ * The `secretGuard.commands` of the repo's `harness.config.ts`, read as text
+ * and never run. The hook runs from the installed plugin, which has no
+ * packages, so this reads one shape only: `secretGuard: { commands: [...] }`
+ * holding quoted string literals (comments and a trailing comma allowed).
+ * Empty when the file or the key is missing; anything else in the list ends
+ * the read with a note on stderr.
+ */
+export async function repoCommands(root: string): Promise<string[]> {
+  const file = Bun.file(join(root, 'harness.config.ts'));
+  if (!(await file.exists())) return [];
+  const source = await file.text();
+  const start = /\bsecretGuard\s*:\s*\{\s*commands\s*:\s*\[/.exec(source);
+  if (start === null) return [];
+  const commands: string[] = [];
+  let rest = source.slice(start.index + start[0].length);
+  for (;;) {
+    rest = rest.replace(/^(?:\s|,|\/\/[^\n]*)+/, '');
+    if (rest.startsWith(']')) return commands;
+    const literal = /^(['"])((?:\\.|(?!\1)[^\\\n])*)\1/.exec(rest);
+    if (literal === null) {
+      console.error(
+        'secret guard: secretGuard.commands holds more than string literals; read up to there',
+      );
+      return commands;
+    }
+    commands.push(unescape(literal[2] ?? ''));
+    rest = rest.slice(literal[0].length);
+  }
+}
+
+/** A string literal's body with its escapes resolved (`\\` to `\`, `\n` to a newline). */
+function unescape(body: string): string {
+  const named: Readonly<Record<string, string>> = { n: '\n', t: '\t', r: '\r' };
+  return body.replace(/\\(.)/g, (_, char: string) => named[char] ?? char);
+}
+
+interface Ask {
+  readonly hookSpecificOutput: {
+    readonly hookEventName: 'PreToolUse';
+    readonly permissionDecision: 'ask';
+    readonly permissionDecisionReason: string;
+    readonly additionalContext: string;
+  };
+}
+
+/** One simple command: trimmed, prefixes removed, the program without its path. */
+function simple(text: string): string {
+  const trimmed = text.trim().replace(PREFIX, '');
+  return trimmed.replace(/^\S*\/(?=[^\s/]+(?:\s|$))/, '');
+}
+
+if (import.meta.main) {
+  const event = readEvent(await Bun.stdin.text());
+  const root =
+    process.env.CLAUDE_PROJECT_DIR ??
+    (isRecord(event) && typeof event.cwd === 'string' ? event.cwd : '');
+  const extra = root === '' ? [] : await repoCommands(root).catch(() => []);
+  const answer = decide(event, extra);
+  if (answer !== undefined) console.log(JSON.stringify(answer));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** The hook event on stdin, `undefined` when it is empty or not JSON (fail open). */
+function readEvent(text: string): unknown {
+  if (text.trim() === '') return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}

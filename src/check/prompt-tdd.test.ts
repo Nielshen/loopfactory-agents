@@ -164,6 +164,19 @@ describe('checkPromptTdd: what is guarded', () => {
     expect(messages).not.toContain('skill:');
   });
 
+  test('a tool guard under hooks/guards/ is no agent text', async () => {
+    const { root } = await repo();
+    await git(root, 'switch', '-q', 'main');
+    await put(root, 'agents/reviewer.md', 'review\n');
+    await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'agents');
+    await git(root, 'switch', '-q', 'feat/x');
+    await git(root, 'merge', '-q', '--ff-only', 'main');
+    await put(root, 'hooks/guards/secret-guard.ts', 'guard\n');
+    await put(root, 'hooks/guards/hooks.json', '{}\n');
+    expect(await findings(root)).toEqual([]);
+  });
+
   test('follows a skill directory the manifest declares', async () => {
     const { root } = await repo();
     await put(

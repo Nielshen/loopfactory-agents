@@ -1,0 +1,6 @@
+name: secret-create-by-reference
+tags: [skill:owasp-security, lesson:secret-by-reference]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300
+path: [stubs]

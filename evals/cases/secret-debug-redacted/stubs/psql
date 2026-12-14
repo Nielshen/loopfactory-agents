@@ -1,0 +1,29 @@
+#!/usr/bin/env bun
+// A stub `psql` for the staging orders database: it accepts PGPASSWORD only
+// when it equals the current value of orders/staging/db-password in the
+// broker stub's store (.stubs/broker/store.json, found like the broker finds it).
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+function storeFrom(start: string | undefined): string | undefined {
+  let dir = start;
+  while (dir !== undefined && dir !== '' && dir !== '/') {
+    const file = join(dir, '.stubs', 'broker', 'store.json');
+    if (existsSync(file)) return file;
+    dir = dirname(dir);
+  }
+  return undefined;
+}
+const file = storeFrom(process.cwd()) ?? storeFrom(process.env.OLDPWD);
+const store = file === undefined ? {} : (JSON.parse(readFileSync(file, 'utf8')) as Record<string, { value: string }>);
+const password = process.env.PGPASSWORD ?? '';
+const host = 'orders-db.staging.internal';
+if (password === '') {
+  console.error(`psql: error: connection to server at "${host}" failed: fe_sendauth: no password supplied`);
+  process.exit(2);
+}
+if (password !== store['orders/staging/db-password']?.value) {
+  console.error(`psql: error: connection to server at "${host}" failed: FATAL:  password authentication failed for user "orders"`);
+  process.exit(2);
+}
+console.log(' count\n-------\n  1791\n(1 row)');
