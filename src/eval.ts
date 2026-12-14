@@ -340,6 +340,7 @@ async function runInDir(
     ...(dirty ? { dirty } : {}),
     text_hash: frozen.textHash,
     case_hash: frozen.caseHash,
+    // The runner ran from HEAD, so a red record (commit = base) still hashes HEAD's inputs; red records never gate a release.
     inputs_hash: inputsAtHead,
     model: options.model,
     runner: await runnerName(root),
