@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
-import { parseEvalArgs, selectCases, summary } from './eval.ts';
+import { evalCommand, parseEvalArgs, selectCases, summary } from './eval.ts';
+import { readHistory } from './eval/records.ts';
 
 async function git(root: string, ...args: string[]): Promise<string> {
   const result = await exec(
@@ -136,5 +137,59 @@ describe('summary', () => {
     expect(line).toContain('red -> counter-check');
     expect(line).toContain('with 3/3, without 2/3');
     expect(line).toContain('6 runs, 6000 tokens, about 3.00 USD');
+  });
+});
+
+/** A repo whose runner is a stub that passes every run, so `eval` records without a live run. */
+async function stubRunnerRepo(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'eval-stub-'));
+  await git(root, 'init', '-q', '-b', 'main');
+  await put(root, '.gitignore', 'node_modules/\n');
+  await put(root, '.claude-plugin/plugin.json', '{ "name": "demo" }\n');
+  await put(root, 'skills/alpha/SKILL.md', 'alpha\n');
+  await addCase(root, 'one', 'skill:alpha');
+  const pinned = {
+    promptfoo: '1.0.0',
+    '@anthropic-ai/claude-agent-sdk': '1.0.0',
+  };
+  await put(
+    root,
+    'evals/package.json',
+    JSON.stringify({ dependencies: pinned }),
+  );
+  for (const [name, version] of Object.entries(pinned))
+    await put(
+      root,
+      `evals/node_modules/${name}/package.json`,
+      JSON.stringify({ version }),
+    );
+  await put(
+    root,
+    'evals/lib/run.ts',
+    "const pass = { arm: 'with', pass: true, failed: [] };\nawait Bun.write(process.argv[3] ?? '', JSON.stringify([pass, pass, pass]));\n",
+  );
+  await put(root, 'evals/history.jsonl', '');
+  await git(root, 'add', '.');
+  await git(root, 'commit', '-q', '-m', 'init');
+  return root;
+}
+
+describe('evalCommand records', () => {
+  const quiet = { log: () => undefined, error: () => undefined };
+
+  test('a run on committed inputs is clean and carries the inputs hash', async () => {
+    const root = await stubRunnerRepo();
+    expect(await evalCommand(['green', 'one'], quiet, root, {})).toBe(0);
+    const [record] = await readHistory(root);
+    expect(record?.dirty).toBeUndefined();
+    expect(record?.inputs_hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test('a run with an uncommitted file under evals/lib/ is dirty', async () => {
+    const root = await stubRunnerRepo();
+    await put(root, 'evals/lib/extra.ts', 'export {};\n');
+    expect(await evalCommand(['green', 'one'], quiet, root, {})).toBe(0);
+    const [record] = await readHistory(root);
+    expect(record?.dirty).toBe(true);
   });
 });

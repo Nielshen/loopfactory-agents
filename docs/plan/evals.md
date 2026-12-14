@@ -57,6 +57,11 @@ it, run **before** the deletion on the base text and the current case, or a usag
  "without":[…],"delta":0}
 ```
 
+A record also carries `inputs_hash`, the hash of the runner (and, for a case that runs the CLI,
+`bin/` and `src/`), modes and contents, at the HEAD it ran from; a run on uncommitted inputs is
+`dirty`. `release verify` matches a record whose commit a squash merge left out of the clone by
+that hash instead of by a diff.
+
 A record is written by the person who ran it; it is evidence, not proof. Two things keep it
 honest: the maintainer re-runs the full suite before every release, and for a fork PR the
 maintainer adds the records after reading the change.
