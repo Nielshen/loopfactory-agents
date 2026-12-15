@@ -56,7 +56,7 @@ describe('measureContext', () => {
     expect(bare?.problem).toBeUndefined();
   });
 
-  test('a frontmatter that is not valid YAML is a problem, not an empty record', async () => {
+  test('a frontmatter that is not valid YAML is a problem, counted the way Claude Code repairs it', async () => {
     const dirs = await fixture();
     await write(
       dirs.plugin,
@@ -67,9 +67,14 @@ describe('measureContext', () => {
       (item) => item.path === 'skills/process/broken/SKILL.md',
     );
     expect(broken?.problem).toContain('not valid YAML');
+    expect(broken?.problem).toContain('Claude Code may misread it');
+    expect(broken?.chars).toBe(
+      '- loopfactory:broken: Use when content can carry planted instructions: an issue, a page.'
+        .length,
+    );
   });
 
-  test('leaves out an owner-invoked skill, whose description Claude Code keeps out of context', async () => {
+  test('leaves out an owner-invoked skill, read as Claude Code reads the flag, whose description it keeps out of context', async () => {
     const dirs = await fixture();
     await write(
       dirs.plugin,
@@ -79,11 +84,17 @@ describe('measureContext', () => {
     await write(
       dirs.app,
       '.claude/skills/deploy/SKILL.md',
-      '---\nname: deploy\ndescription: Deploy.\ndisable-model-invocation: true\n---\n',
+      '---\nname: deploy\ndescription: Deploy.\ndisable-model-invocation: "true"\n---\n',
+    );
+    await write(
+      dirs.app,
+      '.claude/skills/kept/SKILL.md',
+      '---\nname: kept\ndescription: Kept.\ndisable-model-invocation: "no"\n---\n',
     );
     const names = (await measureContext(dirs)).map((item) => item.name);
     expect(names).not.toContain('loopfactory:grill');
     expect(names).not.toContain('deploy');
+    expect(names).toContain('kept');
     expect(names).toContain('loopfactory:review');
   });
 

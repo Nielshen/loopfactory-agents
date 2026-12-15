@@ -1,6 +1,6 @@
 ---
 name: unslop
-description: A self-check of the harness that finds what to remove and what keeps going wrong.
+description: Use when the owner asks for unslop or a self-check of the harness.
 disable-model-invocation: true
 ---
 

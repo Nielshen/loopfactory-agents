@@ -419,3 +419,63 @@ describe('checkPromptTdd: rename', () => {
     expect((await findings(root)).join('\n')).toContain(`${TARGET} deleted`);
   });
 });
+
+describe('checkPromptTdd: narrowing', () => {
+  /** A skill of two lines with its case and a 3 of 3 green on the base text. */
+  async function narrowed(
+    after: string,
+  ): Promise<{ root: string; base: string; body: string }> {
+    const made = await repo();
+    await git(made.root, 'switch', '-q', 'main');
+    await put(
+      made.root,
+      SKILL,
+      '---\nname: tests-under-load\n---\n\nNever sleep.\nRun it in the background.\n',
+    );
+    await addCase(made.root);
+    await git(made.root, 'add', '.');
+    await git(made.root, 'commit', '-q', '-m', 'two lines');
+    await git(made.root, 'switch', '-q', '-c', 'feat/narrow');
+    const base = await git(made.root, 'rev-parse', 'HEAD');
+    const before = await record(made.root, base, 'green', 'green', green);
+    await put(made.root, SKILL, after);
+    const body = join(made.root, 'body.md');
+    await writeFile(body, `## Summary\n\nNarrowing: ${TARGET}\n`);
+    await writeHistory(made.root, [
+      {
+        ...before,
+        text_hash: await hashTargets(made.root, [TARGET], atCommit(base)),
+      },
+      await record(made.root, base, 'green', 'green', green),
+    ]);
+    return { root: made.root, base, body };
+  }
+
+  const OWNER =
+    '---\nname: tests-under-load\ndisable-model-invocation: true\n---\n\nNever sleep.\nRun it in the background.\n';
+
+  test('a named owner-invoked change passes with a green as good as the old one, no red, no changed case', async () => {
+    const { root, body } = await narrowed(OWNER);
+    expect(await findings(root, { LOOPFACTORY_PR_BODY_FILE: body })).toEqual(
+      [],
+    );
+  });
+
+  test('the same change not named in the PR body still needs red and green', async () => {
+    const { root } = await narrowed(OWNER);
+    const empty = join(root, 'empty.md');
+    await writeFile(empty, '## Summary\n\nNo narrowing.\n');
+    expect(
+      (await findings(root, { LOOPFACTORY_PR_BODY_FILE: empty }))[0],
+    ).toContain('no case tagged');
+  });
+
+  test('a named text addition does not pass as a narrowing', async () => {
+    const { root, body } = await narrowed(
+      '---\nname: tests-under-load\n---\n\nNever sleep.\nRun it in the background.\nAlso poll every second.\n',
+    );
+    expect(
+      (await findings(root, { LOOPFACTORY_PR_BODY_FILE: body }))[0],
+    ).toContain('neither same-behaviour');
+  });
+});

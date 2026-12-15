@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 /**
  * Prompt-TDD rule (docs/plan/evals.md, section 9.1; ADR 0002): skill and agent text changes
  * test first. Prompt text is every file inside the plugin's skill and agent
@@ -28,8 +29,10 @@
  * every case tagged with it is tagged with the other too and none is
  * insurance, and one of them, tagged with it already at the base (under its
  * old name if its folder was renamed), changed and has valid red (base
- * text) and green (current text) records. Pure code: it
- * reads git, the case files and the records, never a model or the runner.
+ * text) and green (current text) records. A change that only removes,
+ * narrows or reformats, named in the PR body as a narrowing, is covered by
+ * green records alone (`./narrowing.ts`). Pure code: it reads git, the case
+ * files, the records and the PR body, never a model or the runner.
  */
 import { readCase } from '../eval/case.ts';
 import { DEFAULT_MODEL } from '../eval/config.ts';
@@ -57,6 +60,12 @@ import {
   targetOf,
 } from '../eval/targets.ts';
 import type { PluginLayout } from '../eval/targets.ts';
+import {
+  narrowingRecordProblem,
+  namedNarrowings,
+  notNarrowing,
+} from './narrowing.ts';
+import { prBody } from './pr-body.ts';
 import { baseCommit, exec, isRecord, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
@@ -114,12 +123,13 @@ export async function checkPromptTdd(
       .map((path) => targetOf(path, head))
       .filter((target) => target !== undefined),
   );
+  let named: Set<string> | undefined;
   for (const [target, paths] of [...byTarget].toSorted(([a], [b]) =>
     a.localeCompare(b),
   )) {
     const tagged = cases.filter((entry) => entry.targets.includes(target));
     const file = paths[0];
-    const problem = present.has(target)
+    let problem = present.has(target)
       ? await changeProblem(root, base, target, tagged, changedCases, records)
       : await deletionProblem(root, base, target, tagged, records, {
           changedCases,
@@ -127,6 +137,22 @@ export async function checkPromptTdd(
             [...byTarget.keys()].filter((other) => present.has(other)),
           ),
         });
+    if (problem !== undefined && present.has(target)) {
+      named ??= await bodyNarrowings(root, env);
+      if (named.has(target)) {
+        const narrowing = await narrowingProblem(
+          root,
+          base,
+          paths,
+          tagged,
+          records,
+        );
+        problem =
+          narrowing === undefined
+            ? undefined
+            : `${problem}; named as a narrowing, but ${narrowing}`;
+      }
+    }
     if (problem !== undefined)
       findings.push({
         ...(file === undefined ? {} : { file }),
@@ -158,6 +184,53 @@ async function changeProblem(
     problems.push(`${entry.name}: ${problem}`);
   }
   return `${target} changed without valid eval records: ${problems.join('; ')}`;
+}
+
+/** The targets the PR body names as narrowings; none without a body. */
+async function bodyNarrowings(
+  root: string,
+  env: Record<string, string | undefined>,
+): Promise<Set<string>> {
+  try {
+    const found = await prBody(root, env);
+    return found === undefined ? new Set() : namedNarrowings(found.body);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Why a change named as a narrowing is not covered as one, `undefined`
+ * when every changed file narrows and every tagged case has green records
+ * as good as the last ones on the base text.
+ */
+async function narrowingProblem(
+  root: string,
+  base: string,
+  paths: readonly string[],
+  tagged: readonly TaggedCase[],
+  records: readonly EvalRecord[],
+): Promise<string | undefined> {
+  for (const path of paths) {
+    const shown = await exec(['git', 'show', `${base}:${path}`], { cwd: root });
+    const file = Bun.file(join(root, path));
+    const reason = notNarrowing(
+      path,
+      shown.code === 0 ? shown.stdout : undefined,
+      (await file.exists()) ? await file.text() : undefined,
+    );
+    if (reason !== undefined) return reason;
+  }
+  if (tagged.length === 0) return 'no case is tagged with it';
+  for (const entry of tagged) {
+    const reason = narrowingRecordProblem(records, entry.name, {
+      base: await hashTargets(root, entry.targets, atCommit(base)),
+      head: await hashTargets(root, entry.targets, WORKTREE),
+      caseHash: await hashCase(root, entry.name, WORKTREE),
+    });
+    if (reason !== undefined) return reason;
+  }
+  return undefined;
 }
 
 async function deletionProblem(
