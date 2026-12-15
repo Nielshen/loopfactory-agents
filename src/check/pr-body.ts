@@ -2,7 +2,7 @@
  * PR-body rule: the description of the branch's pull request has its
  * required sections with content (`prBody.headings` in `harness.config.ts`,
  * default Summary and Findings) above the handoff, a non-empty handoff section (optional only
- * with `prBody.handoff: false`), intact generated-section markers, a length within
+ * with `prBody.handoff: false`) with a filled `Friction:` line, intact generated-section markers, a length within
  * GitHub's limit, and no closing keyword that closes an issue the body does
  * not mean to close (in code, negated, describing another PR, or below the
  * top of a stack). `loopfactory handoff --check` runs the same rule.

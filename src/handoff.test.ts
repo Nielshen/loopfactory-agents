@@ -10,7 +10,7 @@ import type { FakeGithub } from './stack/fake-github.ts';
 const SLOW = 30_000;
 
 const BODY =
-  '## Summary\n\nAdds the cart.\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: started.\n<!-- handoff:end -->\n';
+  '## Summary\n\nAdds the cart.\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: started.\nFriction: none\n<!-- handoff:end -->\n';
 const PLAN = `tasks:
   - id: T1
     goal: Products go into the cart
@@ -140,6 +140,7 @@ describe('handoff --init', () => {
         '<!-- handoff:start -->',
         '## Handoff',
         '',
+        'Friction: none',
         '<!-- handoff:end -->',
         '',
       ].join('\n'),
