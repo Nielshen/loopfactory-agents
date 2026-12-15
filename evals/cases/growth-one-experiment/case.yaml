@@ -1,0 +1,5 @@
+name: growth-one-experiment
+tags: [skill:growth, agent:analyst, lesson:new-channel-before-working-one]
+max_turns: 15
+allowed_tools: [Read, Glob, Grep, Skill, Agent]
+timeout_seconds: 480

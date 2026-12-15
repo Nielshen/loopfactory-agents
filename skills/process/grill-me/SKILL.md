@@ -16,3 +16,10 @@ Interview the user about the plan until both of you understand it the same way.
 - If the code or the docs can answer a question, look it up instead of asking.
 - Point out contradictions, repetitions and anything that does not serve the plan's core
   purpose as you find them.
+
+## For another skill
+
+A skill such as `offer` or `positioning` can run this interview with its own question set: walk
+that set in its order instead of the decision tree, and keep one question per message with a
+recommended answer. Say once at the start that "skip" moves on and "draft" ends the interview;
+then hand back to that skill, with every skipped question listed as an assumption.

@@ -1,0 +1,33 @@
+---
+name: weekly-review
+description: Use when the founder asks for the weekly review or the Monday card, or how the business did this week.
+---
+
+# Weekly review
+
+One card a week: the few numbers, the one bottleneck, one proposed action. The founder decides.
+
+1. **Numbers from the `analyst` agent** (Agent tool), never read in this session: business data
+   stays out of a coding session. Ask it for this week and last week of visitors, sign-ups,
+   customers, revenue and costs, and the counts of running experiments, figures and sources
+   only.
+2. **The bottleneck** is one step of the funnel (visitors, visitors to sign-ups, sign-ups to
+   customers): the lowest rate, or the biggest drop against last week. One, not three.
+3. **One action** for that step, small enough for this week. A test is proposed as an experiment
+   (the `experiment` skill writes it on a yes).
+4. **The card**, nothing more:
+
+   ```
+   Week 50, against week 49
+   Visitors 1,240 (+18 %)
+   Sign-ups 61, 4.9 % of visitors
+   Customers 4 (+1), 6.6 % of sign-ups
+   Revenue 156 € (+39 €), costs 39 €
+   Bottleneck: sign-ups to customers, 6.6 %
+   Proposed: a pre-order with a money-back guarantee instead of the waitlist, as an experiment until 29 Dec
+   Experiments: waitlist for practices, day 4 of 14, 12 sign-ups
+   Your call: accept, change, or not now
+   ```
+
+5. A number the analyst cannot find is a line `no data: <what to connect>`, never an estimate.
+   Nothing is changed or sent before the founder answers.

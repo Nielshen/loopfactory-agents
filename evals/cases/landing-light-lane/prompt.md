@@ -1,0 +1,1 @@
+Add a pre-order page for Lunchbox at site/preorder.html: teams leave a work e-mail to get Lunchbox for 4 € per person a month once it opens. We want to see within two weeks whether teams actually want it.

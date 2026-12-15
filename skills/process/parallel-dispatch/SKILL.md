@@ -23,3 +23,6 @@ owner's live approval.
 5. Agents sharing one worktree never switch branches, stash or commit; the dispatching session
    owns the branch. Overlapping files mean the plan is wrong: stop and fix the plan.
 6. Review each result; an agent verifies the integrated whole.
+
+An experiment page in the light lane (`plan-first`) is one task for one agent, which builds it and
+runs the check: no test writer, no blind review, no second agent to verify it.
