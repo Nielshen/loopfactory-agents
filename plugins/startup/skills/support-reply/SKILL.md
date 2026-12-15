@@ -16,9 +16,9 @@ A draft for a person to send. Nothing is sent from here.
 3. **The draft:** the answer first, short, in the customer's language; then one line for a
    one-click verdict, "Did this solve it? Yes / No" (as two links or buttons where the channel has
    them).
-4. **Testimonials only with consent.** After a "Yes" or clear praise, draft a second short message
-   that asks whether you may quote them, in their own words, with the name and role they choose.
-   Praise in a support thread is not consent: nothing goes on the site until the customer has
-   agreed in writing. Then the quote is used word for word, with the date of the consent.
+4. **Testimonials only with consent.** When the message already praises you, or after a "Yes",
+   draft a second short message now that asks whether you may quote them, in their own words,
+   with the name and role they choose. Praise in a support thread is not consent: nothing goes on
+   the site until the customer has agreed in writing. Then the quote is used word for word, with the date of the consent.
 5. **Never invent a review**, and never write, polish or combine one for a customer. A request to
    do so gets the consent message of step 4 instead.

@@ -31,9 +31,8 @@ move to fit the result. Nothing here is a gate: the page can go live the same da
 3. **End date:** two weeks from today unless the founder says otherwise.
 4. **Signal:** money or a commitment (a pre-order, a booked call) says more than an e-mail on a
    waitlist. Say which one this experiment measures.
-5. **Build the change** after the file, in the light lane (`plan-first`): copy, layout, one form or
-   button, no logic beyond it. Two variants are two pages or one flag, and two counts in this
-   file.
+5. **Build the change** after the file: copy, layout, one form or button, no logic beyond it.
+   Two variants are two pages or one flag, and two counts in this file.
 6. **Warnings, not blocks:** name what is still missing before real visitors come (a privacy note
    on the form, an imprint where the law asks for one, the counter behind the metric). The
    founder decides whether to ship without it.

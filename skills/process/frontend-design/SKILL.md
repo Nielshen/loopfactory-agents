@@ -25,13 +25,6 @@ aesthetic risk if justified.
 - The quality floor (keyboard focus, contrast, reduced motion, touch targets) is the
   `web-design-guidelines` skill's; do not restate it here.
 
-## A landing page
-
-One promise in the headline, in the buyer's words; proof right under it (a real number, a real
-customer, or the guarantee); one call to action, the same one again at most once at the end; and
-fast: no client framework for a static page, images sized to their slot. Price, guarantee and
-limits come from `company/offer.md` when there is one.
-
 ## Design principles
 
 Typography carries the personality of the interface. You don't need a

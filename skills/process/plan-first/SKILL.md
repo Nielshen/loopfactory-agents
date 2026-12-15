@@ -8,12 +8,6 @@ description: Use before a change with meaningful logic or risk, a multi-step fea
 Before a change with meaningful logic or risk, give a short plan, then go on within the scope the
 user authorized. Ask for approval only where a stop condition applies and no authorization exists.
 
-## The light lane
-
-An experiment page (copy, layout, one form or button, no logic beyond it, no data but the form's)
-needs no plan, no prototype question and no tests up front: build it, run the check, ship it. The
-check and CI still run. Anything with logic leaves the lane.
-
 ## The plan
 
 - A few bullets, not a spec: what changes, in which order, and how it is verified.

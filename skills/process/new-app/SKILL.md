@@ -42,4 +42,3 @@ three questions at most, then live.
 - Attach an experiment and name it in step 4's message: the hypothesis, one metric, a proposed
   threshold and an end date, written to `company/experiments/<slug>.md` before the page gets
   traffic (the `experiment` skill of the opt-in `loopfactory-startup` plugin, when installed).
-- The page takes the light lane (`plan-first`).

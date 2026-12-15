@@ -26,10 +26,12 @@ number and a decision, and guidance that fits into that loop without slowing it.
   consent).
 - **One agent, `analyst`,** read-only, answers with figures and their sources and never passes on
   personal data: business data does not enter a coding agent's context.
-- **The harness meets it halfway:** a light lane for experiment pages (`plan-first`, `plan`,
-  `parallel-dispatch`: the check runs, no plan, no tests up front), a website form of `new-app`
-  (three questions at most, an experiment attached), a landing page note in `frontend-design`,
-  and `grill-me` as the interview the startup skills reuse.
+- **The harness meets it halfway:** a website form of `new-app` (three questions at most, safe
+  defaults, an experiment attached) and `grill-me` as the interview the startup skills reuse. A
+  light lane for experiment pages in `plan-first`, `plan` and `parallel-dispatch`, and a landing
+  page note in `frontend-design`, were not added: their eval case (`landing-light-lane`) passed 3
+  of 3 on the unchanged text, so the model already builds such a page without ceremony. The case
+  stays as a regression test.
 - **Guidance, never a gate:** every skill can be skipped, asks little, and turns missing pieces
   into warnings. The founder decides; the skills propose.
 - **Its skills and agent are prompt text** like the harness's own: `prompt-tdd` covers them, and

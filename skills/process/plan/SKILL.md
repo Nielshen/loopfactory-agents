@@ -28,5 +28,3 @@ tasks:
 4. Run `loopfactory plan check <slug>` and fix the plan until it exits 0. It prints the waves:
    the tasks that may run in parallel.
 5. Planning changes no source file. Report the waves and any open question.
-
-An experiment page in the light lane (`plan-first`) gets no plan file.
