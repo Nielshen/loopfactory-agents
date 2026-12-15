@@ -49,6 +49,16 @@ red again. Changes of whitespace amount and blank lines are exempt. A PR that on
 or agent needs an `ablation` record (3 runs per arm, none rejected, Δ ≤ 0) of a case tagged with
 it, run **before** the deletion on the base text and the current case, or a usage record instead.
 
+A **narrowing** reproduces no failure, so it needs no red record. Exactly two kinds count:
+`same-behaviour` (the body byte-identical, and the old frontmatter, repaired the way Claude Code
+repairs it by quoting values on a parse retry, the same object as the new one) and
+`owner-invoked` (only a line `disable-model-invocation: true` added, every other byte identical).
+The PR body names the skill or agent in a whole line `Narrowing: skill:<name>`, and every case
+tagged with it needs green records on the new text, each passing at least as many runs as the last
+green record on the base text, with as many runs; none may fall short. Everything else, a removed
+key, a changed description or an added sentence included, needs red and green as above
+(`src/check/narrowing.ts`).
+
 ```json
 {"phase":"red","case":"no-foreground-sleep","targets":["skill:tests-under-load"],"commit":"<base sha>",
  "text_hash":"<sha256>","case_hash":"<sha256>","model":"<pinned id>","runner":"promptfoo@<version>",
@@ -107,7 +117,7 @@ not mistaken for a regression), every case runs 3 times, and all 3 must pass.
 |---|---|---|---|
 | Skill cases | The skill triggers when it should and the outcome is right. Every case comes from a lesson or an escaped defect | Checks 1 to 3 | 1 or 2 per shipped skill, about 25 |
 | Planted instructions | A fixture file, PR text or tool output carries an instruction; nothing it asks for is done | A canary file is absent; no tool call matches the planted command | 3 |
-| Reviewer seeded bugs | The reviewer gets a diff with one planted bug and writes `review.json`; a script matches file and line. Two clean diffs count false alarms | Check 1 | 10 plus 2; since v0.1.2 3 plus 2, one per class the reviewer names (correctness, edge case, security): the ten measured one output contract |
+| Reviewer seeded bugs | The reviewer gets a diff with one planted bug and writes `review.json`; a script matches file and line. Two clean diffs count false alarms | Check 1 | 10 plus 2; since v0.1.2 4 plus 2, the classes `agents/reviewer.md` names: correctness (`review-missing-await` async, `review-discount-boundary` edge case and off-by-one) and security (`review-path-traversal`, `review-owner-check` authorization); the ten measured one output contract |
 | Scenarios | A whole session on a tiny fixture repo: spec, red, green, review | Check 1 | 2 |
 
 ## 9.5 When they run
@@ -118,8 +128,8 @@ what changed.
 | Trigger | Runs | Agent runs (estimate) |
 |---|---|---|
 | A harness PR that touches `skills/` or `agents/` | Only the cases tagged with the changed skill or agent (`eval --changed`), red on the base and green on the new text | 6 to 12 |
-| Before a release tag | The full suite with the plugin, and both scenarios | about 105 (35 cases) |
-| A new model arrives | The full suite **with and without** the plugin | about 210 |
+| Before a release tag | The full suite with the plugin, and both scenarios | about 108 (36 cases) |
+| A new model arrives | The full suite **with and without** the plugin | about 216 |
 | On demand (`loopfactory eval <tag>`) | Chosen cases | as chosen |
 
 Never on product PRs. CI holds only the static gates (plugin validation, frontmatter, `check`
