@@ -23,19 +23,6 @@ export function readFrontmatter(source: string): Frontmatter {
   return { ...retried, yaml, body, error: plain.error, repaired: true };
 }
 
-function parsed(
-  yaml: string,
-): { readonly meta: Record<string, unknown> } | { readonly error: string } {
-  let value: unknown;
-  try {
-    value = Bun.YAML.parse(yaml);
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
-  }
-  if (value === null || value === undefined) return { meta: {} };
-  return isRecord(value) ? { meta: value } : { error: 'not a YAML mapping' };
-}
-
 function quotePlainValues(yaml: string): string {
   return yaml
     .split(/\r?\n/)
@@ -50,6 +37,19 @@ function quotePlainValues(yaml: string): string {
       return `${key}: ${JSON.stringify(value.trimEnd())}`;
     })
     .join('\n');
+}
+
+function parsed(
+  yaml: string,
+): { readonly meta: Record<string, unknown> } | { readonly error: string } {
+  let value: unknown;
+  try {
+    value = Bun.YAML.parse(yaml);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+  if (value === null || value === undefined) return { meta: {} };
+  return isRecord(value) ? { meta: value } : { error: 'not a YAML mapping' };
 }
 
 export interface Frontmatter {
