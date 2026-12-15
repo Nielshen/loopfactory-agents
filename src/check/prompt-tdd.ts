@@ -61,8 +61,8 @@ import {
 } from '../eval/targets.ts';
 import type { PluginLayout } from '../eval/targets.ts';
 import {
-  narrowingRecordProblem,
   namedNarrowings,
+  narrowingRecordProblem,
   notNarrowing,
 } from './narrowing.ts';
 import { prBody } from './pr-body.ts';
