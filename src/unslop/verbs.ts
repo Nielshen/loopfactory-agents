@@ -13,6 +13,9 @@ import { verbScripts } from '../usage/repo.ts';
 
 const CLI = 'src/cli.ts';
 const WORKFLOWS = '.github/workflows';
+const RUN_KEY = /^\s*(?:-\s+)?run:\s*/;
+/** A `run:` key whose value is a folded block scalar (`>`, `>-`, `>+`). */
+const FOLDED_RUN = /^\s*(?:-\s+)?run:\s*>[-+]?\s*$/;
 
 export async function verbItems(
   root: string,
@@ -45,26 +48,67 @@ async function workflowVerbs(root: string): Promise<Set<string>> {
   return verbs;
 }
 
-/** The verbs of a workflow's `run:` lines and run blocks; comments are skipped. */
+/**
+ * The verbs of a workflow's `run:` lines and run blocks; a folded block
+ * (`run: >`) is one command, and comments are skipped.
+ */
 export function runVerbs(
   workflow: string,
   scripts: ReadonlyMap<string, string>,
 ): string[] {
-  return workflow
-    .split('\n')
-    .filter((line) => !line.trimStart().startsWith('#'))
-    .flatMap((line) =>
-      cliVerbs(line.replace(/^\s*(?:-\s+)?run:\s*/, ''), scripts),
-    );
+  return commands(workflow).flatMap((command) => cliVerbs(command, scripts));
 }
 
-/** The day `src/cli.ts` first dispatched `verb`; undefined when git does not know it. */
+/** The command lines of a workflow, each folded block joined into one. */
+function commands(workflow: string): string[] {
+  const lines = workflow
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#'));
+  const found: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? '';
+    if (!FOLDED_RUN.test(line)) {
+      found.push(line.replace(RUN_KEY, ''));
+      continue;
+    }
+    const indent = indentOf(line);
+    const block: string[] = [];
+    while (
+      index + 1 < lines.length &&
+      ((lines[index + 1] ?? '').trim() === '' ||
+        indentOf(lines[index + 1] ?? '') > indent)
+    ) {
+      index += 1;
+      block.push((lines[index] ?? '').trim());
+    }
+    found.push(block.join(' '));
+  }
+  return found;
+}
+
+function indentOf(line: string): number {
+  return /^\s*/.exec(line)?.[0].length ?? 0;
+}
+
+/**
+ * The day `src/cli.ts` (under any earlier name) first dispatched `verb`, in
+ * either quote style; undefined when git does not know it.
+ */
 async function dispatchedSince(
   root: string,
   verb: string,
 ): Promise<string | undefined> {
   const log = await exec(
-    ['git', 'log', '--format=%cs', '-S', `verb === '${verb}'`, '--', CLI],
+    [
+      'git',
+      'log',
+      '--follow',
+      '--format=%cs',
+      '-G',
+      `verb === ['"]${verb}['"]`,
+      '--',
+      CLI,
+    ],
     { cwd: root },
   );
   if (log.code !== 0) return undefined;

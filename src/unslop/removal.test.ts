@@ -141,6 +141,29 @@ describe('removal', () => {
     ]);
   });
 
+  test('an ablation never makes a verb a candidate: it turns off the plugin, not the CLI', () => {
+    const found = removal({
+      ...base,
+      items: [
+        { target: 'skill:tidy-imports', shipped: '2026-10-03' },
+        { target: 'verb:slot', shipped: '2026-10-01' },
+      ],
+      uses: new Map([
+        ['skill:tidy-imports', 17],
+        ['verb:slot', 5],
+      ]),
+      cases: [
+        { name: 'sorted-imports', tags: ['skill:tidy-imports', 'verb:slot'] },
+      ],
+      history: numbered([
+        ablation('sorted-imports', [pass, pass, pass], [pass, pass, pass]),
+      ]),
+    });
+    expect(found.candidates).toEqual([
+      '- skill:tidy-imports: ablation of sorted-imports: with 3/3, without 3/3, delta 0 (evals/history.jsonl:1)',
+    ]);
+  });
+
   test('a rejected run does not count', () => {
     const rejected = { ...pass, rejected: 'timeout' };
     const found = removal({
