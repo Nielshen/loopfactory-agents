@@ -17,11 +17,14 @@ const BODY_WARN = 60_000;
 const SHORTEN = 'shorten what is done to "as built"';
 
 /**
- * The handoff's `Friction:` line: plain, as a list item, or bold
- * (`- **Friction:** none`); group 1 is its value.
+ * The handoff's `Friction:` line, in any case: plain, quoted, as a list item,
+ * or bold (`- **Friction:** none`); group 1 is its value.
  */
 const FRICTION =
-  /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?Friction(?:\*\*|__)?:(?:\*\*|__)?(.*)$/;
+  /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?friction(?:\*\*|__)?[ \t]*:(?:\*\*|__)?(.*)$/i;
+/** A `Friction` heading, whose value is the text under it. */
+const FRICTION_HEADING = /^[ \t]*#{2,6}[ \t]+friction:?[ \t]*$/i;
+const ANY_HEADING = /^[ \t]*#{1,6}[ \t]/;
 const FRICTION_FILL =
   'a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link';
 
@@ -215,14 +218,14 @@ function handoffProblem(body: string, required: boolean): string | undefined {
 }
 
 /**
- * The value of the first `Friction:` line of a handoff outside fenced code,
- * without HTML comments and bold marks; undefined without the line.
+ * The value of the first `Friction:` line or `Friction` heading of a handoff
+ * outside fenced code and HTML comments, without comments and bold marks;
+ * undefined without one.
  */
 export function frictionOf(section: string): string | undefined {
-  const line = frictionLines(section)[0];
-  if (line === undefined) return undefined;
-  const value = FRICTION.exec(line.text)?.[1] ?? '';
-  return withoutComments(value)
+  const entry = frictionEntries(section)[0];
+  if (entry === undefined) return undefined;
+  return withoutComments(entry.value)
     .replaceAll(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
     .trim();
 }
@@ -240,26 +243,55 @@ export function handoffContent(
     .trim()
     .replace(/^## Handoff[ \t]*(?:\r?\n|$)/, '')
     .trim();
-  const rest = frictionLines(text)
+  const rest = frictionEntries(text)
     .toReversed()
     .reduce(
-      (kept, line) =>
-        kept.slice(0, line.index) + kept.slice(line.index + line.text.length),
+      (kept, entry) =>
+        kept.slice(0, entry.index) + kept.slice(entry.index + entry.length),
       text,
     );
   return withoutComments(rest) === '' ? undefined : text;
 }
 
-/** The handoff's `Friction:` lines outside fenced code, with their offsets. */
-function frictionLines(
-  section: string,
-): { readonly text: string; readonly index: number }[] {
-  const fences = fencedRanges(section);
-  return [...section.matchAll(/^.*$/gm)]
-    .filter(
-      (match) => !inRanges(match.index, fences) && FRICTION.test(match[0]),
-    )
-    .map((match) => ({ text: match[0], index: match.index }));
+/**
+ * The handoff's `Friction:` lines and `Friction` headings (each up to the
+ * next heading) outside fenced code and HTML comments, with their offsets,
+ * lengths and values.
+ */
+function frictionEntries(section: string): FrictionEntry[] {
+  const skipped = [...fencedRanges(section), ...commentRanges(section)];
+  const lines = [...section.matchAll(/^.*$/gm)].filter(
+    (match) => !inRanges(match.index, skipped),
+  );
+  const entries: FrictionEntry[] = [];
+  for (const [at, line] of lines.entries()) {
+    const last = entries.at(-1);
+    if (last !== undefined && line.index < last.index + last.length) continue;
+    const value = FRICTION.exec(line[0])?.[1];
+    if (value !== undefined) {
+      entries.push({ index: line.index, length: line[0].length, value });
+      continue;
+    }
+    if (!FRICTION_HEADING.test(line[0])) continue;
+    const next = lines
+      .slice(at + 1)
+      .find((later) => ANY_HEADING.test(later[0]));
+    const end = next?.index ?? section.length;
+    entries.push({
+      index: line.index,
+      length: end - line.index,
+      value: section.slice(line.index + line[0].length, end),
+    });
+  }
+  return entries;
+}
+
+/** `[start, end)` offsets of HTML comments. */
+function commentRanges(text: string): [number, number][] {
+  return [...text.matchAll(/<!--[\s\S]*?(?:-->|$(?![\s\S]))/g)].map((match) => [
+    match.index,
+    match.index + match[0].length,
+  ]);
 }
 
 /** The `##` and `###` headings outside fenced code and generated sections. */
@@ -337,6 +369,12 @@ export interface BodyRules {
   readonly headings: readonly string[];
   /** Whether the handoff section is required (default); a present one is never empty. */
   readonly handoff: boolean;
+}
+
+interface FrictionEntry {
+  readonly index: number;
+  readonly length: number;
+  readonly value: string;
 }
 
 interface BodyLine {

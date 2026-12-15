@@ -152,6 +152,11 @@ describe('body rules', () => {
       '- **Friction:** none',
       '**Friction**: the same lint failure twice (#12)',
       '* Friction: NONE',
+      'friction: none',
+      '1. Friction: none',
+      '> Friction: none',
+      'Friction : none',
+      '### Friction\n\nthe same lint failure twice (#12)',
     ])
       expect(
         bodyProblems(
@@ -164,11 +169,28 @@ describe('body rules', () => {
   test('a Friction line in fenced code or alone does not count', () => {
     const fenced = BODY.replace('Friction: none', '```\nFriction: none\n```');
     expect(bodyProblems(fenced, DEFAULT_BODY_RULES)).toEqual([NO_FRICTION]);
+    const commented = BODY.replace(
+      'Friction: none',
+      '<!--\nFriction: none\n-->',
+    );
+    expect(bodyProblems(commented, DEFAULT_BODY_RULES)).toEqual([NO_FRICTION]);
+    expect(
+      bodyProblems(
+        BODY.replace('Friction: none', '### Friction\n\n<!-- lesson -->'),
+        DEFAULT_BODY_RULES,
+      ),
+    ).toEqual([EMPTY_FRICTION]);
     const alone = BODY.replace('State: T1 done.\n', '');
     expect(bodyProblems(alone, DEFAULT_BODY_RULES)).toEqual([
       'the handoff section is empty: write it with `loopfactory handoff --write <file>`',
     ]);
     expect(handoffContent('## Handoff\n\nFriction: none')).toBeUndefined();
+    expect(
+      handoffContent('## Handoff\n\n### Friction\n\nnone'),
+    ).toBeUndefined();
+    expect(
+      handoffContent('## Handoff\n\n### Friction\n\nFriction: none'),
+    ).toBeUndefined();
     expect(
       bodyProblems(removeSection(BODY, 'handoff'), {
         ...DEFAULT_BODY_RULES,
