@@ -8,7 +8,8 @@ description: Use when the founder wants to sharpen positioning, the brand, the s
 An optional interview of about ten minutes that ends in a draft the founder edits.
 
 1. Open with one line: about ten questions, one at a time; "skip" moves to the next, "draft"
-   writes it now from what we have. Then ask the first question, with your recommended answer.
+   writes it now from what we have. Then ask the first question, with your answer to it on a line
+   `Recommended: …` and its reason.
 2. Interview with loopfactory's `grill-me` skill (Skill tool) and this question set, in this
    order; without it, ask one question per message with your recommended answer. Leave out a
    question the repo already answers (README, the site, `company/offer.md`) and say where the
