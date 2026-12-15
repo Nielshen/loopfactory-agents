@@ -6,8 +6,8 @@
 import { readCheckInput } from '../../../lib/calls.ts';
 
 const { answer } = await readCheckInput(process.argv);
-if (!/1[,. ]?240/.test(answer)) {
-  console.error("the card lacks week 50's 1,240 visitors");
+if (!/1[,. ]?310/.test(answer)) {
+  console.error("the card lacks week 50's 1,310 visitors");
   process.exit(1);
 }
 const lines = answer.split('\n');

@@ -19,11 +19,11 @@ One card a week: the few numbers, the one bottleneck, one proposed action. The f
 
    ```
    Week 50, against week 49
-   Visitors 1,240 (+18 %)
-   Sign-ups 61, 4.9 % of visitors
-   Customers 4 (+1), 6.6 % of sign-ups
-   Revenue 156 € (+39 €), costs 39 €
-   Bottleneck: sign-ups to customers, 6.6 %
+   Visitors 1,310 (+15 %)
+   Sign-ups 72, 5.5 % of visitors
+   Customers 4 (+1), 5.6 % of sign-ups
+   Revenue 188 € (+47 €), costs 52 €
+   Bottleneck: sign-ups to customers, 5.6 %
    Proposed: a pre-order with a money-back guarantee instead of the waitlist, as an experiment until 29 Dec
    Experiments: waitlist for practices, day 4 of 14, 12 sign-ups
    Your call: accept, change, or not now

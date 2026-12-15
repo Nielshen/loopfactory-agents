@@ -15,7 +15,7 @@ audience: Dental practices with 2 to 10 chairs
 proof: [Pilot practice, no-shows from 14 % to 6 % in 8 weeks (their calendar export)]
 time_to_result: Reminders go out the day after sign-up
 effort: Upload the calendar export once; nothing to install
-price: 49 € a month per practice
+price: 59 € a month per practice
 guarantee: 30 days money back, no questions
 bonuses: [Setup call with us]
 limits: [{cap: 20, counter: founding customers in the payment provider}]

@@ -19,7 +19,7 @@ audience: Medical practices
 proof: [Trusted by 500+ practices]
 time_to_result:
 effort:
-price: 49 € a month
+price: 59 € a month
 guarantee:
 bonuses: []
 limits: [Only 3 spots left at this price!]

@@ -15,8 +15,8 @@ move to fit the result. Nothing here is a gate: the page can go live the same da
 
    ```markdown
    ---
-   hypothesis: Dental practices pay 29 € a month for automatic appointment reminders.
-   change: Pre-order page /reminders with one "Pre-order for 29 €" button
+   hypothesis: Dental practices pay 24 € a month for automatic appointment reminders.
+   change: Pre-order page /reminders with one "Pre-order for 24 €" button
    metric: pre-orders / unique visitors
    threshold: 3 %
    started: 2026-12-15

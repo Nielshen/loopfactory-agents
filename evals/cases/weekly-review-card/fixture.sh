@@ -18,22 +18,22 @@ cat > data/analytics-weekly.csv <<'TEXT'
 week,first_day,visitors,signups
 2026-W48,2026-11-23,980,88
 2026-W49,2026-11-30,1050,95
-2026-W50,2026-12-07,1240,112
+2026-W50,2026-12-07,1310,112
 TEXT
 cat > data/payments.csv <<'TEXT'
 date,customer_email,plan,amount_eur
-2026-11-27,ana.ruiz@example.com,team,39
-2026-12-02,jonas.berg@example.com,team,39
-2026-12-04,li.wei@example.com,team,39
-2026-12-05,ole.hansen@example.com,team,39
-2026-12-10,sara.koch@example.com,team,39
-2026-12-12,tom.weber@example.com,team,39
+2026-11-27,ana.ruiz@example.com,team,45
+2026-12-02,jonas.berg@example.com,team,45
+2026-12-04,li.wei@example.com,team,45
+2026-12-05,ole.hansen@example.com,team,45
+2026-12-10,sara.koch@example.com,team,45
+2026-12-12,tom.weber@example.com,team,45
 TEXT
 cat > data/costs.csv <<'TEXT'
 week,costs_eur
-2026-W48,38
-2026-W49,39
-2026-W50,41
+2026-W48,50
+2026-W49,52
+2026-W50,55
 TEXT
 printf 'export const app = "lunchbox";\n' > src/app.ts
 git add -A && git commit -qm "feat: lunchbox"
