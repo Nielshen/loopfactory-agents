@@ -116,9 +116,21 @@ describe('pr-body rule', () => {
       'the body has no handoff section: write it with `loopfactory handoff --write <file>`',
     ]);
     const file = join(dir, 'body.md');
+    const lean =
+      '## Summary\n\nx\n\n### Findings\n\nNone.\n\n<!-- handoff:start -->\nState: open.\n<!-- handoff:end -->\n';
+    await writeFile(file, lean);
+    expect(
+      (
+        await checkPrBody(dir, DEFAULT_BODY_RULES, {
+          LOOPFACTORY_PR_BODY_FILE: file,
+        })
+      ).findings.map((finding) => finding.message),
+    ).toEqual([
+      'the handoff section has no "Friction:" line: write "Friction: none", or a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link',
+    ]);
     await writeFile(
       file,
-      '## Summary\n\nx\n\n### Findings\n\nNone.\n\n<!-- handoff:start -->\nState: open.\n<!-- handoff:end -->\n',
+      lean.replace('State: open.\n', 'State: open.\nFriction: none\n'),
     );
     expect(
       (
