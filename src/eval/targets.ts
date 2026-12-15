@@ -28,6 +28,7 @@
  * goes stale when the text or the case changes after its run.
  */
 import { createHash } from 'node:crypto';
+import { isAbsolute, posix } from 'node:path';
 import { exec, isRecord, repoFiles } from '../check/shared.ts';
 
 export const CASES_DIR = 'evals/cases';
@@ -325,13 +326,8 @@ async function optInPlugins(
   const plugins: { dir: string; name: string | undefined }[] = [];
   for (const entry of entries) {
     if (!isRecord(entry) || typeof entry.source !== 'string') continue;
-    const dir = normalizePath(entry.source);
-    if (
-      dir === '' ||
-      dir === '.' ||
-      dir.startsWith('..') ||
-      dir.startsWith('/')
-    )
+    const dir = normalizePath(posix.normalize(entry.source));
+    if (dir === '' || dir === '.' || dir.startsWith('..') || isAbsolute(dir))
       continue;
     plugins.push({
       dir,

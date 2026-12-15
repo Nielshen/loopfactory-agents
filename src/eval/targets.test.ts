@@ -129,6 +129,8 @@ describe('opt-in plugins of the marketplace', () => {
           { name: 'p', source: './' },
           { name: 'startup', source: './plugins/startup' },
           { name: 'remote', source: { source: 'github', repo: 'o/r' } },
+          { name: 'escape', source: './plugins/../../outside' },
+          { name: 'absolute', source: '/etc/plugin' },
         ],
       }),
     );

@@ -21,9 +21,10 @@ Reads the numbers, names the one bottleneck, proposes one experiment. It changes
    metric, a threshold proposal, end date), written there on a yes:
 
    ```
-   Bottleneck: visitors, 180 a week; sign-ups and sales convert well
-   Working: content, 4 of 7 customers
-   Experiment: two posts a week instead of one; metric visitors from content; threshold 300 a week; until 12 Jan
+   Bottleneck: sign-ups to customers, 3 of 120 last month; visitors and sign-ups grow
+   Working: warm outreach, 5 of 8 customers
+   Experiment: a 15-minute setup call for every new sign-up
+     metric sign-ups who buy within 14 days, threshold 10 %, until 3 Mar
    ```
 
 Not offered: ad buying or ad platform integrations, bought or scraped contact lists, invented

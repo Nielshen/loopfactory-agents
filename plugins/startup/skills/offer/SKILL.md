@@ -10,12 +10,12 @@ products:
 
 ```markdown
 ---
-outcome: Every appointment confirmed, no-shows halved
-audience: Dental practices with 2 to 10 chairs
-proof: [Pilot practice, no-shows from 14 % to 6 % in 8 weeks (their calendar export)]
-time_to_result: Reminders go out the day after sign-up
-effort: Upload the calendar export once; nothing to install
-price: 59 € a month per practice
+outcome: Every repair bench booked a week ahead, no idle afternoons
+audience: Bike shops with 1 to 4 mechanics
+proof: [Pilot shop, idle bench hours from 11 to 4 a week in 6 weeks (their booking export)]
+time_to_result: The planner takes bookings the day after sign-up
+effort: Paste one link on the shop's site; nothing to install
+price: 15 € a month per shop
 guarantee: 30 days money back, no questions
 bonuses: [Setup call with us]
 limits: [{cap: 20, counter: founding customers in the payment provider}]

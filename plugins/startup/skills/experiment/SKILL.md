@@ -15,12 +15,12 @@ move to fit the result. Nothing here is a gate: the page can go live the same da
 
    ```markdown
    ---
-   hypothesis: Dental practices pay 24 € a month for automatic appointment reminders.
-   change: Pre-order page /reminders with one "Pre-order for 24 €" button
+   hypothesis: Bike shops pay 15 € a month for a repair-slot planner.
+   change: Pre-order page /planner with one "Pre-order for 15 €" button
    metric: pre-orders / unique visitors
-   threshold: 3 %
-   started: 2026-12-15
-   ends: 2026-12-29
+   threshold: 2 %
+   started: 2027-01-04
+   ends: 2027-01-18
    status: running
    ---
    ```
@@ -50,7 +50,8 @@ When `ends` has passed, or the founder asks:
    to do or asked you to close it, record it: set `status` to the decision and append
 
    ```markdown
-   ## Decision 2026-12-30
-   stop: 14 sign-ups from 812 visitors (1.7 %), below the 5 % threshold.
-   Next: interview three of the 14 before trying another page.
+   ## Decision 2027-01-19
+   change: 6 pre-orders from 940 visitors (0.6 %), below the 2 % threshold; all 6 came from the
+   e-mail list.
+   Next: the same page, sent to the e-mail list only.
    ```
