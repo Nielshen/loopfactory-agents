@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { isRecord } from '../check/shared.ts';
 import { CASES_DIR } from './targets.ts';
 
-const TAG = /^(?:(?:skill|agent|lesson):[a-z0-9][a-z0-9-]*|insurance)$/;
+const TAG = /^(?:(?:skill|agent|verb|lesson):[a-z0-9][a-z0-9-]*|insurance)$/;
 const DEFAULT_TIMEOUT_SECONDS = 600;
 
 /** Reads and validates one case; throws with every problem found. */
@@ -58,7 +58,9 @@ export function parseCase(
     problems.push('tags must be a non-empty list of strings');
   for (const tag of tags ?? [])
     if (!TAG.test(tag))
-      problems.push(`tag ${tag} is not skill:, agent:, lesson: or insurance`);
+      problems.push(
+        `tag ${tag} is not skill:, agent:, verb:, lesson: or insurance`,
+      );
   const tools = stringList(raw.allowed_tools);
   if (tools === undefined || tools.length === 0)
     problems.push('allowed_tools must be a non-empty list of strings');

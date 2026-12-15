@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CLI_SCRIPT } from './cli-verbs.ts';
 import { NO_REPO, repoResolver, verbScripts } from './repo.ts';
 
 const made: string[] = [];
@@ -89,6 +90,7 @@ describe('verbScripts', () => {
         scripts: {
           check: 'bun bin/loopfactory check',
           fix: 'bun bin/loopfactory check --fix',
+          loopfactory: 'bun bin/loopfactory',
           test: 'bun test',
           odd: 42,
         },
@@ -97,6 +99,7 @@ describe('verbScripts', () => {
     expect([...verbScripts(dir)]).toEqual([
       ['check', 'check'],
       ['fix', 'check'],
+      ['loopfactory', CLI_SCRIPT],
     ]);
   });
 
