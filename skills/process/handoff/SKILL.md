@@ -19,7 +19,6 @@ The description holds:
   - **State:** what is done and how it was verified (command, pass or fail).
   - **Decisions — Agent:** each choice made, with its reason.
   - **Next:** the next step, concrete enough to start without asking.
-  - **Friction:** `none`, or what cost extra rounds as a one-line lesson with an evidence link.
   ```
 
 1. Write the handoff with `loopfactory handoff --write <file>`; change any other section with
