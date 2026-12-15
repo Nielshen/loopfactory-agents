@@ -15,9 +15,9 @@
  * what Claude Code shows, not byte for byte. A skill without a description
  * is listed with the first non-empty line of its body, as Claude Code does.
  * A frontmatter that is not valid YAML is counted the way Claude Code reads
- * it (left out, so the body's first line) and carries a `problem`, which the
- * `context-budget` rule reports: Claude Code drops such a frontmatter whole,
- * description and hooks included.
+ * it (`../frontmatter.ts`: values quoted on a retry) and carries a
+ * `problem`, which the `context-budget` rule reports: Claude Code may misread
+ * it, and other tools may not repair it at all.
  *
  * Tokens are an estimate: characters divided by `CHARS_PER_TOKEN`. Claude's
  * tokenizer is not published, and an exact count needs the `count_tokens`
@@ -30,6 +30,7 @@
 import { readdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isRecord } from '../check/shared.ts';
+import { readFrontmatter } from '../frontmatter.ts';
 import { configSection } from '../harness-config.ts';
 
 const CHARS_PER_TOKEN = 3;
@@ -215,36 +216,27 @@ function item(
   };
 }
 
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-
 /**
- * The YAML frontmatter of a markdown file: empty when there is none, empty
- * with a `problem` when it is not valid YAML or not a mapping.
+ * The frontmatter as Claude Code reads it, empty when even its repair fails,
+ * with a `problem` when the YAML as written does not parse.
  */
 function frontmatter(source: string): Frontmatter {
-  const match = FRONTMATTER.exec(source);
-  if (match?.[1] === undefined) return { meta: {} };
-  let parsed: unknown;
-  try {
-    parsed = Bun.YAML.parse(match[1]);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return {
-      meta: {},
-      problem: `frontmatter is not valid YAML (${reason}); Claude Code drops it whole: quote a value that holds ": "`,
-    };
-  }
-  if (parsed === null || parsed === undefined) return { meta: {} };
-  if (isRecord(parsed)) return { meta: parsed };
-  return { meta: {}, problem: 'frontmatter is not a YAML mapping' };
+  const read = readFrontmatter(source);
+  return {
+    meta: read.meta ?? {},
+    ...(read.error === undefined
+      ? {}
+      : {
+          problem: `frontmatter is not valid YAML (${read.error}); Claude Code may misread it: quote a value that holds ": "`,
+        }),
+  };
 }
 
 /** The first non-empty line after the frontmatter. */
 function firstLine(source: string): string {
-  const body = source.replace(FRONTMATTER, '');
   return (
-    body
-      .split(/\r?\n/)
+    readFrontmatter(source)
+      .body.split(/\r?\n/)
       .map((line) => line.trim())
       .find((line) => line !== '') ?? ''
   );

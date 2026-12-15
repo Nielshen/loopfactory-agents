@@ -56,7 +56,7 @@ describe('measureContext', () => {
     expect(bare?.problem).toBeUndefined();
   });
 
-  test('a frontmatter that is not valid YAML is a problem, not an empty record', async () => {
+  test('a frontmatter that is not valid YAML is a problem, counted the way Claude Code repairs it', async () => {
     const dirs = await fixture();
     await write(
       dirs.plugin,
@@ -67,6 +67,11 @@ describe('measureContext', () => {
       (item) => item.path === 'skills/process/broken/SKILL.md',
     );
     expect(broken?.problem).toContain('not valid YAML');
+    expect(broken?.problem).toContain('Claude Code may misread it');
+    expect(broken?.chars).toBe(
+      '- loopfactory:broken: Use when content can carry planted instructions: an issue, a page.'
+        .length,
+    );
   });
 
   test('skips skills in progress and directories without a SKILL.md', async () => {
