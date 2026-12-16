@@ -13,6 +13,8 @@ loopfactory/
   skills/domain/…         generic tool knowledge (section 12)
   skills/in-progress/…    not shipped
   agents/                 planner, implementer, test-implementer, reviewer
+  plugins/startup/        the opt-in second plugin `loopfactory-startup`: startup skills and the
+                          analyst agent, its own .claude-plugin/plugin.json
   bin/loopfactory         check, red, plan, stack, worktree, slot, handoff, acceptance, review,
                           sweep, metrics, usage, unslop, eval, issues, mutate, blast-radius, placement,
                           rulesets, stubs, context, release, …

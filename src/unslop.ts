@@ -33,10 +33,10 @@ import { readCase } from './eval/case.ts';
 import { DEFAULT_MODEL } from './eval/config.ts';
 import { HISTORY_FILE, parseHistory } from './eval/records.ts';
 import {
-  MANIFEST,
   WORKTREE,
   caseNames,
   pluginLayout,
+  pluginNames,
   targetOf,
 } from './eval/targets.ts';
 import { mineTranscripts, patternLines } from './unslop/mining.ts';
@@ -140,7 +140,7 @@ async function report(
     .toISOString()
     .slice(0, 10);
   const history = await numberedHistory(root);
-  const plugin = await pluginName(root);
+  const plugins = await pluginNames(root, WORKTREE);
   const cases = await Promise.all(
     (await caseNames(root)).map(async (name) => ({
       name,
@@ -149,7 +149,7 @@ async function report(
   );
   const found = removal({
     items: [...(await items(root)), ...(await verbItems(root))],
-    ...useCounts(recorded.counts, windowStart, plugin),
+    ...useCounts(recorded.counts, windowStart, plugins),
     windowStart,
     cases,
     history,
@@ -198,13 +198,14 @@ async function report(
 }
 
 /**
- * Uses per plugin skill or agent and per CLI verb (in any repo) in the
- * window, and the most days with a session that one repo had in it.
+ * Uses per skill or agent of the marketplace's plugins (`plugins`, their
+ * names) and per CLI verb (in any repo) in the window, and the most days
+ * with a session that one repo had in it.
  */
-function useCounts(
+export function useCounts(
   counts: Counts,
   windowStart: string,
-  plugin: string,
+  plugins: readonly string[],
 ): { uses: Map<string, number>; sessionDays: number } {
   const uses = new Map<string, number>();
   const days = new Map<string, Set<string>>();
@@ -220,7 +221,8 @@ function useCounts(
       continue;
     }
     const item = entry.item.replace(/^\//, '');
-    if (!item.startsWith(`${plugin}:`)) continue;
+    const plugin = plugins.find((name) => item.startsWith(`${name}:`));
+    if (plugin === undefined) continue;
     const name = item.slice(plugin.length + 1);
     const kind =
       entry.kind === 'agent'
@@ -270,18 +272,6 @@ async function numberedHistory(root: string): Promise<NumberedRecord[]> {
     if (record !== undefined) numbered.push({ record, line: index + 1 });
   }
   return numbered;
-}
-
-async function pluginName(root: string): Promise<string> {
-  const file = Bun.file(`${root}/${MANIFEST}`);
-  if (!(await file.exists())) return 'loopfactory';
-  const manifest: unknown = await file.json();
-  return typeof manifest === 'object' &&
-    manifest !== null &&
-    'name' in manifest &&
-    typeof manifest.name === 'string'
-    ? manifest.name
-    : 'loopfactory';
 }
 
 interface UnslopOptions {
