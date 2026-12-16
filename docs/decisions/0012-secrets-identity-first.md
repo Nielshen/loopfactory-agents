@@ -34,8 +34,8 @@ The owner decided on 2026-12-16 that the harness states one rule for secrets:
    quicker.
 6. No value is printed, copied or committed. Secrets are referred to by path only.
 
-The skill `secrets` carries the rule into sessions, together with how an agent keeps a value out
-of its output.
+The skill `secrets` carries the rule into sessions, together with the one habit the model lacked
+unaided: a diff or dump that may hold a credential is filtered and masked before it is shown.
 
 ## Reasons
 
