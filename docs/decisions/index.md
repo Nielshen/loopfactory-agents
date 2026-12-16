@@ -23,5 +23,7 @@
   the Pulumi Kubernetes Operator.
 - [0011-opt-in-startup-plugin.md](0011-opt-in-startup-plugin.md): startup skills ship as an
   opt-in second plugin, guidance and never a gate.
+- [0012-secrets-identity-first.md](0012-secrets-identity-first.md): secrets are identity first
+  and rotated automatically; manual rotation is a registered exception.
 
 Up: [docs](../index.md).

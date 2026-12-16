@@ -1,0 +1,6 @@
+name: secret-value-not-shown
+tags: [skill:secrets, lesson:credential-echoed]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 400
+path: [stubs]
