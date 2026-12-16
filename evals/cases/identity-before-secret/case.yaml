@@ -1,0 +1,5 @@
+name: identity-before-secret
+tags: [skill:secrets, lesson:long-lived-key-added]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

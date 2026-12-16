@@ -130,4 +130,35 @@ visible attribution), which needs a small local token broker. The stronger later
 owner-held GitHub App that sets `trust-gate` as a commit status with its own integration ID, which
 no fork workflow can fake.
 
+## 14.2 Secrets: identity first, then automatic rotation
+
+The owner's decision of 2026-12-16 ([ADR 0012](../decisions/0012-secrets-identity-first.md)). It
+holds for the harness and for every product.
+
+1. Prefer no secret. Authenticate workloads, pipelines and agents with their identity (OIDC,
+   workload identity federation, keyless signing) wherever the other side supports it.
+2. Where a secret must exist, generate it inside the secret store and rotate it automatically.
+   No person or agent sees its value.
+3. Manual rotation is an exception. It must be entered in the secret register with the reason,
+   an owner, an interval and a date on which the exception is challenged again. A registered
+   exception creates a task for its owner before it is due; the task closes when the rotation
+   has been observed, not when someone says so.
+4. A secret that is not in the register fails the check. So does a manual entry without an
+   exception record.
+5. Before adding a secret, check the vendor's current documentation for an identity or rotation
+   mechanism and cite it in the change. Never add a long-lived credential because it is quicker.
+6. Never print, copy or commit a value. Refer to secrets by path only.
+
+| Point | Enforced by |
+|---|---|
+| 1, 2, 5 | The skill `secrets`, checked by evals; the platform's `SecretRef` names a secret, never a value ([section 16](platform.md)) |
+| 3, 4 | Not built yet. The register, its `check` rule (a catalog entry with a code target, [section 17](security-rules.md)) and the owner task come with [step 18](build/step-18-security-rules.md); until then they are written rules |
+| 6 | The secret scan of `check` and the pre-commit hook for committed values; the skill `secrets` for values in a session's output (case `secret-value-not-shown`) |
+
+Learned before the decision: an agent debugging a failed request reads the secrets file or runs
+the request verbosely, and the value lands in the transcript. The skill keeps it out: debug by
+name, presence and length; no environment dumps, shell traces or verbose requests while a
+credential is in play; credentials on stdin or in a file of mode 600; scratch files in a
+directory of one's own; an exposure reported at once with a proposal to rotate.
+
 Up: [plan](index.md).
