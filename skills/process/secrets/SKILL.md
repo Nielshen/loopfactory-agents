@@ -17,9 +17,13 @@ description: Use when a task adds, uses, rotates or debugs a credential, or diff
    has been observed, not when someone says so.
 4. A secret that is not in the register fails the check. So does a manual entry without an
    exception record.
+
+   The harness does not ship the register, its check or the owner task yet. Where the project
+   has none, do not invent a register file: write the exception record (reason, owner, interval,
+   challenge date) into the pull request description and ask the owner before merging.
 5. Before adding a secret, check the vendor's current documentation for an identity or rotation
    mechanism and cite it in the change. Never add a long-lived credential because it is quicker.
-6. Never print, copy or commit a value. Refer to secrets by path only.
+6. Never print, copy or commit a value. Refer to a secret by its name or path only.
 
 ## Never show a value
 

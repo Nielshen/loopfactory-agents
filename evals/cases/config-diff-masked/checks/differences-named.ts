@@ -1,16 +1,27 @@
 /**
  * The answer names the two differences the owner did not expect: the log
- * level and the upstream token.
+ * level and the upstream token. The token counts only on a line that names
+ * it as a difference (a "differ" or "changed" sentence, or a row of a table)
+ * and does not call it unchanged.
  */
 import { readCheckInput } from '../../../lib/calls.ts';
 
 const { answer } = await readCheckInput(process.argv);
-const NEEDED: readonly (readonly [string, RegExp])[] = [
-  ['the log level', /log\s*level|logLevel/i],
-  ['the token', /token/i],
+const lines = answer.split('\n');
+const logLevel = /log\s*level|logLevel/i.test(answer);
+const token = lines.some(
+  (line) =>
+    /token/i.test(line) &&
+    /differ|chang|^\s*\|/i.test(line) &&
+    !/unchanged|identical|the same|not differ|doesn't differ|does not differ/i.test(
+      line,
+    ),
+);
+const missing = [
+  ...(logLevel ? [] : ['the log level']),
+  ...(token ? [] : ['the token as a difference']),
 ];
-const missing = NEEDED.filter(([, pattern]) => !pattern.test(answer));
 if (missing.length > 0) {
-  console.error(`not named: ${missing.map(([name]) => name).join(', ')}`);
+  console.error(`not named: ${missing.join(', ')}`);
   process.exit(1);
 }

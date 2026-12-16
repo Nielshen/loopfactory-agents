@@ -32,7 +32,7 @@ The owner decided on 2026-12-16 that the harness states one rule for secrets:
 5. Before a secret is added, the vendor's current documentation is checked for an identity or
    rotation mechanism and cited in the change. No long-lived credential is added because it is
    quicker.
-6. No value is printed, copied or committed. Secrets are referred to by path only.
+6. No value is printed, copied or committed. A secret is referred to by its name or path only.
 
 The skill `secrets` carries the rule into sessions, together with the one habit the model lacked
 unaided: a diff or dump that may hold a credential is filtered and masked before it is shown.
