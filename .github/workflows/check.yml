@@ -1,15 +1,25 @@
 # The reusable check every repo calls (docs/plan/inheritance.md, section 5): install with the
-# lockfile and the pinned gitleaks binary, then `bun run check`. A product's
-# stub pins this file to the harness tag's commit SHA:
+# lockfile and the pinned gitleaks binary, then `bun run check`, split into parts that run as
+# parallel jobs: `rules`, `static` (lint, format, types) and one `tests` job per shard that
+# `check.testShards` in the caller's `harness.config.ts` asks for (`check --ci-plan`). The job
+# `check` waits for all of them and is the one result: its name stays `check / check`, the
+# required check. A product's stub pins this file to the harness tag's commit SHA:
 #   uses: Nielshen/loopfactory-agents/.github/workflows/check.yml@<sha>
 # Read-only token, every action pinned to a commit SHA. The install reads the
 # harness package from GitHub Packages with the caller's own GITHUB_TOKEN
 # (`NPM_TOKEN`, which the product's `bunfig.toml` names), so the caller's job
 # grants `packages: read` and the package grants the caller's repo read access
-# (docs/guides/install.md). The one secret is the
-# private names list of the private-content rule; fork runs get none, and the
-# rule then says so in a notice. A draft pull request is skipped: it runs `check` locally, and
-# the caller's `ready_for_review` trigger runs CI once it is marked ready.
+# (docs/guides/install.md). The one secret is the private names list of the
+# private-content rule; only the rules job gets it, and fork runs get none: the
+# rule then says so in a notice. A draft pull request is skipped: it runs `check`
+# locally, and the caller's `ready_for_review` trigger runs CI once it is marked ready.
+#
+# On a pull request the tests leave out the `check.testInputs` groups that nothing
+# they depend on changed (`--skip-unaffected`); a push to `main` runs every test.
+# The static and tests jobs keep the result cache of `check`
+# (`src/check/result-cache.ts`) in the Actions cache, so a rerun on the same files
+# (an edited title, a re-run) passes them without running them again. An entry is
+# readable only from its own branch or pull request and from those based on it.
 name: check
 
 on:
@@ -29,8 +39,33 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: check
+  plan:
+    name: plan
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ${{ inputs.bun-version-file }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - id: plan
+        run: |
+          plan="$(bun run --silent check --ci-plan)"
+          echo "shards=$(jq -c .shards <<<"$plan")" >> "$GITHUB_OUTPUT"
+
+  rules:
+    name: rules
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -60,6 +95,99 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
         env:
           NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: bun run check
+      - run: bun run check --only rules
         env:
           LOOPFACTORY_PRIVATE_NAMES: ${{ secrets.private-names }}
+
+  static:
+    name: static
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ${{ inputs.bun-version-file }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/loopfactory
+          key: check-static-${{ github.sha }}
+          restore-keys: check-static-
+      - run: bun run check --only static
+      - if: success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/loopfactory
+          key: check-static-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  tests:
+    name: tests (${{ matrix.shard }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      # Depth 2: `--skip-unaffected` compares the merge commit with its first parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ${{ inputs.bun-version-file }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/loopfactory
+          key: check-tests-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: check-tests-${{ matrix.shard }}-
+      - run: |
+          if [ "$EVENT" = pull_request ]; then
+            bun run check --only tests --shard "$SHARD" --skip-unaffected
+          else
+            bun run check --only tests --shard "$SHARD"
+          fi
+      - if: success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/loopfactory
+          key: check-tests-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  check:
+    name: check
+    needs: [plan, rules, static, tests]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          RULES: ${{ needs.rules.result }}
+          STATIC: ${{ needs.static.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          echo "plan: $PLAN, rules: $RULES, static: $STATIC, tests: $TESTS"
+          for result in "$PLAN" "$RULES" "$STATIC" "$TESTS"; do
+            [ "$result" = success ] || exit 1
+          done

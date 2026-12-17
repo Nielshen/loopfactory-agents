@@ -10,4 +10,9 @@ export default {
    * reviewed one-line diff.
    */
   contextBudget: 8350,
+  /**
+   * Two CI test jobs (`check --ci-plan`): the suite runs in about half the
+   * time of one job.
+   */
+  check: { testShards: 2 },
 };

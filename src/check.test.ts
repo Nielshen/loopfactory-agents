@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { check, parseCheckArgs, report, safely } from './check.ts';
+import { check, parseCheckArgs, report, safely, shardList } from './check.ts';
 import { checkPrivate } from './check/private.ts';
 
 function collect(): {
@@ -62,6 +62,58 @@ describe('parseCheckArgs', () => {
     expect(parseCheckArgs(['--staged-secrets', '--fix'])).toBeUndefined();
     expect(parseCheckArgs(['--prune'])).toBeUndefined();
     expect(parseCheckArgs(['--baseline', '--fix'])).toBeUndefined();
+  });
+});
+
+describe('parts', () => {
+  test('reads --only, --shard, --skip-unaffected, --no-cache and --ci-plan', () => {
+    expect(parseCheckArgs(['--only', 'static'])?.only).toEqual([
+      'lint',
+      'format',
+      'types',
+    ]);
+    expect(parseCheckArgs(['--only', 'tests,rules'])?.only).toEqual([
+      'rules',
+      'tests',
+    ]);
+    expect(
+      parseCheckArgs([
+        '--only',
+        'tests',
+        '--shard',
+        '2/3',
+        '--skip-unaffected',
+      ]),
+    ).toMatchObject({ only: ['tests'], shard: '2/3', skipUnaffected: true });
+    expect(parseCheckArgs(['--shard', '1/1'])?.shard).toBe('1/1');
+    expect(parseCheckArgs(['--no-cache'])?.noCache).toBe(true);
+    expect(parseCheckArgs(['--ci-plan'])?.ciPlan).toBe(true);
+    expect(
+      parseCheckArgs(['--changed', '--only', 'tests', '--shard', '1/2']),
+    ).toMatchObject({ changed: true, shard: '1/2' });
+  });
+
+  test('rejects an unknown part, a bad shard and flags that do not fit', () => {
+    expect(parseCheckArgs(['--only', 'docs'])).toBeUndefined();
+    expect(parseCheckArgs(['--only', ''])).toBeUndefined();
+    expect(parseCheckArgs(['--shard', '3/2'])).toBeUndefined();
+    expect(parseCheckArgs(['--shard', '0/2'])).toBeUndefined();
+    expect(parseCheckArgs(['--shard', 'x'])).toBeUndefined();
+    expect(
+      parseCheckArgs(['--only', 'rules', '--shard', '1/2']),
+    ).toBeUndefined();
+    expect(
+      parseCheckArgs(['--only', 'static', '--skip-unaffected']),
+    ).toBeUndefined();
+    expect(parseCheckArgs(['--changed', '--skip-unaffected'])).toBeUndefined();
+    expect(parseCheckArgs(['--ci-plan', '--fix'])).toBeUndefined();
+    expect(parseCheckArgs(['--staged-secrets', '--no-cache'])).toBeUndefined();
+    expect(parseCheckArgs(['--baseline', '--only', 'rules'])).toBeUndefined();
+  });
+
+  test('one slice per CI test job', () => {
+    expect(shardList(1)).toEqual(['1/1']);
+    expect(shardList(3)).toEqual(['1/3', '2/3', '3/3']);
   });
 });
 

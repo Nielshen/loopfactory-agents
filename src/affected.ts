@@ -42,8 +42,8 @@ import {
 import type { ProjectConfig } from './harness-config.ts';
 import { MODULE_FILE, buildImportGraph } from './import-graph.ts';
 
-const TEST_FILE = /(?:^|[./_])(?:test|spec)\.[cm]?[jt]sx?$/;
-const ROOT_CONFIG =
+export const TEST_FILE = /(?:^|[./_])(?:test|spec)\.[cm]?[jt]sx?$/;
+export const ROOT_CONFIG =
   /^(?:package\.json|bun\.lockb?|tsconfig[\w.-]*\.json|bunfig\.toml|[\w.-]+\.config\.[cm]?[jt]s)$/;
 const LINTABLE = MODULE_FILE;
 
@@ -210,7 +210,15 @@ function commands(
       command:
         plan.tests.length === 0
           ? undefined
-          : [bun, 'test', ...plan.tests.map((file) => `./${file}`)],
+          : [
+              bun,
+              'test',
+              ...(request.parallelTests === true ? ['--parallel'] : []),
+              ...(request.shard === undefined
+                ? []
+                : [`--shard=${request.shard}`]),
+              ...plan.tests.map((file) => `./${file}`),
+            ],
       cwd: root,
       env: { ...env, TZ: 'UTC', CI: 'true' },
       skip: 'no affected tests',
@@ -264,7 +272,7 @@ function typeTools(
 }
 
 /** Changed since `base`: committed, staged, unstaged, untracked; existing files only. */
-async function changedFiles(
+export async function changedFiles(
   root: string,
   base: string,
   env: Record<string, string | undefined>,
@@ -343,6 +351,10 @@ export interface ChangedRequest {
   /** False when a lint baseline compares the findings instead. */
   readonly lint: boolean;
   readonly hasTsconfig: (dir: string) => boolean;
+  /** `bun test --parallel` (`check.parallelTests`); undefined: one file at a time. */
+  readonly parallelTests?: boolean;
+  /** `--shard <i>/<n>`: one slice of the affected test files. */
+  readonly shard?: string;
 }
 
 export interface ChangedPlan {
