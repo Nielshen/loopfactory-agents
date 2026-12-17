@@ -61,7 +61,12 @@ PR title and body, ratchets, workflow lint, docs linter, lint baseline and loose
 unused code, prompt TDD, context budget) plus the product's lint, types and affected tests. `bun run check` calls
 it locally; CI calls the same command, on ready pull requests and on `main` only: a draft runs it
 locally, and marking it ready starts CI. Every rule in it is pure code: no model call, the same
-result locally and in CI.
+result locally and in CI. CI runs it in parts as parallel jobs (`--only rules`, `--only static`,
+`--only tests --shard <i>/<n>`, the shard count from `check.testShards` in `harness.config.ts`);
+the job `check` gathers them. Test files run side by side, and lint, format, types and tests that
+passed on the same files are not run again (`src/check/result-cache.ts`). On a pull request, test
+files whose declared inputs did not change are skipped (`check.testInputs`,
+`src/check/test-inputs.ts`); `main` runs them all.
 
 **No MCP server.** A CLI costs no context until it is called and runs in CI without an agent, while
 an MCP server adds its tool schemas to every session. Products add MCP servers themselves in their
