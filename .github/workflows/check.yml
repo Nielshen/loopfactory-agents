@@ -62,7 +62,8 @@ jobs:
       - id: plan
         run: |
           plan="$(bun run --silent check --ci-plan)"
-          echo "shards=$(jq -c .shards <<<"$plan")" >> "$GITHUB_OUTPUT"
+          shards="$(jq -ce .shards <<<"$plan")"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
 
   rules:
     name: rules

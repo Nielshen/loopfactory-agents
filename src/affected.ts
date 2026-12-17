@@ -68,17 +68,23 @@ export async function runChangedTools(
   const projects = request.projects ?? (await workspaceProjects(root));
   const graph = await buildImportGraph(root);
   const plan = planChanged(change, projects, graph);
+  const include = request.include ?? (() => true);
   return Promise.all(
-    commands(plan, root, request).map(async (tool) => {
-      if (tool.command === undefined)
-        return { name: tool.name, code: 0, output: '', skipped: tool.skip };
-      const result = await exec(tool.command, { cwd: tool.cwd, env: tool.env });
-      return {
-        name: tool.name,
-        code: result.code,
-        output: `${result.stdout}${result.stderr}`,
-      };
-    }),
+    commands(plan, root, request)
+      .filter((tool) => include(tool.name))
+      .map(async (tool) => {
+        if (tool.command === undefined)
+          return { name: tool.name, code: 0, output: '', skipped: tool.skip };
+        const result = await exec(tool.command, {
+          cwd: tool.cwd,
+          env: tool.env,
+        });
+        return {
+          name: tool.name,
+          code: result.code,
+          output: `${result.stdout}${result.stderr}`,
+        };
+      }),
   );
 }
 
@@ -355,6 +361,8 @@ export interface ChangedRequest {
   readonly parallelTests?: boolean;
   /** `--shard <i>/<n>`: one slice of the affected test files. */
   readonly shard?: string;
+  /** `--only`: the tools to run; undefined: all of them. */
+  readonly include?: (tool: string) => boolean;
 }
 
 export interface ChangedPlan {

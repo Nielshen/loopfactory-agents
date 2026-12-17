@@ -5,7 +5,11 @@
  * not ignored), the tool's arguments, the harness version, the Bun version
  * and the platform. Rules always run: they read the branch, the pull
  * request and the private names, which the files do not hold. Only passes
- * are kept; a failure runs again.
+ * are kept; a failure runs again. A pass is kept only when the files have the
+ * same key after the tool as before it (`runCached` in `src/check.ts`): an
+ * edit during the run records nothing. An edit that is undone before the
+ * tool ends goes unseen, so the pass then stands for files the tool may have
+ * read half-changed.
  *
  * The cache lives in the repo's git directory (`.git/loopfactory/`, shared
  * by its worktrees, never tracked or scanned). `--no-cache` runs every tool.

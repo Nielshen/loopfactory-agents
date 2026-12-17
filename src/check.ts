@@ -63,10 +63,10 @@ import {
   toolKey,
 } from './check/result-cache.ts';
 import { checkSecrets } from './check/secrets.ts';
-import { exec, isRecord, toolBin, tsgolintPath } from './check/shared.ts';
+import { exec, toolBin, tsgolintPath } from './check/shared.ts';
 import type { RuleResult } from './check/shared.ts';
 import { checkStubs } from './check/stubs.ts';
-import { unaffectedTests } from './check/test-inputs.ts';
+import { bunfigTest, unaffectedTests } from './check/test-inputs.ts';
 import { testFailures } from './check/test-output.ts';
 import { checkWorkflows } from './check/workflows.ts';
 import { readHarnessConfig } from './harness-config.ts';
@@ -124,9 +124,8 @@ export async function check(
           hasTsconfig: (dir) => existsSync(join(root, dir, 'tsconfig.json')),
           parallelTests: config.check.parallelTests,
           ...(options.shard === undefined ? {} : { shard: options.shard }),
-        }).then((results) =>
-          results.filter((tool) => parts.has(partOf(tool.name))),
-        )
+          include: (tool) => parts.has(partOf(tool)),
+        })
       : runTools(root, env, {
           parts,
           lint: baseline === undefined,
@@ -329,7 +328,6 @@ async function runTools(
   const bun = process.execPath;
   const lintFormat = env.GITHUB_ACTIONS === 'true' ? ['--format=github'] : [];
   const lintEnv = { ...env, OXLINT_TSGOLINT_PATH: tsgolintPath() };
-  const state = await stateDir(root);
   const tools: Tool[] = [];
   if (request.lint && request.parts.has('lint'))
     tools.push({
@@ -358,16 +356,33 @@ async function runTools(
     notes.push(...tests.notes);
     tools.push({ ...tests.tool, env: { ...env, TZ: 'UTC', CI: 'true' } });
   }
-  const files = request.cache ? await filesKey(root) : undefined;
+  const results = await runCached(root, tools, request.cache);
+  return results.map((result) =>
+    result.name === 'tests'
+      ? { ...result, notes: [...notes, ...(result.notes ?? [])] }
+      : result,
+  );
+}
+
+/**
+ * Runs `tools` side by side in `root`. With `cache`, a tool whose key
+ * passed before is not run, and a pass is recorded only when the files
+ * still have the key they had before the run: an edit while it ran (an
+ * agent fixing code meanwhile) records nothing.
+ */
+export async function runCached(
+  root: string,
+  tools: readonly Tool[],
+  cache: boolean,
+): Promise<ToolResult[]> {
+  const state = cache ? await stateDir(root) : undefined;
+  const files = state === undefined ? undefined : await filesKey(root);
   return Promise.all(
     tools.map(async (tool) => {
-      const key =
-        files === undefined || state === undefined
-          ? undefined
-          : toolKey(files, tool.name, tool.args);
-      const noted = tool.name === 'tests' ? notes : [];
       if (tool.command.length === 0)
-        return { name: tool.name, code: 0, output: '', notes: noted };
+        return { name: tool.name, code: 0, output: '' };
+      const key =
+        files === undefined ? undefined : toolKey(files, tool.name, tool.args);
       if (
         key !== undefined &&
         state !== undefined &&
@@ -377,19 +392,20 @@ async function runTools(
           name: tool.name,
           code: 0,
           output: '',
-          notes: [
-            ...noted,
-            'passed before on these files (--no-cache runs it)',
-          ],
+          notes: ['passed before on these files (--no-cache runs it)'],
         };
       const result = await exec(tool.command, { cwd: root, env: tool.env });
-      if (result.code === 0 && key !== undefined && state !== undefined)
+      if (
+        result.code === 0 &&
+        key !== undefined &&
+        state !== undefined &&
+        (await filesKey(root)) === files
+      )
         await recordPass(state, key);
       return {
         name: tool.name,
         code: result.code,
         output: `${result.stdout}${result.stderr}`,
-        notes: noted,
       };
     }),
   );
@@ -424,11 +440,8 @@ async function testTool(
       notes.push(
         `${skipped.length} test files skipped, nothing they depend on changed: ${skipped.join(', ')}`,
       );
-      const ignores = await bunfigIgnores(root);
-      // Every file may be left out: that run passes.
-      args.push('--pass-with-no-tests');
-      for (const pattern of [...ignores, ...skipped])
-        args.push(`--path-ignore-patterns=${pattern}`);
+      const { pathIgnorePatterns } = await bunfigTest(root);
+      args.push(...ignoreArgs(pathIgnorePatterns, skipped));
     }
   }
   const file =
@@ -445,17 +458,22 @@ async function testTool(
   };
 }
 
-/** `test.pathIgnorePatterns` of `bunfig.toml`, which a pattern on the command line replaces. */
-async function bunfigIgnores(root: string): Promise<string[]> {
-  const file = Bun.file(join(root, 'bunfig.toml'));
-  if (!(await file.exists())) return [];
-  const config: unknown = Bun.TOML.parse(await file.text());
-  const test = isRecord(config) ? config.test : undefined;
-  const patterns = isRecord(test) ? test.pathIgnorePatterns : undefined;
-  if (typeof patterns === 'string') return [patterns];
-  return Array.isArray(patterns)
-    ? patterns.filter((pattern) => typeof pattern === 'string')
-    : [];
+/**
+ * The `bun test` flags that leave out `skipped`: one flag per pattern, with
+ * the `bunfig.toml` patterns again, as a pattern on the command line replaces
+ * them; `--pass-with-no-tests`, as every file may be left out.
+ */
+export function ignoreArgs(
+  bunfigPatterns: readonly string[],
+  skipped: readonly string[],
+): string[] {
+  if (skipped.length === 0) return [];
+  return [
+    '--pass-with-no-tests',
+    ...[...bunfigPatterns, ...skipped].map(
+      (pattern) => `--path-ignore-patterns=${pattern}`,
+    ),
+  ];
 }
 
 /** `--fix`: format, then apply the lint fixes, before the check runs. */
@@ -527,7 +545,7 @@ interface CheckOptions {
   readonly ciPlan?: boolean;
 }
 
-interface ToolResult {
+export interface ToolResult {
   readonly name: string;
   readonly code: number;
   readonly output: string;
@@ -544,7 +562,7 @@ interface ToolRequest {
   readonly cache: boolean;
 }
 
-interface Tool {
+export interface Tool {
   readonly name: string;
   /** Empty: nothing to run, the tool passes. */
   readonly command: readonly string[];

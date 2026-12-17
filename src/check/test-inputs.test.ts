@@ -1,16 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import type { GraphView } from '../affected.ts';
 import { planSkips } from './test-inputs.ts';
+import type { SkipGraph } from './test-inputs.ts';
 
 /** A graph from `importer -> imported` edges. */
 function graph(
   files: readonly string[],
   edges: readonly (readonly [string, string])[],
   opaque: readonly string[] = [],
-): GraphView {
+  unresolved: readonly string[] = [],
+): SkipGraph {
   return {
     files,
     opaque,
+    unresolved: unresolved.map((file) => ({ file })),
     dependentsOf: (targets) => {
       const seen = new Set(targets);
       const queue = [...targets];
@@ -113,5 +115,44 @@ describe('planSkips', () => {
     expect(
       planSkips(change(['jobs/x.sh']), groups, graph(FILES, EDGES)),
     ).toEqual(['test/other.test.ts', 'test/policy.test.ts']);
+  });
+
+  test('a changed or deleted file a test imports that is no module runs that test', () => {
+    const edges = [
+      ...EDGES,
+      ['test/slow.test.ts', 'test/fixtures/cases.json'] as const,
+    ];
+    const files = [...FILES, 'test/fixtures/cases.json'];
+    expect(
+      planSkips(
+        change(['test/fixtures/cases.json']),
+        GROUPS,
+        graph(files, edges),
+      ),
+    ).toEqual(['test/policy.test.ts']);
+    // Deleted, the import resolves nowhere: the importer counts as changed.
+    expect(
+      planSkips(
+        change([], ['test/fixtures/cases.json']),
+        GROUPS,
+        graph(FILES, EDGES, [], ['test/slow.test.ts']),
+      ),
+    ).toEqual(['test/policy.test.ts']);
+  });
+
+  test('a changed preload file, or a module it imports, skips nothing', () => {
+    const files = [...FILES, 'test/setup.ts', 'test/env.ts'];
+    const edges = [...EDGES, ['test/setup.ts', 'test/env.ts'] as const];
+    for (const changed of ['test/setup.ts', 'test/env.ts'])
+      expect(
+        planSkips(change([changed]), GROUPS, graph(files, edges), [
+          './test/setup.ts',
+        ]),
+      ).toEqual([]);
+    expect(
+      planSkips(change(['docs/a.md']), GROUPS, graph(files, edges), [
+        './test/setup.ts',
+      ]),
+    ).toEqual(['test/policy.test.ts', 'test/slow.test.ts']);
   });
 });
