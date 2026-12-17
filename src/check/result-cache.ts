@@ -9,8 +9,10 @@
  *
  * The cache lives in the repo's git directory (`.git/loopfactory/`, shared
  * by its worktrees, never tracked or scanned). `--no-cache` runs every tool.
- * What a key misses: `node_modules` that no longer match the lockfile, and
- * a test that reads the clock or the network; `--no-cache` covers both.
+ * What a key misses: ignored files a tool reads (`node_modules` that no
+ * longer match the lockfile, a locally linked harness), changes inside a
+ * submodule, and a test that reads the clock or the network; `--no-cache`
+ * covers them.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -31,7 +33,7 @@ const FORMAT = 1;
 /** Passing keys kept; the oldest go first. */
 const KEEP = 500;
 
-/** `<git common dir>/loopfactory`, for the cache and the test timings; undefined outside git. */
+/** `<git common dir>/loopfactory`, for the result cache; undefined outside git. */
 export async function stateDir(root: string): Promise<string | undefined> {
   const found = await exec(
     ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
@@ -39,6 +41,44 @@ export async function stateDir(root: string): Promise<string | undefined> {
   );
   const dir = found.stdout.trim();
   return found.code === 0 && dir !== '' ? join(dir, 'loopfactory') : undefined;
+}
+
+/**
+ * The test times file of the worktree (`bun test --timings`): in its own git
+ * directory, as two worktrees would write one file at once. A file Bun
+ * cannot read is removed first, since Bun fails on it and never rewrites it.
+ */
+export async function timingsFile(root: string): Promise<string | undefined> {
+  const found = await exec(
+    ['git', 'rev-parse', '--path-format=absolute', '--git-dir'],
+    { cwd: root },
+  );
+  const gitDir = found.stdout.trim();
+  if (found.code !== 0 || gitDir === '') return undefined;
+  const dir = join(gitDir, 'loopfactory');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'test-timings.json');
+  const text = await readFile(file, 'utf8').catch(() => undefined);
+  if (text !== undefined && !validTimings(text))
+    await rm(file, { force: true });
+  return file;
+}
+
+function validTimings(text: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'version' in parsed &&
+      typeof parsed.version === 'number' &&
+      'files' in parsed &&
+      typeof parsed.files === 'object' &&
+      parsed.files !== null
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** The content key of the files git sees under `root`; undefined outside git. */

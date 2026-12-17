@@ -259,7 +259,7 @@ describe('the CI runs on ready pull requests only', () => {
     // The tests jobs need the plan, which a draft skips.
     expect(job('tests').needs).toBe('plan');
     // The result waits for every part, and says nothing on a draft.
-    expect(job('check').if).toBe(`always() && (${notDraft})`);
+    expect(job('check').if).toBe(`\${{ !cancelled() && (${notDraft}) }}`);
     expect(job('check').needs).toEqual(['plan', 'rules', 'static', 'tests']);
   });
 });

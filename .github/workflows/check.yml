@@ -16,10 +16,10 @@
 #
 # On a pull request the tests leave out the `check.testInputs` groups that nothing
 # they depend on changed (`--skip-unaffected`); a push to `main` runs every test.
-# The static and tests jobs keep the result cache of `check`
-# (`src/check/result-cache.ts`) in the Actions cache, so a rerun on the same files
-# (an edited title, a re-run) passes them without running them again. An entry is
-# readable only from its own branch or pull request and from those based on it.
+# The static and tests jobs read the result cache of `check`
+# (`src/check/result-cache.ts`) from the Actions cache, so files that passed on
+# `main` pass again without running. Only a push saves it: a pull request runs its
+# own code, which could write a pass for files it has not passed.
 name: check
 
 on:
@@ -123,7 +123,7 @@ jobs:
           key: check-static-${{ github.sha }}
           restore-keys: check-static-
       - run: bun run check --only static
-      - if: success()
+      - if: success() && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/loopfactory
@@ -153,6 +153,18 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: ${{ inputs.bun-version-file }}
+      # Tests may run the secrets rule's scanner.
+      - name: Install gitleaks (pinned, checksum verified)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile --ignore-scripts
         env:
           NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -167,7 +179,7 @@ jobs:
           else
             bun run check --only tests --shard "$SHARD"
           fi
-      - if: success()
+      - if: success() && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/loopfactory
@@ -176,7 +188,7 @@ jobs:
   check:
     name: check
     needs: [plan, rules, static, tests]
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

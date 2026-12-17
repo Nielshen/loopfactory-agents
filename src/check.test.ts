@@ -124,6 +124,18 @@ describe('exit codes', () => {
     expect(report(rules, [{ name: 'lint', code: 0, output: '' }], io)).toBe(0);
   });
 
+  test("a tool's notes follow its line: a cached pass, skipped test files", () => {
+    const { io, lines } = collect();
+    const tools = [
+      { name: 'tests', code: 0, output: '', notes: ['2 test files skipped'] },
+    ];
+    expect(report([], tools, io)).toBe(0);
+    expect(lines).toEqual([
+      'ok    tests',
+      '        note: 2 test files skipped',
+    ]);
+  });
+
   test('1 when a rule has a finding or a tool failed', () => {
     const { io, lines } = collect();
     const rules = [

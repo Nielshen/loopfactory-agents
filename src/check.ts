@@ -32,9 +32,8 @@
  * Exit codes: 0 green; 1 a rule or tool failed; 2 usage error.
  */
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { TEST_FILE, runChangedTools } from './affected.ts';
+import { runChangedTools } from './affected.ts';
 import {
   BASELINE_FILE,
   checkBaseline,
@@ -60,16 +59,11 @@ import {
   passedBefore,
   recordPass,
   stateDir,
+  timingsFile,
   toolKey,
 } from './check/result-cache.ts';
 import { checkSecrets } from './check/secrets.ts';
-import {
-  exec,
-  isRecord,
-  repoFiles,
-  toolBin,
-  tsgolintPath,
-} from './check/shared.ts';
+import { exec, isRecord, toolBin, tsgolintPath } from './check/shared.ts';
 import type { RuleResult } from './check/shared.ts';
 import { checkStubs } from './check/stubs.ts';
 import { unaffectedTests } from './check/test-inputs.ts';
@@ -360,7 +354,7 @@ async function runTools(
     });
   const notes: string[] = [];
   if (request.parts.has('tests')) {
-    const tests = await testTool(root, request, state, env);
+    const tests = await testTool(root, request, env);
     notes.push(...tests.notes);
     tools.push({ ...tests.tool, env: { ...env, TZ: 'UTC', CI: 'true' } });
   }
@@ -404,14 +398,13 @@ async function runTools(
 /**
  * The `bun test` run: side by side unless `check.parallelTests` is false,
  * one shard, without the files `--skip-unaffected` leaves out. Unsharded, it
- * reads and updates the file times in the git directory, so the slowest
- * files start first; a shard never does, as every shard must split the same
- * way.
+ * reads and updates the file times in the worktree's git directory, so the
+ * slowest files start first; a shard never does, as every shard must split
+ * the same way.
  */
 async function testTool(
   root: string,
   request: ToolRequest,
-  state: string | undefined,
   env: Env,
 ): Promise<{ tool: Omit<Tool, 'env'>; notes: string[] }> {
   const args: string[] = [];
@@ -432,25 +425,16 @@ async function testTool(
         `${skipped.length} test files skipped, nothing they depend on changed: ${skipped.join(', ')}`,
       );
       const ignores = await bunfigIgnores(root);
-      const left = (await repoFiles(root)).filter(
-        (file) =>
-          TEST_FILE.test(file) &&
-          !skipped.includes(file) &&
-          !ignores.some((pattern) => new Bun.Glob(pattern).match(file)),
-      );
-      // Bun fails a run that every pattern leaves without a file.
-      if (left.length === 0)
-        return { tool: { name: 'tests', command: [], args }, notes };
+      // Every file may be left out: that run passes.
+      args.push('--pass-with-no-tests');
       for (const pattern of [...ignores, ...skipped])
         args.push(`--path-ignore-patterns=${pattern}`);
     }
   }
+  const file =
+    request.shard === undefined ? await timingsFile(root) : undefined;
   const timings =
-    request.shard === undefined && state !== undefined
-      ? [`--timings=${join(state, 'test-timings.json')}`, '--update-timings']
-      : [];
-  if (timings.length > 0 && state !== undefined)
-    await mkdir(state, { recursive: true });
+    file === undefined ? [] : [`--timings=${file}`, '--update-timings'];
   return {
     tool: {
       name: 'tests',

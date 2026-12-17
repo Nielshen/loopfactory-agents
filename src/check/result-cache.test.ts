@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -7,6 +7,7 @@ import {
   passedBefore,
   recordPass,
   stateDir,
+  timingsFile,
   toolKey,
 } from './result-cache.ts';
 import { exec } from './shared.ts';
@@ -94,6 +95,25 @@ describe('passes', () => {
     await recordPass(state, key);
     expect(await passedBefore(state, key)).toBe(true);
     expect(await readdir(join(state, 'check-cache'))).toEqual([key]);
+  });
+});
+
+describe('timingsFile', () => {
+  test('lies in the git directory, and a file Bun cannot read is removed', async () => {
+    const root = await repo();
+    const file = await timingsFile(root);
+    expect(file).toBe(
+      join(await realGitDir(root), 'loopfactory', 'test-timings.json'),
+    );
+    if (file === undefined) return;
+    await writeFile(file, '{"version":1,"files":{"a.test.ts":5}}');
+    expect(await timingsFile(root)).toBe(file);
+    expect((await stat(file)).isFile()).toBe(true);
+    for (const broken of ['{"version":1,"fil', '{}']) {
+      await writeFile(file, broken);
+      await timingsFile(root);
+      expect(await stat(file).catch(() => undefined)).toBeUndefined();
+    }
   });
 });
 
