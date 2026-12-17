@@ -17,7 +17,8 @@
  *   are gone from the graph).
  *
  * Every other test file of a group is skipped; a test file outside every
- * group always runs. The full check, on `main` and locally, skips nothing.
+ * group always runs. A changed symlink or submodule counts as a changed
+ * path; a diff git cannot make, or one with no change at all, skips nothing. The full check, on `main` and locally, skips nothing.
  * What still escapes: a file a test reads by path that its group does not
  * list.
  */
@@ -49,8 +50,9 @@ export function planSkips(
   graph: SkipGraph,
   preload: readonly string[] = [],
 ): string[] {
-  const changed = [...change.files, ...change.deleted];
-  if (changed.length === 0) return graphTests(graph, groups, []);
+  const changed = [...change.files, ...change.deleted, ...(change.other ?? [])];
+  // A pull request with no change at all is a fault upstream: skip nothing.
+  if (changed.length === 0) return [];
   if (changed.some((file) => ROOT_CONFIG.test(file))) return [];
   if (
     change.deleted.some(
@@ -74,7 +76,7 @@ function graphTests(
   graph: SkipGraph,
   groups: readonly TestInputs[],
   changed: readonly string[],
-  affected: ReadonlySet<string> = new Set(),
+  affected: ReadonlySet<string>,
 ): string[] {
   const matches = (patterns: readonly string[], file: string): boolean =>
     patterns.some((pattern) => new Bun.Glob(pattern).match(file));

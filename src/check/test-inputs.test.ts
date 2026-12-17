@@ -1,4 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { changedFiles } from '../affected.ts';
+import { exec } from './shared.ts';
 import { planSkips } from './test-inputs.ts';
 import type { SkipGraph } from './test-inputs.ts';
 
@@ -154,5 +159,93 @@ describe('planSkips', () => {
         './test/setup.ts',
       ]),
     ).toEqual(['test/policy.test.ts', 'test/slow.test.ts']);
+  });
+
+  test('no change at all skips nothing', () => {
+    expect(planSkips(change([]), GROUPS, graph(FILES, EDGES))).toEqual([]);
+  });
+
+  test('a changed symlink or submodule under a group path runs the group', () => {
+    expect(
+      planSkips(
+        { files: [], deleted: [], other: ['jobs/vendor'] },
+        GROUPS,
+        graph(FILES, EDGES),
+      ),
+    ).toEqual(['test/policy.test.ts']);
+  });
+});
+
+const made: string[] = [];
+afterAll(async () => {
+  await Promise.all(
+    made.map((dir) => rm(dir, { recursive: true, force: true })),
+  );
+});
+
+async function git(root: string, ...args: string[]): Promise<string> {
+  const result = await exec(
+    ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+    { cwd: root },
+  );
+  if (result.code !== 0) throw new Error(result.stderr);
+  return result.stdout.trim();
+}
+
+async function repo(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-inputs-'));
+  made.push(root);
+  await git(root, 'init', '-q', '-b', 'main');
+  await writeFile(join(root, 'a.txt'), 'a\n');
+  await writeFile(join(root, 'b.txt'), 'b\n');
+  await git(root, 'add', '.');
+  await git(root, 'commit', '-q', '-m', 'init');
+  return root;
+}
+
+describe('changedFiles', () => {
+  test('throws when git cannot compare with the base', async () => {
+    const root = await repo();
+    const error = await changedFiles(root, 'no-such-ref', {}).then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
+    expect(error instanceof Error ? error.message : '').toContain(
+      'git diff against no-such-ref failed',
+    );
+  });
+
+  test('a changed symlink counts, as `other`', async () => {
+    const root = await repo();
+    await symlink('a.txt', join(root, 'link'));
+    await git(root, 'add', 'link');
+    await git(root, 'commit', '-q', '-m', 'link');
+    await rm(join(root, 'link'));
+    await symlink('b.txt', join(root, 'link'));
+    expect(await changedFiles(root, 'HEAD', {})).toEqual({
+      files: [],
+      deleted: [],
+      other: ['link'],
+    });
+  });
+
+  test('a moved submodule pointer counts, as `other`', async () => {
+    const root = await repo();
+    const first = await git(root, 'rev-parse', 'HEAD');
+    await mkdir(join(root, 'sub'));
+    await git(
+      root,
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `160000,${first},sub`,
+    );
+    await git(root, 'commit', '-q', '-m', 'submodule');
+    await writeFile(join(root, 'a.txt'), 'changed\n');
+    await git(root, 'commit', '-q', '-am', 'second');
+    const second = await git(root, 'rev-parse', 'HEAD');
+    await git(root, 'update-index', '--cacheinfo', `160000,${second},sub`);
+    await git(root, 'commit', '-q', '-m', 'move submodule');
+    expect((await changedFiles(root, 'HEAD~1', {})).other).toEqual(['sub']);
   });
 });

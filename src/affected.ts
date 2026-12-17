@@ -64,7 +64,18 @@ export async function runChangedTools(
         output: `no base to compare with${request.base === undefined ? '' : `: ${request.base} does not resolve`}`,
       },
     ];
-  const change = await changedFiles(root, base, request.env);
+  let change: Change;
+  try {
+    change = await changedFiles(root, base, request.env);
+  } catch (error) {
+    return [
+      {
+        name: 'changed',
+        code: 1,
+        output: error instanceof Error ? error.message : String(error),
+      },
+    ];
+  }
   const projects = request.projects ?? (await workspaceProjects(root));
   const graph = await buildImportGraph(root);
   const plan = planChanged(change, projects, graph);
@@ -99,7 +110,7 @@ export function planChanged(
   graph: GraphView,
 ): ChangedPlan {
   const all = withRoot(projects);
-  const changed = [...change.files, ...change.deleted];
+  const changed = [...change.files, ...change.deleted, ...(change.other ?? [])];
   const global = changed.some((file) => ROOT_CONFIG.test(file));
   const touched = global
     ? all
@@ -277,7 +288,12 @@ function typeTools(
   ];
 }
 
-/** Changed since `base`: committed, staged, unstaged, untracked; existing files only. */
+/**
+ * Changed since `base`: committed, staged, unstaged, untracked. `files` are
+ * the regular files that exist, `deleted` the paths that are gone, `other` a
+ * changed symlink or submodule. Throws when git cannot compare: an empty
+ * list must mean that nothing changed.
+ */
 export async function changedFiles(
   root: string,
   base: string,
@@ -287,21 +303,31 @@ export async function changedFiles(
     cwd: root,
     env,
   });
+  if (diff.code !== 0)
+    throw new Error(`git diff against ${base} failed: ${diff.stderr.trim()}`);
   const untracked = await exec(
     ['git', 'ls-files', '-z', '--others', '--exclude-standard'],
     { cwd: root, env },
   );
+  if (untracked.code !== 0)
+    throw new Error(`git ls-files failed: ${untracked.stderr.trim()}`);
   const names = [
     ...new Set(`${diff.stdout}${untracked.stdout}`.split('\0')),
   ].filter((name) => name !== '');
   const files: string[] = [];
   const deleted: string[] = [];
+  const other: string[] = [];
   for (const name of names) {
     const info = await lstat(join(root, name)).catch(() => undefined);
     if (info === undefined) deleted.push(name);
     else if (info.isFile()) files.push(name);
+    else other.push(name);
   }
-  return { files: files.toSorted(), deleted: deleted.toSorted() };
+  return {
+    files: files.toSorted(),
+    deleted: deleted.toSorted(),
+    other: other.toSorted(),
+  };
 }
 
 async function mergeBase(
@@ -380,6 +406,8 @@ export interface ChangedPlan {
 export interface Change {
   readonly files: readonly string[];
   readonly deleted: readonly string[];
+  /** A changed symlink or submodule: no file lint or format can read, but a change. */
+  readonly other?: readonly string[];
 }
 
 /** What `planChanged` needs of the import graph. */
