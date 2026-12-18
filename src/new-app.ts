@@ -44,10 +44,10 @@ import type { HarnessFacts } from './harness-facts.ts';
 import {
   fetchKitTemplate,
   manifestHoldings,
-  relockKit,
+  relockCopy,
   withShapeKit,
 } from './kit-template.ts';
-import type { KitPin, KitTemplate } from './kit-template.ts';
+import type { KitPin, KitTemplate, WrittenCopy } from './kit-template.ts';
 import {
   decide,
   defaultPlacementDeps,
@@ -251,7 +251,8 @@ async function ownRepo(request: OwnRepoRequest): Promise<number> {
     ['format', async () => format(target, [], deps)],
     [
       'toolchain fixes',
-      async () => toolchainFixes(target, entry, { ...request, ...pieces }),
+      async () =>
+        toolchainFixes(target, entry, { ...request, ...pieces, files }),
     ],
     ['git init', async () => git(target, deps, 'init', '-q', '-b', 'main')],
     [
@@ -700,17 +701,15 @@ async function format(
 async function toolchainFixes(
   root: string,
   entry: ShapedProject,
-  copy: { deps: NewAppDeps; io: Io; kept: ReadonlyMap<string, string> },
+  copy: WrittenCopy & { deps: NewAppDeps; io: Io },
 ): Promise<ExecResult> {
   await fixToolchains(root, {
     projects: [{ name: entry.name, path: entry.path, stages: {} }],
     lint: 'warn',
     env: copy.deps.env,
   });
-  for (const path of await relockKit(join(root, entry.path), copy.kept))
-    copy.io.log(
-      `new-app: ${path}: protected by the kit template; the formatters' change is undone (check may report its format)`,
-    );
+  for (const note of await relockCopy(root, entry.path, copy))
+    copy.io.log(`new-app: ${note}`);
   return { code: 0, stdout: '', stderr: '' };
 }
 

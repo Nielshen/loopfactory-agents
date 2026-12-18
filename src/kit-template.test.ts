@@ -17,6 +17,7 @@ import {
   kitPin,
   parseKitPin,
   readTree,
+  relockCopy,
   relockKit,
   withKitTemplate,
 } from './kit-template.ts';
@@ -439,6 +440,19 @@ describe("the copy as the kit's lf-kit reads it (K14's contract)", () => {
       sha(back.get('Cargo.toml') ?? ''),
     );
     expect(verify(back)).toEqual([]);
+    // A protected file the repo's base merged into keeps the merge, and
+    // one new-app left out stays out; both get a note, nothing is put back.
+    const merged = new Map(files);
+    merged.set('.gitignore', '/target\nnode_modules/\n');
+    merged.delete('PROTECTED');
+    await writeFile(join(out, '.gitignore'), '/target\nnode_modules/\n');
+    expect(await relockCopy(out, '.', { files: merged, kept })).toEqual([
+      ".gitignore: protected by the kit template, but merged with the repo's base; lf-kit verify reports it until the kit's version needs no change",
+      "PROTECTED: protected by the kit template, but not written here; lf-kit verify reports it until the kit's version needs no change",
+    ]);
+    expect((await readBack(out)).get('.gitignore')).toBe(
+      '/target\nnode_modules/\n',
+    );
     // And lf-kit verify sees a change to the core that stays.
     await writeFile(join(out, 'crates/kit/added.rs'), '// mine\n');
     await writeFile(join(out, 'deny.toml'), '# loosened\n');

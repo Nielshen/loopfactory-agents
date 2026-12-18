@@ -164,6 +164,7 @@ function snakeUse(text: string, start: number, length: number): boolean {
   const after = text.slice(start + length, start + length + 6);
   return (
     text[start - 1] === '_' ||
+    text.slice(Math.max(0, start - 2), start) === '::' ||
     after.startsWith('_') ||
     after.startsWith('::') ||
     /^\.wasm(?![\p{L}\p{N}])/u.test(after)

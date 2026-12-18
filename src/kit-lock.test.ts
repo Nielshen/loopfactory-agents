@@ -17,6 +17,7 @@ describe('the rename of a copy', () => {
       'portal-api = { path = "crates/api" }',
       'use portal_api::Seq;',
       'use portal::kit;',
+      'use crate::portal;',
       'component_path: target/wasm32-wasip2/release/portal.wasm',
       'public = ["portal.example.com"]',
       'cargo test -p portal-api',
@@ -28,6 +29,7 @@ describe('the rename of a copy', () => {
         'acme-portal-api = { path = "crates/api" }',
         'use acme_portal_api::Seq;',
         'use acme_portal::kit;',
+        'use crate::acme_portal;',
         'component_path: target/wasm32-wasip2/release/acme_portal.wasm',
         'public = ["acme-portal.example.com"]',
         'cargo test -p acme-portal-api',
@@ -64,6 +66,13 @@ describe('the rename of a copy', () => {
     );
     expect(renamed(text, 'wasm-app', 'shop-app')).toBe(
       oneEachPass(text, 'wasm-app', 'shop-app'),
+    );
+    // Where they differ: a word that only holds the name. K14 renames it,
+    // so a template must not hold one until K14 renames by these rules.
+    const words = 'wasm-apps, mywasm_app, wasm_app2\n';
+    expect(renamed(words, 'wasm-app', 'shop-app')).toBe(words);
+    expect(oneEachPass(words, 'wasm-app', 'shop-app')).toBe(
+      'shop-apps, myshop_app, shop_app2\n',
     );
   });
 });

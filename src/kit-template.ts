@@ -523,6 +523,38 @@ function kitWorkspaceDependencies(
 }
 
 /**
+ * After new-app's formatters: `relockKit` on the project at `at` of the
+ * repo in `root`, with the files of the protected core new-app wrote as
+ * the template has them. Returns a note for each other protected file and
+ * for each one put back. A protected file the repo's base merges into (an
+ * own repo's `.gitignore` or `package.json`) keeps the merge, which the
+ * repo needs, and one new-app leaves out (`--into` leaves out the
+ * project's `package.json`) stays out; `lf-kit verify` reports both until
+ * the kit's version is what the repo needs.
+ */
+export async function relockCopy(
+  root: string,
+  at: string,
+  copy: WrittenCopy,
+): Promise<string[]> {
+  const notes: string[] = [];
+  const kept = new Map<string, string>();
+  for (const [path, text] of copy.kept) {
+    const own = copy.files.get(at === '.' ? path : `${at}/${path}`);
+    if (own === text) kept.set(path, text);
+    else
+      notes.push(
+        `${path}: protected by the kit template, but ${own === undefined ? 'not written here' : "merged with the repo's base"}; lf-kit verify reports it until the kit's version needs no change`,
+      );
+  }
+  for (const path of await relockKit(join(root, at), kept))
+    notes.push(
+      `${path}: protected by the kit template; the formatters' change is undone (check may report its format)`,
+    );
+  return notes;
+}
+
+/**
  * `kit.lock` in `dir` with each file's hash read again from disk, after
  * `new-app` has formatted the copy; nothing without a `kit.lock`. The
  * files of `kept`, the template's protected core, first get their copied
@@ -627,6 +659,12 @@ export interface KitCopy {
   readonly files: Map<string, string>;
   readonly notes: string[];
   /** The files of the template's `PROTECTED` core, by path, as copied. */
+  readonly kept: ReadonlyMap<string, string>;
+}
+
+/** What new-app wrote of a copy: every file by repo path, and the template's protected core by project path. */
+export interface WrittenCopy {
+  readonly files: ReadonlyMap<string, string>;
   readonly kept: ReadonlyMap<string, string>;
 }
 
