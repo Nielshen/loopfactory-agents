@@ -418,6 +418,39 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
     );
 
   test.skipIf(!RUST)(
+    "the allows another crate's macro writes, as wit-bindgen and serde do, pass in wasm-only bindings; the host step still refuses allow(clippy::all) anywhere else",
+    async () => {
+      const root = await rendered();
+      // wit_bindgen::generate! writes #[allow(clippy::all)] into the bindings,
+      // which compile for wasm32 only; serde's derives allow useless_attribute.
+      const crate = await sideCrate('expand', 'MIT');
+      await writeFile(
+        join(crate, 'src', 'lib.rs'),
+        "//! Writes what a bindings generator and a derive write.\n\n/// The bindings.\n#[macro_export]\nmacro_rules! bindings {\n    () => {\n        #[allow(dead_code, clippy::all)]\n        mod generated {}\n    };\n}\n\n/// What serde's derives write.\n#[macro_export]\nmacro_rules! derived {\n    () => {\n        const _: () = {\n            #[allow(unused_extern_crates, clippy::useless_attribute)]\n            extern crate alloc as _alloc;\n        };\n    };\n}\n",
+      );
+      await depend(root, 'expand', `path = "${crate}"`, false);
+      const call = 'expand::bindings!();\n';
+      await edit(root, 'src/lib.rs', (text) =>
+        text.replace(
+          'pub mod assets;\n',
+          `pub mod assets;\n\nexpand::derived!();\n\n#[cfg(target_arch = "wasm32")]\n${call}`,
+        ),
+      );
+      expect(failed(await check(root))).toEqual([]);
+      await edit(root, 'src/lib.rs', (text) =>
+        text.replace(`#[cfg(target_arch = "wasm32")]\n${call}`, call),
+      );
+      const results = await check(root);
+      expect(failed(results)).toEqual(['app:clippy']);
+      expect(output(results, 'app:clippy')).toContain(
+        'allow(clippy::all) incompatible with previous forbid',
+      );
+      await run(root, 'cargo', 'clean');
+    },
+    SLOW,
+  );
+
+  test.skipIf(!RUST)(
     'an #[expect] with its reason on a lint that is not forbidden passes at error',
     async () => {
       const root = await rendered();
