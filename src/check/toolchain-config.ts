@@ -52,10 +52,8 @@ export async function checkToolchainConfig(root: string): Promise<RuleResult> {
       ...strayConfigs(project.path, toolchain, files),
       ...strayArtifacts(project, toolchain),
     );
-    for (const config of [
-      ...toolchain.configs,
-      ...heldMembers(project.path, toolchain, files),
-    ]) {
+    const members = heldMembers(project.path, toolchain, files);
+    for (const config of [...toolchain.configs, ...members]) {
       const shaped = await shapeFile(project.shape, config, project.name);
       if (shaped === undefined) continue;
       const file = project.path === '.' ? config : `${project.path}/${config}`;
@@ -65,7 +63,9 @@ export async function checkToolchainConfig(root: string): Promise<RuleResult> {
       if (own === undefined) {
         findings.push({
           file,
-          message: `missing: the shape ${project.shape} writes it`,
+          message: members.includes(config)
+            ? `missing: the shape ${project.shape} has one for this crate; copy shapes/${project.shape}/members/${config}`
+            : `missing: the shape ${project.shape} writes it`,
         });
         continue;
       }

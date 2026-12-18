@@ -250,18 +250,29 @@ describe('the lint set on a rendered rust-wasm project', () => {
   );
 
   test.skipIf(!RUST)(
-    'the HTTP frame in a crate beside the component fails cargo deny; in the component it passes',
+    'the HTTP frame in a crate beside the component fails cargo deny; in the component, and the bindings through wasip2, pass',
     async () => {
       const root = await rendered();
       const axum = await sideCrate('axum', 'MIT');
+      const bindings = await sideCrate('wit-bindgen', 'MIT');
+      const wasip2 = await sideCrate('wasip2', 'MIT');
+      await edit(wasip2, 'Cargo.toml', (text) =>
+        text.replace(
+          '[workspace]\n',
+          `[dependencies]\nwit-bindgen = { path = "${bindings}", version = "=0.1.0" }\n\n[workspace]\n`,
+        ),
+      );
       await edit(root, 'Cargo.toml', (text) =>
         text.replace(
           '[dependencies]\n',
-          `[dependencies]\naxum = { path = "${axum}", version = "=0.1.0" }\n`,
+          `[dependencies]\naxum = { path = "${axum}", version = "=0.1.0" }\nwasip2 = { path = "${wasip2}", version = "=0.1.0" }\n`,
         ),
       );
       await edit(root, 'src/lib.rs', (text) =>
-        text.replace('/// The app', 'pub use axum::VALUE;\n\n/// The app'),
+        text.replace(
+          '/// The app',
+          'pub use axum::VALUE;\npub use wasip2::VALUE as WASI;\n\n/// The app',
+        ),
       );
       await withMembers(root, { kit: '//! The kit.\n' });
       await run(root, 'cargo', 'generate-lockfile', '--offline');

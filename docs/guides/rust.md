@@ -78,7 +78,7 @@ in a rendered project and finds each name of the file there.
   are `deny` at both levels: `unsafe_code`, `unsafe_op_in_unsafe_fn`, `allow_attributes`,
   `allow_attributes_without_reason`, and `disallowed_methods`, `disallowed_types` and
   `disallowed_macros`, which carry the architecture's rules (below), so a boundary holds in a
-  `'warn'` repo too. The last two keep the deny-by-default lints failing at
+  `'warn'` repo too. The two `allow_attributes` lints keep the deny-by-default lints failing at
   `'warn'`: without them, a bare `#[allow(clippy::absurd_extreme_comparisons)]` or
   `#[allow(unsafe_code)]` passes a `warn` run (checked with Rust 1.96 on 2026-12-18; with them
   it fails).
@@ -284,8 +284,9 @@ the harness's.
   BSD-3-Clause, ISC, Unicode-3.0, Zlib); a product adds one with a pull request of its own.
 - **Bans.** Two versions of one crate are red unless the product names the duplicate with a
   reason; wildcards are red. `wit-bindgen`, `axum` and `tower-service` are banned with
-  `wrappers`: only the component crate (and, for `tower-service`, the axum crates that bring it)
-  may depend on them, so `domain`, `api` and `kit` cannot name the HTTP frame or the bindings
+  `wrappers`: only the component crate may depend on them, beside the crates that legitimately
+  bring them (`wasip2` and `wasip3`, the WASI bindings `getrandom` pulls in on `wasm32-wasip2`,
+  for `wit-bindgen`; `axum`, `axum-core` and `tower` for `tower-service`), so `domain`, `api` and `kit` cannot name the HTTP frame or the bindings
   (checked with cargo-deny 0.22.3: a direct parent outside `wrappers` fails). A product adds the
   crates it never takes after these entries. `cargo deny` runs with `--workspace`: under a root
   package it otherwise checks only that package's graph, and a member nothing depends on would

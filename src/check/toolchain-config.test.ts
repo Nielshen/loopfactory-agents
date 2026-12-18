@@ -31,7 +31,7 @@ describe("the shape's lists a product may lengthen", () => {
     expect(
       rendered.bans.deny.map((entry) => [entry.crate, entry.wrappers]),
     ).toEqual([
-      ['wit-bindgen', ['status']],
+      ['wit-bindgen', ['status', 'wasip2', 'wasip3']],
       ['axum', ['status']],
       ['tower-service', ['status', 'axum', 'axum-core', 'tower']],
     ]);
@@ -234,7 +234,8 @@ describe('checkToolchainConfig', () => {
       },
       {
         file: 'apps/app/crates/domain/clippy.toml',
-        message: 'missing: the shape rust-wasm writes it',
+        message:
+          'missing: the shape rust-wasm has one for this crate; copy shapes/rust-wasm/members/crates/domain/clippy.toml',
       },
     ]);
   });

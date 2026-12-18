@@ -100,9 +100,11 @@ fn assets_source(dist: &Path, rels: &BTreeSet<String>) -> String {
 
 /// A source map, plain or gzipped: never embedded.
 fn is_source_map(rel: &str) -> bool {
-    Path::new(rel.strip_suffix(".gz").unwrap_or(rel))
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("map"))
+    rel.strip_suffix(".gz")
+        .unwrap_or(rel)
+        .to_ascii_lowercase()
+        .strip_suffix(".map")
+        .is_some()
 }
 
 /// One entry of the table. `Debug` of a `str` is a Rust string literal with
