@@ -1,0 +1,5 @@
+name: offer-value-review
+tags: [skill:offer, lesson:offer-without-lens]
+max_turns: 12
+allowed_tools: [Read, Glob, Grep, Skill]
+timeout_seconds: 300

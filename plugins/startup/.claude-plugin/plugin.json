@@ -1,0 +1,12 @@
+{
+  "name": "loopfactory-startup",
+  "description": "Opt-in skills for running a startup beside the loopfactory harness: experiments, offer, positioning, the weekly review, growth, support replies, and a read-only analyst agent.",
+  "author": {
+    "name": "Nielshen",
+    "url": "https://github.com/Nielshen"
+  },
+  "homepage": "https://github.com/Nielshen/loopfactory-agents",
+  "repository": "https://github.com/Nielshen/loopfactory-agents",
+  "license": "Apache-2.0",
+  "keywords": ["startup", "experiments", "offer", "positioning", "growth"]
+}

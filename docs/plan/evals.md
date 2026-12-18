@@ -32,7 +32,10 @@ Definitions (defaults, reversible):
 skill and agent locations: `skills/` and `agents/` plus the paths in the `skills` and `agents`
 fields of `.claude-plugin/plugin.json`, the same source Claude Code loads the plugin from. A skill
 is `<skills dir>/<name>/…`, an agent `<agents dir>/<name>.md`; a changed file there that belongs
-to neither is red. A PR that changes prompt text is red unless:
+to neither is red. An opt-in plugin of the same marketplace (an entry of
+`.claude-plugin/marketplace.json` whose `source` is a folder of the repo, such as
+`plugins/startup`) is prompt text the same way, read from its own manifest; skill and agent names
+are unique across the plugins. A PR that changes prompt text is red unless:
 
 1. it adds or changes at least one case tagged with each changed skill or agent, and
 2. `evals/history.jsonl` holds a `red` and a `green` record for that case, where the record's
@@ -254,7 +257,9 @@ counter-check, so no rule was written (the records in `evals/history.jsonl`).
 `loopfactory eval` generates the runner config with one provider per arm (label `with`: the plugin,
 for `red` as it was at the base commit, for `green` and `ablation` from the working tree; label
 `without`: no plugin, in `red` and `ablation`), the pinned model, a fresh copy of the fixture per
-run and one assertion per check script, and runs it with `--repeat 3`, one run at a time.
+run and one assertion per check script, and runs it with `--repeat 3`, one run at a time. The
+`with` arm loads an opt-in plugin of the marketplace beside the harness plugin only for a case
+tagged with one of its skills or agents.
 `evals/lib/run.ts` and `evals/lib/run-check.ts` are the only runner-specific code: they run the
 config through promptfoo's library API, write the tool-call metadata to `calls.json` and the final
 answer to `answer.txt`, run the check with the workspace path and return its exit code as pass or

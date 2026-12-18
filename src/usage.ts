@@ -16,8 +16,8 @@
  * directory (`src/usage/state.ts`), outside every repo, and reports from the
  * merged counts, so days whose transcripts were deleted still count. Neither
  * the output nor the counts file holds transcript text: only names, days and
- * numbers. CLI verbs that run only in CI are exempted later, by the
- * self-check, from the list in `harness.config.ts`.
+ * numbers. CLI verbs that a workflow runs are exempted later, by
+ * `loopfactory unslop` (`src/unslop/verbs.ts`).
  *
  * A transcript that cannot be read is skipped and counted, never named; while
  * any is skipped, no day is closed in the counts file.

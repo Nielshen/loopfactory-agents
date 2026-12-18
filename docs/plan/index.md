@@ -44,8 +44,8 @@ eval showing it helps; remove what the model no longer needs.
 - [11. Harness skills, product skills and domain skills](skills.md): extend, override, promote.
 - [12. Domain skills](domain-skills.md): what a domain skill is and which ones ship first.
 - [13. Open source](open-source.md): private first, the scrub review and what going public needs.
-- [14. Security: untrusted contributions and prompt injection](security.md): the threats and their enforcement, and
-  the open decision on agents and merging.
+- [14. Security: untrusted contributions and prompt injection](security.md): the threats and their enforcement,
+  the open decision on agents and merging, and the rule for secrets.
 - [15. Workspace and autonomy](workspace.md): what an agent session may reach and do.
 - [16. Platform and deploy](platform.md): prescribed tools, provider slots, the deploy contract, constructs;
   built after v0.1.0.

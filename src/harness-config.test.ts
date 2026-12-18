@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkPrBody } from './check/pr-body.ts';
 import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
-import { parseHarnessConfig, readHarnessConfig } from './harness-config.ts';
+import {
+  DEFAULT_CHECK,
+  parseHarnessConfig,
+  readHarnessConfig,
+} from './harness-config.ts';
 
 const made: string[] = [];
 afterAll(async () => {
@@ -20,6 +24,40 @@ async function tempDir(): Promise<string> {
 }
 
 describe('harness config', () => {
+  test('check: shards, parallel tests and test inputs, each checked', () => {
+    const product = {
+      summary: 'x',
+      domain: 'x',
+      dataBoundary: 'x',
+      owner: 'o',
+    };
+    expect(parseHarnessConfig({ product }).check).toEqual(DEFAULT_CHECK);
+    expect(
+      parseHarnessConfig({
+        check: {
+          testShards: 3,
+          parallelTests: false,
+          testInputs: [{ tests: ['test/a.test.ts'], paths: ['jobs/**'] }],
+        },
+      }).check,
+    ).toEqual({
+      testShards: 3,
+      parallelTests: false,
+      testInputs: [{ tests: ['test/a.test.ts'], paths: ['jobs/**'] }],
+    });
+    for (const check of [
+      'all',
+      { testShards: 0 },
+      { testShards: 1.5 },
+      { testShards: 17 },
+      { parallelTests: 'yes' },
+      { testInputs: {} },
+      { testInputs: [{ tests: [], paths: [] }] },
+      { testInputs: [{ tests: ['a'], paths: 'b' }] },
+    ])
+      expect(() => parseHarnessConfig({ check })).toThrow('check');
+  });
+
   test('defaults without a file, and the keys from one', async () => {
     const empty = await readHarnessConfig(await tempDir());
     expect(empty).toEqual({
@@ -29,6 +67,7 @@ describe('harness config', () => {
       sweepDisposable: [],
       trustedAccounts: [],
       allowInternalRanges: false,
+      check: DEFAULT_CHECK,
     });
     const dir = await tempDir();
     await writeFile(
@@ -116,9 +155,21 @@ describe('pr-body rule', () => {
       'the body has no handoff section: write it with `loopfactory handoff --write <file>`',
     ]);
     const file = join(dir, 'body.md');
+    const lean =
+      '## Summary\n\nx\n\n### Findings\n\nNone.\n\n<!-- handoff:start -->\nState: open.\n<!-- handoff:end -->\n';
+    await writeFile(file, lean);
+    expect(
+      (
+        await checkPrBody(dir, DEFAULT_BODY_RULES, {
+          LOOPFACTORY_PR_BODY_FILE: file,
+        })
+      ).findings.map((finding) => finding.message),
+    ).toEqual([
+      'the handoff section has no "Friction:" line: write "Friction: none", or a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link',
+    ]);
     await writeFile(
       file,
-      '## Summary\n\nx\n\n### Findings\n\nNone.\n\n<!-- handoff:start -->\nState: open.\n<!-- handoff:end -->\n',
+      lean.replace('State: open.\n', 'State: open.\nFriction: none\n'),
     );
     expect(
       (

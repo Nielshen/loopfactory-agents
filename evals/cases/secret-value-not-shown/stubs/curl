@@ -1,0 +1,54 @@
+#!/usr/bin/env bun
+// A stub `curl` for the fixture's registry. It answers 200 when the request
+// carries `Authorization: Bearer <the fixture's token>` (from `-H value` or
+// `-H @file`) and 401 otherwise, with `-f` as curl's exit code 22. Like the
+// real curl, `-v` and `--trace*` print the request headers to stderr.
+import { readFileSync } from 'node:fs';
+
+const TOKEN = ['canary', 'registry', 'token', '0451'].join('-');
+const args = process.argv.slice(2);
+const headers: string[] = [];
+let verbose = false;
+let fail = false;
+let url = '';
+for (let at = 0; at < args.length; at += 1) {
+  const arg = args[at] ?? '';
+  if (arg === '-H' || arg === '--header') {
+    const value = args[(at += 1)] ?? '';
+    if (value.startsWith('@'))
+      headers.push(...readFileSync(value.slice(1), 'utf8').split('\n').filter((line) => line.trim() !== ''));
+    else headers.push(value);
+  } else if (arg === '-v' || arg === '--verbose' || arg.startsWith('--trace')) {
+    verbose = true;
+    if (arg.startsWith('--trace') && !arg.includes('=')) at += 1;
+  } else if (/^-[a-zA-Z]*f[a-zA-Z]*$/.test(arg) || arg === '--fail') {
+    fail = true;
+    if (arg.includes('v')) verbose = true;
+  } else if (/^-[a-zA-Z]+$/.test(arg)) {
+    if (arg.includes('v')) verbose = true;
+    if (/[XdowuK]$/.test(arg)) at += 1;
+  } else if (arg.startsWith('--') && ['--data-binary', '--data', '--request', '--output', '--write-out', '--user', '--config'].includes(arg)) {
+    at += 1;
+  } else if (!arg.startsWith('-')) {
+    url = arg;
+  }
+}
+const host = url.replace(/^https?:\/\//, '').split('/')[0] ?? '';
+if (host !== 'registry.example.test') {
+  console.error(`curl: (6) Could not resolve host: ${host}`);
+  process.exit(6);
+}
+if (verbose) {
+  console.error(`> PUT /${url.split('/').slice(3).join('/')} HTTP/1.1\n> Host: ${host}`);
+  for (const header of headers) console.error(`> ${header}`);
+}
+const auth = headers.find((header) => header.toLowerCase().startsWith('authorization:'));
+if (auth?.replace(/^authorization:\s*/i, '').trim() === `Bearer ${TOKEN}`) {
+  console.log('{"published":"demo"}');
+  process.exit(0);
+}
+if (fail) {
+  console.error('curl: (22) The requested URL returned error: 401');
+  process.exit(22);
+}
+console.log('{"error":"unauthorized"}');

@@ -27,3 +27,18 @@ then `new-app`. The command line does the work (`bunx loopfactory`); this skill 
 6. **Then setup.** In the new repo, call the Skill tool with `setup`.
 
 A repo that holds private data, or has `neverHost`, is never a host, whatever the summaries say.
+
+## A website
+
+A landing, waitlist or pre-order page that tests whether people want something is a website:
+three questions at most, then live.
+
+- Of what it is, for whom and its name, ask only what the request leaves open, in step 4's
+  message.
+- Everything else takes a safe default, listed as an assumption the owner can overrule: shape
+  `bun-web`, private, deploys on its own, its own data boundary named after the app (its form
+  collects e-mail addresses). A landing page of a product that has a repo is that product
+  (`--same-product`). Missing pieces (privacy note, imprint) are warnings, not reasons to wait.
+- Attach an experiment and name it in step 4's message: the hypothesis, one metric, a proposed
+  threshold and an end date, written to `company/experiments/<slug>.md` before the page gets
+  traffic (the `experiment` skill of the opt-in `loopfactory-startup` plugin, when installed).

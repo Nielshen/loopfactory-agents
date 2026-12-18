@@ -4,11 +4,27 @@
  * locally and in CI; tools run side by side and each exit code is reported.
  *
  *   loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]]
+ *                     [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache]
+ *   loopfactory check --ci-plan             the CI test shards as JSON, nothing else
  *   loopfactory check --staged-secrets      the pre-commit scan, nothing else
  *   loopfactory check --baseline [--prune]  record the lint baseline (docs/plan/coding-standards.md, 4.3)
  *
  * With `--changed`, lint, format, types and tests run only for what the
  * branch changed (`src/affected.ts`); the rules still run in full.
+ *
+ * Parts, so CI can run them as parallel jobs (`.github/workflows/check.yml`):
+ * `--only` takes a comma list of `rules`, `lint`, `format`, `types`,
+ * `tests` and `static` (lint, format and types); without it every part runs.
+ * `--shard <i>/<n>` runs the i-th of n slices of the test files
+ * (`bun test --shard`); `--ci-plan` prints the slices `check.testShards`
+ * in `harness.config.ts` asks for. `--skip-unaffected` leaves out the test
+ * files of `check.testInputs` that nothing they depend on changed
+ * (`src/check/test-inputs.ts`); CI passes it on a pull request.
+ *
+ * Test files run side by side (`bun test --parallel`, unless
+ * `check.parallelTests` is false), the slowest first once their times are
+ * known. Lint, format, types and tests that passed on the same files are not
+ * run again (`src/check/result-cache.ts`); `--no-cache` runs them.
  *
  * With a `lint-baseline.json`, lint and knip findings are compared with the
  * recorded counts instead of failing on any finding.
@@ -38,17 +54,28 @@ import { checkPrBody } from './check/pr-body.ts';
 import { checkPrTitle, prTitle } from './check/pr-title.ts';
 import { checkPrivate, privateNames } from './check/private.ts';
 import { checkPromptTdd } from './check/prompt-tdd.ts';
+import {
+  filesKey,
+  passedBefore,
+  recordPass,
+  stateDir,
+  timingsFile,
+  toolKey,
+} from './check/result-cache.ts';
 import { checkSecrets } from './check/secrets.ts';
 import { exec, toolBin, tsgolintPath } from './check/shared.ts';
 import type { RuleResult } from './check/shared.ts';
 import { checkStubs } from './check/stubs.ts';
+import { bunfigTest, unaffectedTests } from './check/test-inputs.ts';
 import { testFailures } from './check/test-output.ts';
 import { checkWorkflows } from './check/workflows.ts';
 import { readHarnessConfig } from './harness-config.ts';
-import type { HarnessConfig } from './harness-config.ts';
+import type { CheckConfig, HarnessConfig } from './harness-config.ts';
 
 const USAGE =
-  'usage: loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]] | --staged-secrets | --baseline [--prune]';
+  'usage: loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]] [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache] | --ci-plan | --staged-secrets | --baseline [--prune]';
+const PARTS = ['rules', 'lint', 'format', 'types', 'tests'] as const;
+const STATIC_PARTS: readonly Part[] = ['lint', 'format', 'types'];
 const MAX_TOOL_OUTPUT_LINES = 60;
 
 export async function check(
@@ -75,11 +102,19 @@ export async function check(
     io.log(`${BASELINE_FILE}: ${total} findings recorded`);
     return 0;
   }
+  if (options.ciPlan) {
+    const { testShards } = (await readHarnessConfig(root)).check;
+    io.log(JSON.stringify({ shards: shardList(testShards) }));
+    return 0;
+  }
   if (options.fix) await fix(root);
   const baseline = await readBaseline(root);
   const config = await readHarnessConfig(root);
+  const parts = new Set<Part>(options.only ?? PARTS);
   const [rules, tools] = await Promise.all([
-    runRules(root, options, env, baseline, config),
+    parts.has('rules')
+      ? runRules(root, options, env, baseline, config)
+      : Promise.resolve([]),
     options.changed
       ? runChangedTools(root, {
           base: options.base,
@@ -87,10 +122,33 @@ export async function check(
           projects: config.projects,
           lint: baseline === undefined,
           hasTsconfig: (dir) => existsSync(join(root, dir, 'tsconfig.json')),
+          parallelTests: config.check.parallelTests,
+          ...(options.shard === undefined ? {} : { shard: options.shard }),
+          include: (tool) => parts.has(partOf(tool)),
         })
-      : runTools(root, env, baseline === undefined),
+      : runTools(root, env, {
+          parts,
+          lint: baseline === undefined,
+          check: config.check,
+          shard: options.shard,
+          skipUnaffected: options.skipUnaffected === true,
+          cache: options.noCache !== true,
+        }),
   ]);
   return report(rules, tools, io);
+}
+
+/** The part a tool of `check --changed` belongs to; a project's own stages go with the tests. */
+function partOf(tool: string): Part {
+  const name = tool.split(':')[0] ?? tool;
+  return name === 'lint' || name === 'format' || name === 'types'
+    ? name
+    : 'tests';
+}
+
+/** `["1/3","2/3","3/3"]` for three shards. */
+export function shardList(count: number): string[] {
+  return Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
 }
 
 export function parseCheckArgs(
@@ -104,6 +162,11 @@ export function parseCheckArgs(
     changed: boolean;
     prTitle?: string;
     base?: string;
+    only?: Part[];
+    shard?: string;
+    skipUnaffected?: boolean;
+    noCache?: boolean;
+    ciPlan?: boolean;
   } = {
     fix: false,
     stagedSecrets: false,
@@ -118,7 +181,22 @@ export function parseCheckArgs(
     else if (arg === '--baseline') options.baseline = true;
     else if (arg === '--prune') options.prune = true;
     else if (arg === '--changed') options.changed = true;
-    else if (
+    else if (arg === '--skip-unaffected') options.skipUnaffected = true;
+    else if (arg === '--no-cache') options.noCache = true;
+    else if (arg === '--ci-plan') options.ciPlan = true;
+    else if (arg === '--only' && index + 1 < args.length) {
+      const only = parseParts(args[index + 1] ?? '');
+      if (only === undefined) return undefined;
+      options.only = only;
+      index += 1;
+    } else if (
+      arg === '--shard' &&
+      index + 1 < args.length &&
+      validShard(args[index + 1] ?? '')
+    ) {
+      options.shard = args[index + 1] ?? '';
+      index += 1;
+    } else if (
       arg === '--base' &&
       index + 1 < args.length &&
       !(args[index + 1] ?? '-').startsWith('-')
@@ -138,7 +216,43 @@ export function parseCheckArgs(
     return undefined;
   if (options.baseline && (options.fix || options.stagedSecrets))
     return undefined;
+  const special = options.stagedSecrets || options.baseline;
+  const partFlags =
+    options.only !== undefined ||
+    options.shard !== undefined ||
+    options.skipUnaffected === true ||
+    options.noCache === true;
+  if (special && (partFlags || options.ciPlan === true)) return undefined;
+  if (options.ciPlan === true && args.length > 1) return undefined;
+  const tests = options.only === undefined || options.only.includes('tests');
+  if (
+    !tests &&
+    (options.shard !== undefined || options.skipUnaffected === true)
+  )
+    return undefined;
+  if (options.changed && options.skipUnaffected === true) return undefined;
   return options;
+}
+
+/** `i/n` with 1 <= i <= n. */
+function validShard(text: string): boolean {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(text);
+  return match !== null && Number(match[1]) <= Number(match[2]);
+}
+
+/** A `--only` list; `static` is lint, format and types. Undefined for an unknown part. */
+function parseParts(text: string): Part[] | undefined {
+  const parts = new Set<Part>();
+  for (const name of text.split(',')) {
+    if (name === 'static') for (const part of STATIC_PARTS) parts.add(part);
+    else if (isPart(name)) parts.add(name);
+    else return undefined;
+  }
+  return parts.size === 0 ? undefined : PARTS.filter((part) => parts.has(part));
+}
+
+function isPart(name: string): name is Part {
+  return (PARTS as readonly string[]).includes(name);
 }
 
 async function runRules(
@@ -200,42 +314,166 @@ export async function safely(
 }
 
 /**
- * Lint, format, types and tests, side by side. Tests run in UTC and with
- * `CI=true`, under which Bun fails a run that holds `test.only`: Oxlint's
- * test rules do not recognise `bun:test` imports (docs/spikes/lint-tools.md).
+ * Lint, format, types and tests of `parts`, side by side. Tests run in UTC
+ * and with `CI=true`, under which Bun fails a run that holds `test.only`:
+ * Oxlint's test rules do not recognise `bun:test` imports
+ * (docs/spikes/lint-tools.md). A tool whose key passed before is not run
+ * (`src/check/result-cache.ts`).
  */
 async function runTools(
   root: string,
   env: Env,
-  lint: boolean,
+  request: ToolRequest,
 ): Promise<ToolResult[]> {
   const bun = process.execPath;
   const lintFormat = env.GITHUB_ACTIONS === 'true' ? ['--format=github'] : [];
   const lintEnv = { ...env, OXLINT_TSGOLINT_PATH: tsgolintPath() };
-  const tools: [string, string[], Env][] = [
-    ...(lint
-      ? [
-          [
-            'lint',
-            [bun, toolBin('oxlint', 'oxlint'), ...lintFormat],
-            lintEnv,
-          ] satisfies [string, string[], Env],
-        ]
-      : []),
-    ['format', [bun, toolBin('oxfmt', 'oxfmt'), '--check'], env],
-    ['types', [bun, toolBin('typescript', 'tsc'), '--noEmit'], env],
-    ['tests', [bun, 'test'], { ...env, TZ: 'UTC', CI: 'true' }],
-  ];
+  const tools: Tool[] = [];
+  if (request.lint && request.parts.has('lint'))
+    tools.push({
+      name: 'lint',
+      command: [bun, toolBin('oxlint', 'oxlint'), ...lintFormat],
+      args: lintFormat,
+      env: lintEnv,
+    });
+  if (request.parts.has('format'))
+    tools.push({
+      name: 'format',
+      command: [bun, toolBin('oxfmt', 'oxfmt'), '--check'],
+      args: ['--check'],
+      env,
+    });
+  if (request.parts.has('types'))
+    tools.push({
+      name: 'types',
+      command: [bun, toolBin('typescript', 'tsc'), '--noEmit'],
+      args: ['--noEmit'],
+      env,
+    });
+  const notes: string[] = [];
+  if (request.parts.has('tests')) {
+    const tests = await testTool(root, request, env);
+    notes.push(...tests.notes);
+    tools.push({ ...tests.tool, env: { ...env, TZ: 'UTC', CI: 'true' } });
+  }
+  const results = await runCached(root, tools, request.cache);
+  return results.map((result) =>
+    result.name === 'tests'
+      ? { ...result, notes: [...notes, ...(result.notes ?? [])] }
+      : result,
+  );
+}
+
+/**
+ * Runs `tools` side by side in `root`. With `cache`, a tool whose key
+ * passed before is not run, and a pass is recorded only when the files
+ * still have the key they had before the run: an edit while it ran (an
+ * agent fixing code meanwhile) records nothing.
+ */
+export async function runCached(
+  root: string,
+  tools: readonly Tool[],
+  cache: boolean,
+): Promise<ToolResult[]> {
+  const state = cache ? await stateDir(root) : undefined;
+  const files = state === undefined ? undefined : await filesKey(root);
   return Promise.all(
-    tools.map(async ([name, command, toolEnv]) => {
-      const result = await exec(command, { cwd: root, env: toolEnv });
+    tools.map(async (tool) => {
+      if (tool.command.length === 0)
+        return { name: tool.name, code: 0, output: '' };
+      const key =
+        files === undefined ? undefined : toolKey(files, tool.name, tool.args);
+      if (
+        key !== undefined &&
+        state !== undefined &&
+        (await passedBefore(state, key))
+      )
+        return {
+          name: tool.name,
+          code: 0,
+          output: '',
+          notes: ['passed before on these files (--no-cache runs it)'],
+        };
+      const result = await exec(tool.command, { cwd: root, env: tool.env });
+      if (
+        result.code === 0 &&
+        key !== undefined &&
+        state !== undefined &&
+        (await filesKey(root)) === files
+      )
+        await recordPass(state, key);
       return {
-        name,
+        name: tool.name,
         code: result.code,
         output: `${result.stdout}${result.stderr}`,
       };
     }),
   );
+}
+
+/**
+ * The `bun test` run: side by side unless `check.parallelTests` is false,
+ * one shard, without the files `--skip-unaffected` leaves out. Unsharded, it
+ * reads and updates the file times in the worktree's git directory, so the
+ * slowest files start first; a shard never does, as every shard must split
+ * the same way.
+ */
+async function testTool(
+  root: string,
+  request: ToolRequest,
+  env: Env,
+): Promise<{ tool: Omit<Tool, 'env'>; notes: string[] }> {
+  const args: string[] = [];
+  const notes: string[] = [];
+  if (request.check.parallelTests) args.push('--parallel');
+  if (request.shard !== undefined) args.push(`--shard=${request.shard}`);
+  if (request.skipUnaffected) {
+    const skipped: string[] = await unaffectedTests(
+      root,
+      request.check.testInputs,
+      env,
+    ).catch((error: unknown) => {
+      notes.push(error instanceof Error ? error.message : String(error));
+      return [];
+    });
+    if (skipped.length > 0) {
+      notes.push(
+        `${skipped.length} test files skipped, nothing they depend on changed: ${skipped.join(', ')}`,
+      );
+      const { pathIgnorePatterns } = await bunfigTest(root);
+      args.push(...ignoreArgs(pathIgnorePatterns, skipped));
+    }
+  }
+  const file =
+    request.shard === undefined ? await timingsFile(root) : undefined;
+  const timings =
+    file === undefined ? [] : [`--timings=${file}`, '--update-timings'];
+  return {
+    tool: {
+      name: 'tests',
+      command: [process.execPath, 'test', ...args, ...timings],
+      args,
+    },
+    notes,
+  };
+}
+
+/**
+ * The `bun test` flags that leave out `skipped`: one flag per pattern, with
+ * the `bunfig.toml` patterns again, as a pattern on the command line replaces
+ * them; `--pass-with-no-tests`, as every file may be left out.
+ */
+export function ignoreArgs(
+  bunfigPatterns: readonly string[],
+  skipped: readonly string[],
+): string[] {
+  if (skipped.length === 0) return [];
+  return [
+    '--pass-with-no-tests',
+    ...[...bunfigPatterns, ...skipped].map(
+      (pattern) => `--path-ignore-patterns=${pattern}`,
+    ),
+  ];
 }
 
 /** `--fix`: format, then apply the lint fixes, before the check runs. */
@@ -271,6 +509,7 @@ export function report(
     io.log(
       `${tool.code === 0 ? 'ok  ' : 'FAIL'}  ${tool.name}${tool.code === 0 ? '' : ` (exit ${tool.code})`}`,
     );
+    for (const note of tool.notes ?? []) io.log(`        note: ${note}`);
     if (tool.code === 0) continue;
     failed.push(tool.name);
     const output =
@@ -286,8 +525,6 @@ export function report(
   return 1;
 }
 
-type Env = Record<string, string | undefined>;
-
 export interface Io {
   log: (line: string) => void;
   error: (line: string) => void;
@@ -301,10 +538,39 @@ interface CheckOptions {
   readonly changed: boolean;
   readonly prTitle?: string;
   readonly base?: string;
+  readonly only?: readonly Part[];
+  readonly shard?: string;
+  readonly skipUnaffected?: boolean;
+  readonly noCache?: boolean;
+  readonly ciPlan?: boolean;
 }
 
-interface ToolResult {
+export interface ToolResult {
   readonly name: string;
   readonly code: number;
   readonly output: string;
+  readonly notes?: readonly string[];
 }
+
+interface ToolRequest {
+  readonly parts: ReadonlySet<Part>;
+  /** Lint runs as a tool, not through the baseline rule. */
+  readonly lint: boolean;
+  readonly check: CheckConfig;
+  readonly shard: string | undefined;
+  readonly skipUnaffected: boolean;
+  readonly cache: boolean;
+}
+
+export interface Tool {
+  readonly name: string;
+  /** Empty: nothing to run, the tool passes. */
+  readonly command: readonly string[];
+  /** The arguments that change the result: part of the cache key. */
+  readonly args: readonly string[];
+  readonly env: Env;
+}
+
+type Part = (typeof PARTS)[number];
+
+type Env = Record<string, string | undefined>;
