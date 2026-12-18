@@ -53,6 +53,8 @@ describe('the cargo toolchain', () => {
       '--offline',
       '--workspace',
       'check',
+      '--allow',
+      'unused-wrapper',
     ]);
     expect(deny?.cacheable).toBe(false);
   });

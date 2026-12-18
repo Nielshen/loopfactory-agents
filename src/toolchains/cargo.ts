@@ -239,6 +239,10 @@ export function cargoSteps(project: ProjectContext): Step[] {
         ...(project.offline ? ['--offline'] : []),
         '--workspace',
         'check',
+        // The shape's bans name every crate that may carry the frame or
+        // the bindings; a graph without one of them is no finding.
+        '--allow',
+        'unused-wrapper',
       ],
       cacheable: false,
       when: 'check',

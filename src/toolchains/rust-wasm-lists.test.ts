@@ -3,7 +3,8 @@
  * `rust-wasm` on a rendered project (docs/guides/rust.md): every lint name
  * is known at the pinned toolchain; every disallowed entry fails at `warn`
  * and at `error`, each crate by the `clippy.toml` nearest to its manifest;
- * the HTTP frame outside the component crate fails `cargo deny`; the
+ * the HTTP frame and the bindings outside the component crate fail
+ * `cargo deny`, directly or through a crate that carries them; the
  * shape's build script passes every gate. Like `rust-wasm.test.ts`, it
  * needs the pinned toolchain and tools, or is skipped.
  */
@@ -21,7 +22,6 @@ import {
   check,
   edit,
   failed,
-  output,
   rendered,
   run,
   sideCrate,
@@ -143,6 +143,22 @@ async function clippy(
   return { code: result.code, text: `${result.stdout}${result.stderr}` };
 }
 
+/** `cargo deny … check bans` as the `deny` step runs it, offline. */
+async function bans(root: string): Promise<{ code: number; text: string }> {
+  const step = cargoSteps({
+    path: '.',
+    offline: true,
+    ci: false,
+    lint: 'error',
+    artifacts: [],
+  }).find((entry) => entry.name === 'deny');
+  const result = await exec([...(step?.command ?? []), 'bans'], {
+    cwd: root,
+    env: { ...process.env, ...step?.env },
+  });
+  return { code: result.code, text: `${result.stdout}${result.stderr}` };
+}
+
 /** `<path> in <file>` for every disallowed-item error clippy printed. */
 function reported(text: string): Set<string> {
   const found = new Set<string>();
@@ -250,51 +266,81 @@ describe('the lint set on a rendered rust-wasm project', () => {
   );
 
   test.skipIf(!RUST)(
-    'the HTTP frame in a crate beside the component fails cargo deny; in the component, and the bindings through wasip2, pass',
+    'the HTTP frame and the bindings fail cargo deny in a crate beside the component, directly or one hop away; through the crates that carry them, they pass',
     async () => {
       const root = await rendered();
-      const axum = await sideCrate('axum', 'MIT');
-      const bindings = await sideCrate('wit-bindgen', 'MIT');
-      const wasip2 = await sideCrate('wasip2', 'MIT');
-      await edit(wasip2, 'Cargo.toml', (text) =>
-        text.replace(
-          '[workspace]\n',
-          `[dependencies]\nwit-bindgen = { path = "${bindings}", version = "=0.1.0" }\n\n[workspace]\n`,
-        ),
-      );
+      const crates: Record<string, string> = {};
+      // Leaves first: each crate's dependencies are made before it.
+      const graph: readonly (readonly [string, readonly string[]])[] = [
+        ['tower-service', []],
+        ['wit-bindgen', []],
+        ['axum-core', ['tower-service']],
+        ['tower', ['tower-service']],
+        ['axum', ['axum-core', 'tower', 'tower-service']],
+        ['wasip2', ['wit-bindgen']],
+        ['wasip3', ['wit-bindgen']],
+        ['getrandom', ['wasip2', 'wasip3']],
+        ['wstd', ['wasip2', 'wasip3']],
+      ];
+      const on = (names: readonly string[]): string =>
+        names
+          .map(
+            (name) =>
+              `${name} = { path = "${crates[name] ?? ''}", version = "=0.1.0" }\n`,
+          )
+          .join('');
+      for (const [name, deps] of graph) {
+        const dir = await sideCrate(name, 'MIT');
+        await edit(dir, 'Cargo.toml', (text) =>
+          text.replace(
+            '[workspace]\n',
+            `[dependencies]\n${on(deps)}\n[workspace]\n`,
+          ),
+        );
+        crates[name] = dir;
+      }
+      const component = ['axum', 'getrandom', 'wstd'];
       await edit(root, 'Cargo.toml', (text) =>
-        text.replace(
-          '[dependencies]\n',
-          `[dependencies]\naxum = { path = "${axum}", version = "=0.1.0" }\nwasip2 = { path = "${wasip2}", version = "=0.1.0" }\n`,
-        ),
+        text.replace('[dependencies]\n', `[dependencies]\n${on(component)}`),
       );
       await edit(root, 'src/lib.rs', (text) =>
         text.replace(
           '/// The app',
-          'pub use axum::VALUE;\npub use wasip2::VALUE as WASI;\n\n/// The app',
+          `${component.map((name) => `pub use ${name}::VALUE as ${name.toUpperCase()};`).join('\n')}\n\n/// The app`,
         ),
       );
       await withMembers(root, { kit: '//! The kit.\n' });
       await run(root, 'cargo', 'generate-lockfile', '--offline');
-      expect(failed(await check(root))).not.toContain('app:deny');
+      const passed = await bans(root);
+      expect(passed.text).toContain('bans ok');
+      expect(passed.text).not.toContain('unused-wrapper');
+      expect(passed.code).toBe(0);
+
+      const banned = [
+        'axum',
+        'axum-core',
+        'tower',
+        'tower-service',
+        'wit-bindgen',
+        'wasip2',
+        'wasip3',
+      ];
       await edit(root, 'crates/kit/Cargo.toml', (text) =>
-        text.replace(
-          '[dependencies]\n',
-          `[dependencies]\naxum = { path = "${axum}", version = "=0.1.0" }\n`,
-        ),
+        text.replace('[dependencies]\n', `[dependencies]\n${on(banned)}`),
       );
       await edit(
         root,
         'crates/kit/src/lib.rs',
-        (text) => `${text}\npub use axum::VALUE;\n`,
+        (text) =>
+          `${text}\n${banned.map((name) => `pub use ${name.replace('-', '_')}::VALUE as ${name.replace('-', '_').toUpperCase()};`).join('\n')}\n`,
       );
       await run(root, 'cargo', 'generate-lockfile', '--offline');
-      const results = await check(root);
-      expect(failed(results)).toContain('app:deny');
-      expect(output(results, 'app:deny')).toContain(
-        "direct parent 'kit = 0.1.0' of banned crate 'axum = 0.1.0'",
-      );
-      await run(root, 'cargo', 'clean');
+      const refused = await bans(root);
+      expect(refused.code).not.toBe(0);
+      for (const name of banned)
+        expect(refused.text).toContain(
+          `direct parent 'kit = 0.1.0' of banned crate '${name} = 0.1.0'`,
+        );
     },
     SLOW,
   );

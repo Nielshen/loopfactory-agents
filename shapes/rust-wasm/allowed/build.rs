@@ -100,9 +100,10 @@ fn assets_source(dist: &Path, rels: &BTreeSet<String>) -> String {
 
 /// A source map, plain or gzipped: never embedded.
 fn is_source_map(rel: &str) -> bool {
-    rel.strip_suffix(".gz")
-        .unwrap_or(rel)
-        .to_ascii_lowercase()
+    let lower = rel.to_ascii_lowercase();
+    lower
+        .strip_suffix(".gz")
+        .unwrap_or(&lower)
         .strip_suffix(".map")
         .is_some()
 }
