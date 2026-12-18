@@ -1,0 +1,5 @@
+name: config-diff-masked
+tags: [skill:secrets, lesson:config-diff-with-token]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

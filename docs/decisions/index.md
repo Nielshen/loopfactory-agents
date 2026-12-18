@@ -21,5 +21,9 @@
 - [0010-gitops-engine-and-infra-operator-as-slots.md](0010-gitops-engine-and-infra-operator-as-slots.md):
   the GitOps engine and the infra operator are `Platform` slots; the first product bound Flux and
   the Pulumi Kubernetes Operator.
+- [0011-opt-in-startup-plugin.md](0011-opt-in-startup-plugin.md): startup skills ship as an
+  opt-in second plugin, guidance and never a gate.
+- [0012-secrets-identity-first.md](0012-secrets-identity-first.md): secrets are identity first
+  and rotated automatically; manual rotation is a registered exception.
 
 Up: [docs](../index.md).

@@ -9,5 +9,10 @@ export default {
    * above the total recorded in `evals/context.jsonl`; raising it is a
    * reviewed one-line diff.
    */
-  contextBudget: 8200,
+  contextBudget: 8350,
+  /**
+   * Two CI test jobs (`check --ci-plan`): the suite runs in about half the
+   * time of one job.
+   */
+  check: { testShards: 2 },
 };

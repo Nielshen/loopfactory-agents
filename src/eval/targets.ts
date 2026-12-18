@@ -9,6 +9,13 @@
  * `<skill dir>/<name>/…` and the target `skill:<name>`; an agent is
  * `<agent dir>/<name>.md` and the target `agent:<name>`. Any other file under
  * a skill or agent directory maps to no target, and `prompt-tdd` reports it.
+ *
+ * An opt-in plugin of the same marketplace (`.claude-plugin/marketplace.json`,
+ * an entry whose `source` is a folder of this repo other than its root) is
+ * prompt text too: its `skills/` and `agents/` plus the paths of its own
+ * `.claude-plugin/plugin.json`, resolved under its folder. Its targets carry
+ * the same `skill:<name>` and `agent:<name>` tags, so names stay unique across
+ * the plugins of the marketplace.
  * `skills/in-progress/` holds skills that are not shipped (docs/plan/layout.md,
  * section 3; docs/plan/evals.md, 9.2): it is no prompt text and no target.
  *
@@ -24,10 +31,12 @@
  * goes stale when the text or the case changes after its run.
  */
 import { createHash } from 'node:crypto';
+import { isAbsolute, posix } from 'node:path';
 import { exec, isRecord, repoFiles } from '../check/shared.ts';
 
 export const CASES_DIR = 'evals/cases';
 export const MANIFEST = '.claude-plugin/plugin.json';
+const MARKETPLACE = '.claude-plugin/marketplace.json';
 const DEFAULT_SKILLS = 'skills';
 const DEFAULT_AGENTS = 'agents';
 export const IN_PROGRESS = 'skills/in-progress';
@@ -90,39 +99,107 @@ export function isGuardFile(path: string): boolean {
   return path.startsWith(GUARDS_DIR);
 }
 
-/** The plugin's skill and agent locations at `source`, defaults included. */
+/**
+ * The opt-in plugins of `layout` that hold a file of one of `targets` at
+ * `source`: the ones a case tagged with those targets loads beside the root
+ * plugin.
+ */
+export async function targetPlugins(
+  root: string,
+  targets: readonly string[],
+  source: Source,
+): Promise<string[]> {
+  const layout = await pluginLayout(root, source);
+  if (layout.pluginDirs.length === 0) return [];
+  const wanted = new Set(targets);
+  const files = (await listFiles(root, source, layoutPaths(layout))).filter(
+    (path) => {
+      const target = targetOf(path, layout);
+      return target !== undefined && wanted.has(target);
+    },
+  );
+  return layout.pluginDirs.filter((dir) =>
+    files.some((path) => path.startsWith(`${dir}/`)),
+  );
+}
+
+/**
+ * The skill and agent locations at `source`, defaults included: the root
+ * plugin's and those of every opt-in plugin the marketplace lists.
+ */
 export async function pluginLayout(
   root: string,
   source: Source,
 ): Promise<PluginLayout> {
-  const text = await readAt(root, MANIFEST, source);
-  let manifest: unknown = {};
-  if (text !== undefined) {
-    try {
-      manifest = JSON.parse(text);
-    } catch {
-      throw new Error(`${MANIFEST} is not JSON`);
-    }
-  }
-  return layoutOf(manifest);
+  const own = layoutOf(await readJson(root, MANIFEST, source));
+  const extra = await Promise.all(
+    (await optInPlugins(root, source)).map(async (plugin) =>
+      layoutOf(
+        await readJson(root, `${plugin.dir}/${MANIFEST}`, source),
+        plugin.dir,
+      ),
+    ),
+  );
+  return {
+    skillDirs: unique([...own.skillDirs, ...extra.flatMap((l) => l.skillDirs)]),
+    agentDirs: unique([...own.agentDirs, ...extra.flatMap((l) => l.agentDirs)]),
+    agentFiles: unique([
+      ...own.agentFiles,
+      ...extra.flatMap((l) => l.agentFiles),
+    ]),
+    pluginDirs: unique(extra.flatMap((l) => l.pluginDirs)),
+  };
 }
 
-/** The layout a parsed manifest declares, beside the default directories. */
-export function layoutOf(manifest: unknown): PluginLayout {
+/**
+ * The names of every plugin at `source`: the root manifest's (default
+ * `loopfactory`), then each opt-in plugin's, its manifest name or else the
+ * marketplace entry's.
+ */
+export async function pluginNames(
+  root: string,
+  source: Source,
+): Promise<string[]> {
+  const nameOf = (manifest: unknown): string | undefined =>
+    isRecord(manifest) && typeof manifest.name === 'string'
+      ? manifest.name
+      : undefined;
+  const names = [
+    nameOf(await readJson(root, MANIFEST, source)) ?? 'loopfactory',
+  ];
+  for (const plugin of await optInPlugins(root, source)) {
+    const name =
+      nameOf(await readJson(root, `${plugin.dir}/${MANIFEST}`, source)) ??
+      plugin.name;
+    if (name !== undefined) names.push(name);
+  }
+  return unique(names);
+}
+
+/**
+ * The layout a parsed manifest declares, beside the default directories; for
+ * an opt-in plugin, every path under its folder `dir`.
+ */
+export function layoutOf(manifest: unknown, dir = ''): PluginLayout {
+  const under = (path: string): string =>
+    dir === '' ? path : path === '' ? dir : `${dir}/${path}`;
   const field = (key: string): string[] => {
     const value = isRecord(manifest) ? manifest[key] : undefined;
     const list =
       typeof value === 'string' ? [value] : Array.isArray(value) ? value : [];
-    return list.filter((item) => typeof item === 'string').map(normalizePath);
+    return list
+      .filter((item) => typeof item === 'string')
+      .map((item) => under(normalizePath(item)));
   };
   const agents = field('agents');
   return {
-    skillDirs: unique([DEFAULT_SKILLS, ...field('skills')]),
+    skillDirs: unique([under(DEFAULT_SKILLS), ...field('skills')]),
     agentDirs: unique([
-      DEFAULT_AGENTS,
+      under(DEFAULT_AGENTS),
       ...agents.filter((path) => !path.endsWith('.md')),
     ]),
     agentFiles: unique(agents.filter((path) => path.endsWith('.md'))),
+    pluginDirs: dir === '' ? [] : [dir],
   };
 }
 
@@ -243,6 +320,48 @@ async function hashFiles(
   return hash.digest('hex');
 }
 
+/**
+ * The marketplace's plugins that live in a folder of this repo other than
+ * its root, by folder and entry name.
+ */
+async function optInPlugins(
+  root: string,
+  source: Source,
+): Promise<{ dir: string; name: string | undefined }[]> {
+  const marketplace = await readJson(root, MARKETPLACE, source);
+  const entries =
+    isRecord(marketplace) && Array.isArray(marketplace.plugins)
+      ? marketplace.plugins
+      : [];
+  const plugins: { dir: string; name: string | undefined }[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry) || typeof entry.source !== 'string') continue;
+    const dir = normalizePath(posix.normalize(entry.source));
+    if (dir === '' || dir === '.' || dir.startsWith('..') || isAbsolute(dir))
+      continue;
+    plugins.push({
+      dir,
+      name: typeof entry.name === 'string' ? entry.name : undefined,
+    });
+  }
+  return plugins;
+}
+
+/** A JSON file at `source`, `{}` when it does not exist; red when it is no JSON. */
+async function readJson(
+  root: string,
+  path: string,
+  source: Source,
+): Promise<unknown> {
+  const text = await readAt(root, path, source);
+  if (text === undefined) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${path} is not JSON`);
+  }
+}
+
 /** The content of one file at `source`, `undefined` when it does not exist there. */
 async function readAt(
   root: string,
@@ -281,6 +400,8 @@ export interface PluginLayout {
   readonly skillDirs: readonly string[];
   readonly agentDirs: readonly string[];
   readonly agentFiles: readonly string[];
+  /** The folders of the opt-in plugins, e.g. `plugins/startup`; none for the root alone. */
+  readonly pluginDirs: readonly string[];
 }
 
 export type Source =

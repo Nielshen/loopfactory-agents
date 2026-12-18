@@ -32,7 +32,7 @@ function generate(arms: Parameters<typeof promptfooConfig>[0]['arms']) {
 describe('promptfooConfig', () => {
   test('one provider per arm; only `with` loads the plugin', () => {
     const config = generate([
-      { label: 'with', pluginDir: '/plugin' },
+      { label: 'with', pluginDirs: ['/plugin'] },
       { label: 'without' },
     ]);
     const [withArm, withoutArm] = config.providers;
@@ -46,8 +46,18 @@ describe('promptfooConfig', () => {
     expect(withoutArm?.config.skills).toBeUndefined();
   });
 
+  test('`with` loads every plugin it lists: the root and an opt-in one', () => {
+    const [withArm] = generate([
+      { label: 'with', pluginDirs: ['/plugin', '/plugin/plugins/startup'] },
+    ]).providers;
+    expect(withArm?.config.plugins).toEqual([
+      { type: 'local', path: '/plugin' },
+      { type: 'local', path: '/plugin/plugins/startup' },
+    ]);
+  });
+
   test('pins the model, the turn cap, the tools, a fresh copy and the sandbox', () => {
-    const provider = generate([{ label: 'with', pluginDir: '/p' }])
+    const provider = generate([{ label: 'with', pluginDirs: ['/p'] }])
       .providers[0];
     expect(provider?.id).toBe('anthropic:claude-agent-sdk');
     expect(provider?.config).toMatchObject({
@@ -73,7 +83,7 @@ describe('promptfooConfig', () => {
   });
 
   test('one assertion per check script, repeated runs, one at a time', () => {
-    const config = generate([{ label: 'with', pluginDir: '/p' }]);
+    const config = generate([{ label: 'with', pluginDirs: ['/p'] }]);
     expect(config.prompts).toEqual(['file:///repo/evals/cases/demo/prompt.md']);
     expect(config.tests[0]?.assert).toEqual([
       {
@@ -107,7 +117,7 @@ describe('promptfooConfig', () => {
       libDir: '/repo/evals/lib',
       model: DEFAULT_MODEL,
       runs: 3,
-      arms: [{ label: 'with', pluginDir: '/p' }],
+      arms: [{ label: 'with', pluginDirs: ['/p'] }],
       path: '/usr/bin:/bin',
     });
     expect(config.providers[0]?.config.env).toEqual({
