@@ -1,0 +1,18 @@
+# The component crate and its workspace: each crate within its row of the layer table.
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+members = ["crates/domain", "crates/api", "crates/kit"]
+
+[dependencies]
+app-api = { path = "crates/api" }
+app-domain = { path = "crates/domain" }
+
+# Dev-dependencies build only the tests: outside the row, and fine.
+[dev-dependencies]
+app-kit = { path = "crates/kit" }

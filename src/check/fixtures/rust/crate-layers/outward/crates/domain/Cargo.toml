@@ -1,0 +1,11 @@
+# The pure crate reaches outward: the kit, through a target table.
+[package]
+name = "app-domain"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+app-kit = { path = "../kit" }

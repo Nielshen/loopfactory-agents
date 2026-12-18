@@ -8,5 +8,20 @@
     "path": "src/fixtures/*-refusal.txt",
     "pattern": "docs\\.github\\.com",
     "reason": "GitHub's recorded refusal text links its public documentation"
+  },
+  {
+    "path": "src/check/fixtures/rust/manifest-names/**",
+    "pattern": "greeter\\.greet",
+    "reason": "a NATS subject of the manifest-names fixtures, not a host name"
+  },
+  {
+    "path": "src/check/fixtures/rust/manifest-names/**",
+    "pattern": "billing\\.invoice\\.create",
+    "reason": "a NATS subject of the manifest-names fixtures, not a host name"
+  },
+  {
+    "path": "src/check/fixtures/rust/manifest-names/**",
+    "pattern": "lf\\.cap\\.identity\\.v1\\.session\\.get",
+    "reason": "a NATS subject of the manifest-names fixtures, not a host name"
   }
 ]

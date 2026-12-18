@@ -72,6 +72,7 @@ describe('harness config', () => {
       fileSize: DEFAULT_FILE_SIZE,
       generated: [],
       interfaces: [],
+      rust: { layers: undefined },
     });
     const dir = await tempDir();
     await writeFile(
@@ -262,6 +263,34 @@ describe('harness config', () => {
     );
     for (const fileSize of ['600', { rust: 0 }, { rust: 1.5 }, { rust: '600' }])
       expect(() => parseHarnessConfig({ fileSize })).toThrow('fileSize');
+  });
+
+  test('rust.layers: a row of package names per crate, pure off by default', () => {
+    expect(parseHarnessConfig({}).rust).toEqual({ layers: undefined });
+    expect(parseHarnessConfig({ rust: { other: 1 } }).rust).toEqual({
+      layers: undefined,
+    });
+    expect(
+      parseHarnessConfig({
+        rust: {
+          layers: {
+            domain: { deps: ['serde'], pure: true },
+            app: { deps: [] },
+          },
+        },
+      }).rust.layers,
+    ).toEqual({
+      domain: { deps: ['serde'], pure: true },
+      app: { deps: [], pure: false },
+    });
+    for (const rust of [
+      'x',
+      { layers: [] },
+      { layers: { a: ['serde'] } },
+      { layers: { a: { deps: 'serde' } } },
+      { layers: { a: { deps: [], pure: 'yes' } } },
+    ])
+      expect(() => parseHarnessConfig({ rust })).toThrow('rust');
   });
 
   test("a project's artifacts carry their budget and an optional snapshot", () => {

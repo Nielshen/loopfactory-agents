@@ -1,0 +1,11 @@
+package example:app;
+
+/// The app's world. Comments may name anything: wasmcloud:secrets/store.
+world app {
+  import wasi:config/store@0.2.0-rc.1;
+  import wasmcloud:nats/core@0.1.4;
+  include wasi:cli/imports@0.3.2;
+  use wasi:http/types@0.3.2.{request};
+
+  export wasi:http/handler@0.3.2;
+}

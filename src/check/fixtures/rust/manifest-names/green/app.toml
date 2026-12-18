@@ -1,0 +1,13 @@
+schema = 1
+
+[network]
+public = ["app.example.com"]
+outbound = ["api.example.com", "*.example.org:8443"]
+
+[capabilities]
+keyvalue = { buckets = ["notes"] }
+platform = ["identity", "delivery"]
+
+[[call]]
+app = "greeter"
+subject = "greeter.greet"

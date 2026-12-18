@@ -62,15 +62,18 @@ import { branchName, checkBranch, pinnedBranch } from './check/branch.ts';
 import { checkCausedBy } from './check/caused-by.ts';
 import { checkContextBudget } from './check/context-budget.ts';
 import { checkCopies } from './check/copies.ts';
+import { checkCrateLayers } from './check/crate-layers.ts';
 import { checkDocs } from './check/docs.ts';
 import { checkFileSize } from './check/file-size.ts';
 import { checkFixedTests } from './check/fixed-tests.ts';
 import { checkFrozen } from './check/frozen.ts';
 import { checkGenerated } from './check/generated.ts';
+import { checkHostSeam } from './check/host-seam.ts';
 import { checkInterfaces } from './check/interfaces.ts';
 import { checkKnip } from './check/knip.ts';
 import { checkLessons } from './check/lessons.ts';
 import { checkLoosened } from './check/loosened.ts';
+import { checkManifestNames } from './check/manifest-names.ts';
 import { checkPins } from './check/pins.ts';
 import { checkPrBody } from './check/pr-body.ts';
 import { checkPrTitle, prTitle } from './check/pr-title.ts';
@@ -406,6 +409,11 @@ async function runRules(
     safely('interfaces', async () =>
       checkInterfaces(root, config.interfaces, env),
     ),
+    safely('crate-layers', async () =>
+      checkCrateLayers(root, config.rust.layers, config.projects, env),
+    ),
+    safely('host-seam', async () => checkHostSeam(root)),
+    safely('manifest-names', async () => checkManifestNames(root)),
   ]);
 }
 
