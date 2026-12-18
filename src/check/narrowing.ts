@@ -1,22 +1,21 @@
 /**
- * Narrowing (docs/plan/evals.md, section 9.1): two kinds of prompt-text
- * change that reproduce no failure, so they need no red record.
+ * Narrowing (docs/plan/evals.md, section 9.1): one kind of prompt-text
+ * change reproduces no failure, so it needs no red record.
  *
- * - `same-behaviour`: the body is byte-identical, and the old frontmatter,
- *   read the way Claude Code reads it (`../frontmatter.ts`, which repairs
- *   an unquoted value by quoting it), parses to the same object as the new
- *   one. Quoting a value Claude Code had to repair is this kind.
- * - `owner-invoked`: one line `disable-model-invocation: true` added to the
- *   frontmatter, every other byte identical, and the new frontmatter, which
- *   must parse as written, is the old object plus that key.
+ * `same-behaviour`: the body is byte-identical, and the old frontmatter,
+ * read the way Claude Code reads it (`../frontmatter.ts`, which repairs an
+ * unquoted value by quoting it), parses to the same object as the new one,
+ * which must parse as written. Quoting a value Claude Code had to repair is
+ * this kind.
  *
- * Either is covered when the pull request body names the skill or agent in
- * a whole line `Narrowing: skill:<name>` (several: comma-separated; not in
- * fenced code or an HTML comment) and every case tagged with it has a green
- * record on the new text and its current case: 3 runs, all passed, on the
- * pinned model. No record of the old text sets a bar, and any weaker record
- * of the new text blocks, as in `prompt-tdd`: a flaky case is sharpened. Every other change keeps the red and green records
- * of `prompt-tdd`.
+ * It is covered when the pull request body names the skill or agent in a
+ * whole line `Narrowing: skill:<name>` (several: comma-separated; not in
+ * fenced code or an HTML comment), no case tagged with it changed in the
+ * pull request, and every such case has a green record on the new text:
+ * 3 runs, all passed, on the pinned model. No record of the old text sets a
+ * bar, and any weaker record of the new text, or one with a rejected run,
+ * blocks, as in `prompt-tdd`: a flaky case is sharpened. Every other change
+ * keeps the red and green records of `prompt-tdd`.
  */
 import { DEFAULT_MODEL } from '../eval/config.ts';
 import { greenVerdict } from '../eval/records.ts';
@@ -27,7 +26,6 @@ import { fencedRanges, inRanges } from '../handoff/sections.ts';
 
 const RUNS = 3;
 const NAMED = /^Narrowing:[ \t]*(\S.*)$/gm;
-const OWNER_INVOKED_LINE = 'disable-model-invocation: true';
 
 /** The targets the body names in `Narrowing:` lines. */
 export function namedNarrowings(body: string): Set<string> {
@@ -42,7 +40,7 @@ export function namedNarrowings(body: string): Set<string> {
 }
 
 /**
- * Why a changed file of a skill or agent is neither narrowing kind,
+ * Why a changed file of a skill or agent is no same-behaviour change,
  * `undefined` when it is one. `before` and `after` are `undefined` where
  * the file does not exist.
  */
@@ -53,9 +51,8 @@ export function notNarrowing(
 ): string | undefined {
   if (before === undefined || after === undefined)
     return `${path}: adds or deletes a file`;
-  if (ownerInvoked(before, after) || sameBehaviour(before, after))
-    return undefined;
-  return `${path}: neither same-behaviour (body byte-identical, frontmatter the same object once repaired) nor owner-invoked (only "${OWNER_INVOKED_LINE}" added)`;
+  if (sameBehaviour(before, after)) return undefined;
+  return `${path}: not same-behaviour (body byte-identical, frontmatter the same object once repaired)`;
 }
 
 /**
@@ -73,11 +70,12 @@ export function narrowingRecordProblem(
       record.phase === 'green' &&
       record.text_hash === hashes.head &&
       record.case_hash === hashes.caseHash &&
-      record.model === DEFAULT_MODEL &&
-      record.runs.every((run) => run.rejected === undefined),
+      record.model === DEFAULT_MODEL,
   );
   if (own.length === 0) return `${name}: green record on the new text missing`;
   for (const record of own) {
+    if (record.runs.some((run) => run.rejected !== undefined))
+      return `${name}: a green record on the new text has a rejected run`;
     if (record.runs.length !== RUNS)
       return `${name}: a green record on the new text has ${record.runs.length} runs, needs ${RUNS}`;
     if (greenVerdict(record.runs) !== 'green')
@@ -96,30 +94,6 @@ function sameBehaviour(before: string, after: string): boolean {
     now.repaired === undefined &&
     Bun.deepEquals(old.meta, now.meta, true)
   );
-}
-
-/** One frontmatter line `disable-model-invocation: true` added, nothing else. */
-function ownerInvoked(before: string, after: string): boolean {
-  const now = readFrontmatter(after);
-  const old = readFrontmatter(before).meta;
-  if (now.yaml === undefined || now.meta === undefined) return false;
-  if (now.error !== undefined || old === undefined) return false;
-  if (old['disable-model-invocation'] !== undefined) return false;
-  const expected = { ...old, 'disable-model-invocation': true };
-  if (!Bun.deepEquals(now.meta, expected, true)) return false;
-  const line = `${OWNER_INVOKED_LINE}\n`;
-  const end = after.length - now.body.length;
-  for (
-    let at = after.indexOf(line);
-    at !== -1 && at < end;
-    at = after.indexOf(line, at + 1)
-  )
-    if (
-      after[at - 1] === '\n' &&
-      after.slice(0, at) + after.slice(at + line.length) === before
-    )
-      return true;
-  return false;
 }
 
 export interface NarrowingHashes {
