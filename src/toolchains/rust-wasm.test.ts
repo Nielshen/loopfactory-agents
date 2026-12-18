@@ -307,6 +307,49 @@ const VARIANTS: readonly Variant[] = [
       ),
   },
   {
+    finding:
+      'a build script that empties CLIPPY_ARGS, beside an expect of a forbidden lint, at warn',
+    step: 'app:clippy',
+    says: 'E0453',
+    lint: 'warn',
+    apply: async (root) => {
+      await writeFile(
+        join(root, 'build.rs'),
+        '//! Clears clippy\'s arguments.\nfn main() {\n    println!("cargo::rustc-env=CLIPPY_ARGS=");\n}\n',
+      );
+      await edit(
+        root,
+        'src/lib.rs',
+        beforeTests(
+          '/// Always true.\n#[must_use]\n#[expect(clippy::eq_op, reason = "hidden by the build script")]\npub fn same() -> bool {\n    1 == 1\n}\n',
+        ),
+      );
+    },
+  },
+  {
+    finding:
+      'a workspace member no crate depends on, with a bare allow of a forbidden lint, at warn',
+    step: 'app:clippy',
+    says: 'E0453',
+    lint: 'warn',
+    apply: async (root) => {
+      await edit(root, 'Cargo.toml', (text) =>
+        text.replace('[workspace]\n', '[workspace]\nmembers = ["crates/*"]\n'),
+      );
+      const crate = join(root, 'crates', 'tool');
+      await mkdir(join(crate, 'src'), { recursive: true });
+      await writeFile(
+        join(crate, 'Cargo.toml'),
+        '[package]\nname = "tool"\nversion = "0.1.0"\nedition = "2024"\nlicense = "MIT"\npublish = false\n\n[lints]\nworkspace = true\n',
+      );
+      await writeFile(
+        join(crate, 'src', 'lib.rs'),
+        '//! A tool.\n\n/// Always true.\n#[must_use]\n#[allow(clippy::eq_op)]\npub fn same() -> bool {\n    1 == 1\n}\n',
+      );
+      await run(root, 'cargo', 'generate-lockfile');
+    },
+  },
+  {
     finding: 'an unused crate',
     step: 'app:machete',
     says: 'helper',
@@ -379,6 +422,39 @@ describe('the rules on a rendered rust-wasm project', () => {
     const loosened = await checkLoosened(root, projects, {});
     expect(loosened.findings).toEqual([]);
     expect(loosened.notices).toEqual([]);
+  });
+
+  test('loosened finds a build script the shape lacks, and an excluded path dependency with a workspace and lints of its own', async () => {
+    const root = await rendered();
+    await writeFile(join(root, 'build.rs'), 'fn main() {}\n');
+    await edit(root, 'Cargo.toml', (text) =>
+      text
+        .replace('[workspace]\n', '[workspace]\nexclude = ["vendor/loose"]\n')
+        .replace(
+          '[dependencies]\n',
+          '[dependencies]\nloose = { path = "vendor/loose" }\n',
+        ),
+    );
+    await mkdir(join(root, 'vendor', 'loose', 'src'), { recursive: true });
+    await writeFile(
+      join(root, 'vendor', 'loose', 'Cargo.toml'),
+      '[package]\nname = "loose"\n\n[lints]\nworkspace = true\n\n[workspace]\n\n[workspace.lints.clippy]\neq_op = "allow"\n',
+    );
+    const { projects } = await readHarnessConfig(root);
+    const loosened = await checkLoosened(root, projects, {});
+    expect(
+      loosened.findings.map((finding) => [
+        finding.file,
+        finding.message.split(':')[0],
+      ]),
+    ).toEqual([
+      [
+        'Cargo.toml',
+        '[workspace] exclude leaves crates out of the steps, which run with --workspace; list every crate in members',
+      ],
+      ['build.rs', 'a build script the shape does not have'],
+      ['vendor/loose/Cargo.toml', 'a second [workspace]'],
+    ]);
   });
 
   test('loosened finds config outside the closed set, set variables and lowered lints, and lists weakening attributes; toolchain-config a second clippy.toml', async () => {
@@ -469,6 +545,7 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
       expect(output(cold, `app:component:${COMPONENT}`)).toContain(
         'bytes of 100,000',
       );
+      expect(output(cold, 'app:clippy')).not.toContain('unknown lint');
       const warm = await check(root, { cache: true });
       expect(failed(warm)).toEqual([]);
       const ran = warm

@@ -181,7 +181,10 @@ describe('cargoLoosenings', () => {
 
   test('a package without the workspace lints is a finding; machete ignores are listed', () => {
     const result = scan({
-      'Cargo.toml': SHAPED.get('Cargo.toml') ?? '',
+      'Cargo.toml': (SHAPED.get('Cargo.toml') ?? '').replace(
+        '[workspace]\n',
+        '[workspace]\nmembers = ["crates/*"]\n',
+      ),
       'crates/domain/Cargo.toml': [
         '[package]',
         'name = "domain"',
@@ -279,20 +282,17 @@ describe('cargoLoosenings', () => {
     ]);
   });
 
-  test('a rustc wrapper named exactly sccache passes; another wrapper, or sccache through another variable, does not', () => {
+  test('a rustc wrapper that is the bare name sccache passes; a path, another wrapper, or sccache through another variable, does not', () => {
     const names = (env: Record<string, string>): string[] =>
       scan({}, SHAPED, env).findings.map(
         (finding) => finding.split(' ')[0] ?? '',
       );
     expect(
-      names({
-        RUSTC_WRAPPER: '/usr/local/bin/sccache',
-        RUSTC_WORKSPACE_WRAPPER: 'sccache',
-      }),
+      names({ RUSTC_WRAPPER: 'sccache', RUSTC_WORKSPACE_WRAPPER: 'sccache' }),
     ).toEqual([]);
     expect(
       names({
-        RUSTC_WRAPPER: '/usr/local/bin/sccache-cap-lints',
+        RUSTC_WRAPPER: '/usr/local/bin/sccache',
         RUSTC_WORKSPACE_WRAPPER: './sccache.sh',
         CARGO_BUILD_RUSTC_WRAPPER: 'sccache',
       }),
@@ -311,7 +311,9 @@ describe('cargoLoosenings', () => {
     const wrapper = (value: string): string =>
       `[build]\nrustc-wrapper = "${value}"\nrustc-workspace-wrapper = "${value}"\n`;
     expect(scan({ [user]: wrapper('sccache') }).findings).toEqual([]);
-    expect(scan({ [user]: wrapper('/opt/bin/sccache') }).findings).toEqual([]);
+    expect(scan({ [user]: wrapper('/opt/bin/sccache') }).findings).toHaveLength(
+      1,
+    );
     expect(
       scan({ [user]: wrapper('./tools/sccache') }).findings[0],
     ).toStartWith('sets build.rustc-wrapper, build.rustc-workspace-wrapper:');

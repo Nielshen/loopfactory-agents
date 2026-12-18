@@ -99,9 +99,11 @@ expectation rule below behaves as described.
   fixed finding forces the expectation out in the same PR: the shrinking baseline of
   [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file.
 - **The compiler forbids lowering these; the scan lists the rest.** At both lint levels clippy
-  runs with `-F` (forbid) for every lint rustc and Clippy deny by default and every lint the
-  shape denies except `unsafe_code` (`FORBIDDEN_LINTS` in `src/toolchains/cargo-lints.ts`, which
-  the fixture test compares with the pinned toolchain). rustc then refuses any `allow`, `warn`
+  runs with `-F` (forbid) for every lint rustc and Clippy deny by default on the stable channel
+  and every lint the shape denies except `unsafe_code` (`FORBIDDEN_LINTS` in
+  `src/toolchains/cargo-lints.ts`, which the fixture test compares with the pinned toolchain).
+  The flags travel in `CARGO_ENCODED_RUSTFLAGS`, not after `--`: those arguments reach clippy as
+  `CLIPPY_ARGS`, which a build script can replace for its crate. rustc then refuses any `allow`, `warn`
   or `expect` of one of them, and an `allow` of a group that holds one (E0453), however the
   attribute is spelled or built: `r#allow`, a macro's `$level(…)` or `$meta`, `cfg_attr`,
   `include!`. `unsafe_code` stays at `deny`, as the bindings need their `#[expect]`. The
@@ -110,6 +112,13 @@ expectation rule below behaves as described.
   Its findings are the loosenings the compiler cannot see: in `[workspace.lints]` a lint of the
   shape dropped or lowered, any `allow`, a deny-by-default lint or a group holding one below
   `deny`, a group below `deny` at priority 0 or more; and the configuration below.
+- **Every crate is in the workspace, and builds as the shape builds.** The steps run with
+  `--workspace`, so `loosened` reports a package that the root's `members` and their path
+  dependencies do not reach, `default-members` and `exclude`, and a `[workspace]` in any other
+  `Cargo.toml` (such a crate builds outside the project, with its own lints). A build script the
+  shape does not have (`build.rs`, `package.build`) is a finding too: it can set `CLIPPY_ARGS` or
+  `CLIPPY_CONF_DIR` for its crate. An artifact in `harness.config.ts` lies under `target/`, so
+  its budget, validation and interface check read what the build wrote.
 - **The configuration is a closed set the shape owns.** Anything outside it is a finding, not a
   pattern to recognise. The repo's own `.cargo/config.toml` (the project's, or one above it
   inside the repo) may set only `source.*` and what the shape's copy sets, so flags, an argfile,
@@ -133,11 +142,11 @@ expectation rule below behaves as described.
   `RUSTC_WORKSPACE_WRAPPER`, `RUSTUP_TOOLCHAIN`, `CARGO_ENCODED_*`, `CARGO_BUILD_RUST*`,
   `CARGO_BUILD_TARGET`, `CARGO_ALIAS_*`, `CARGO_PROFILE_*`, `CARGO_UNSTABLE_*`,
   `CLIPPY_CONF_DIR`, `CLIPPY_ARGS` and `CARGO_TARGET_*_{RUSTFLAGS,RUNNER}` that is set is a
-  finding. One exception: a rustc wrapper that is `sccache`, by name or by an absolute path
-  ending in it, which passes rustc's arguments through unchanged and only caches the result;
-  it may be set as `RUSTC_WRAPPER` or `RUSTC_WORKSPACE_WRAPPER`, or as `build.rustc-wrapper`
-  or `build.rustc-workspace-wrapper` in a config outside the repo. A relative path such as
-  `./tools/sccache` may be any script, so it stays a finding.
+  finding. One exception: the rustc wrapper `sccache`, by its bare name found on `PATH`, which
+  passes rustc's arguments through unchanged and only caches the result; it may be set as
+  `RUSTC_WRAPPER` or `RUSTC_WORKSPACE_WRAPPER`, or as `build.rustc-wrapper` or
+  `build.rustc-workspace-wrapper` in a config outside the repo. A path may name any script, so
+  it stays a finding.
   `toolchain-config` reports a `.clippy.toml`, a `.rustfmt.toml`, a `rust-toolchain` without
   extension and any nested `clippy.toml` or `rustfmt.toml`, which the tools would read instead of
   or on top of the shape's copies.

@@ -181,17 +181,31 @@ export const SHAPE_DENIED: readonly string[] = [
 ];
 
 /**
+ * Lints `-W help` lists as deny by default that the stable channel does
+ * not know: `-F` of one prints "unknown lint … is unstable" for every
+ * crate. The fixture test checks that clippy prints no such warning.
+ */
+const UNSTABLE: ReadonlySet<string> = new Set([
+  'rust.default_overrides_default_fields',
+  'rust.duplicate_tools',
+  'rust.ineffective_unstable_reexports',
+  'rust.test_unstable_lint',
+]);
+
+/**
  * What clippy runs with `-F` (forbid), at both lint levels: the lints
- * denied by default and the shape's denied lints. rustc then refuses any
+ * denied by default (the stable ones) and the shape's denied lints. rustc then refuses any
  * `allow`, `warn` or `expect` of them (E0453), however the attribute is
  * spelled or built (`r#allow`, a macro, `cfg_attr`, `include!`), and an
  * `allow` of a group that holds one of them too.
  */
 export const FORBIDDEN_LINTS: readonly string[] = [
-  ...[...DENY_BY_DEFAULT].map((name) =>
-    name.startsWith('rust.')
-      ? name.slice('rust.'.length)
-      : name.replace('.', '::'),
-  ),
+  ...[...DENY_BY_DEFAULT]
+    .filter((name) => !UNSTABLE.has(name))
+    .map((name) =>
+      name.startsWith('rust.')
+        ? name.slice('rust.'.length)
+        : name.replace('.', '::'),
+    ),
   ...SHAPE_DENIED,
 ];

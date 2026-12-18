@@ -14,14 +14,15 @@
  * - any other file must equal the shape's text;
  * - no file of the module's `strays` may exist beside them (a `.clippy.toml`
  *   that clippy reads instead of `clippy.toml`, a nested `rustfmt.toml`):
- *   the configuration is a closed set the shape owns.
+ *   the configuration is a closed set the shape owns;
+ * - every artifact of the project lies under the module's `artifactRoot`.
  */
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { configSection } from '../harness-config.ts';
 import { SHAPES_DIR } from '../harness-facts.ts';
 import { shapeDefinition, shapedProjects } from '../shape.ts';
-import type { ShapeName } from '../shape.ts';
+import type { ShapeName, ShapedProject } from '../shape.ts';
 import { render } from '../stubs.ts';
 import { toolchainById } from '../toolchains/index.ts';
 import type { Toolchain } from '../toolchains/toolchain.ts';
@@ -43,7 +44,10 @@ export async function checkToolchainConfig(root: string): Promise<RuleResult> {
   for (const project of projects) {
     const toolchain = toolchainById(shapeDefinition(project.shape).toolchain);
     if (toolchain === undefined) continue;
-    findings.push(...strayConfigs(project.path, toolchain, files));
+    findings.push(
+      ...strayConfigs(project.path, toolchain, files),
+      ...strayArtifacts(project, toolchain),
+    );
     for (const config of toolchain.configs) {
       const shaped = await shapeFile(project.shape, config, project.name);
       if (shaped === undefined) continue;
@@ -64,6 +68,26 @@ export async function checkToolchainConfig(root: string): Promise<RuleResult> {
     }
   }
   return { rule: RULE, findings, notices: [] };
+}
+
+/**
+ * The artifacts of a project that do not lie under the toolchain's
+ * `artifactRoot`: the artifact steps would check a file the build did not
+ * write.
+ */
+function strayArtifacts(
+  project: ShapedProject,
+  toolchain: Toolchain,
+): Finding[] {
+  const root = toolchain.artifactRoot;
+  if (root === undefined) return [];
+  return (project.artifacts ?? [])
+    .map((artifact) => artifact.path)
+    .filter((path) => !posix.normalize(path).startsWith(`${root}/`))
+    .map((path) => ({
+      file: 'harness.config.ts',
+      message: `the artifact ${path} of ${project.name} is not under ${root}/, where the ${toolchain.id} build writes; the budget, validate and interface steps would check another file`,
+    }));
 }
 
 /** The files of a project that match the toolchain's `strays` and are not one of its `configs`. */

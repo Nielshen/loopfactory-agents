@@ -21,18 +21,21 @@
  *   `source.*` and the keys the shape's copy sets (outside the repo also
  *   `OUTSIDE_KEYS`) is a finding (flags, an argfile, `[env]`, `[alias]`, a
  *   rustc or its wrapper, a runner), and so is any environment variable of
- *   `CONFIG_ENV` that is set; `sccache` as the rustc wrapper aside.
+ *   `CONFIG_ENV` that is set; `sccache` as the rustc wrapper aside;
+ * - findings: a build script the shape does not have, and a package the
+ *   root workspace does not hold (`cargo-workspace.ts`).
  *
  * Every finding fails at both lint levels: a lowered deny-by-default lint
  * would pass a `warn` repo, and any other lowered lint an agent's `error` run.
  */
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { isRecord } from '../check/shared.ts';
 import {
   DENY_BY_DEFAULT,
   GROUPS_WITH_DENY,
   LINT_GROUPS,
 } from './cargo-lints.ts';
+import { workspaceFindings } from './cargo-workspace.ts';
 import type { LooseningFinding, LooseningScan } from './toolchain.ts';
 
 const MANIFEST = 'Cargo.toml';
@@ -100,6 +103,7 @@ export const cargoLoosenings: LooseningScan = {
     );
     const notices: string[] = [];
     const findings: LooseningFinding[] = [];
+    const manifests = new Map<string, Record<string, unknown>>();
     for (const [path, text] of files) {
       if (path.endsWith('.rs'))
         notices.push(...attributes(path, text, shapeLints));
@@ -108,13 +112,21 @@ export const cargoLoosenings: LooseningScan = {
       else if (path === MANIFEST || path.endsWith(`/${MANIFEST}`)) {
         const manifest = parseToml(path, text, findings);
         if (manifest === undefined) continue;
+        manifests.set(path, manifest);
         notices.push(...macheteIgnores(path, manifest));
         findings.push(...packageLints(path, manifest));
         if (path === MANIFEST)
           findings.push(...loweredLints(manifest, shapeLints));
       }
     }
-    findings.push(...configEnv(env));
+    findings.push(
+      ...workspaceFindings(
+        manifests,
+        new Set(files.keys()),
+        new Set(shape.keys()),
+      ),
+      ...configEnv(env),
+    );
     return { notices, findings };
   },
 };
@@ -405,15 +417,11 @@ function configEnv(
 
 /**
  * A rustc wrapper that passes the arguments through unchanged: `sccache`
- * by name (found on `PATH`) or by an absolute path; a relative path such as
- * `./tools/sccache` may be any script.
+ * by its bare name, found on `PATH`. A path, relative or absolute, may name
+ * any script that only bears the name.
  */
 function passThrough(value: unknown): boolean {
-  return (
-    typeof value === 'string' &&
-    PASS_THROUGH_WRAPPERS.has(basename(value)) &&
-    (isAbsolute(value) || !value.includes('/'))
-  );
+  return typeof value === 'string' && PASS_THROUGH_WRAPPERS.has(value);
 }
 
 /**

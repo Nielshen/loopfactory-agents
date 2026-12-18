@@ -114,15 +114,33 @@ describe('the cargo toolchain', () => {
       `clippy:${WASM_TARGET}`,
     ]);
     for (const step of clippy)
-      expect(step.command.slice(-2)).toEqual(['-D', 'warnings']);
+      expect(
+        step.env?.CARGO_ENCODED_RUSTFLAGS?.split('\u001F').slice(-2),
+      ).toEqual(['-D', 'warnings']);
   });
 
-  test('at both levels clippy forbids every deny-by-default lint and the lints the shape denies, so the forbid set is in its key', () => {
+  test('every step that builds takes the whole workspace', () => {
+    const building = cargoSteps({ ...PROJECT, ci: true }).filter((step) =>
+      [
+        'clippy',
+        `clippy:${WASM_TARGET}`,
+        'nextest',
+        'doctest',
+        'rustdoc',
+        'llvm-cov',
+      ].includes(step.name),
+    );
+    expect(building).toHaveLength(6);
+    for (const step of building) expect(step.command).toContain('--workspace');
+  });
+
+  test('at both levels clippy forbids every stable deny-by-default lint and the lints the shape denies, through CARGO_ENCODED_RUSTFLAGS, which a build script cannot replace; the set is in the key', () => {
     for (const lint of ['error', 'warn'] as const)
       for (const step of cargoSteps({ ...PROJECT, lint }).filter((entry) =>
         entry.name.startsWith('clippy'),
       )) {
-        const args = step.command.slice(step.command.indexOf('--') + 1);
+        expect(step.command).not.toContain('--');
+        const args = step.env?.CARGO_ENCODED_RUSTFLAGS?.split('\u001F') ?? [];
         const forbidden = args.flatMap((arg, index) =>
           args[index - 1] === '-F' ? [arg] : [],
         );
@@ -131,7 +149,8 @@ describe('the cargo toolchain', () => {
         expect(forbidden).toContain('arithmetic_overflow');
         expect(forbidden).toContain('clippy::allow_attributes');
         expect(forbidden).not.toContain('unsafe_code');
-        expect(stepKey(step)).toContain('"clippy::eq_op"');
+        expect(forbidden).not.toContain('test_unstable_lint');
+        expect(stepKey(step)).toContain('clippy::eq_op');
       }
   });
 

@@ -95,7 +95,7 @@ describe('checkToolchainConfig', () => {
     await exec(['git', 'init', '-q'], { cwd: root });
     await writeFile(
       join(root, 'harness.config.ts'),
-      "export default { projects: [{ name: 'app', shape: 'rust-wasm', path: 'apps/app', stages: {} }] };\n",
+      "export default { projects: [{ name: 'app', shape: 'rust-wasm', path: 'apps/app', stages: {}, artifacts: [{ path: 'target/app.wasm', maxBytes: 10 }, { path: 'assets/app.wasm', maxBytes: 10 }] }] };\n",
     );
     const project = join(root, 'apps', 'app');
     await mkdir(join(project, '.config'), { recursive: true });
@@ -130,6 +130,11 @@ describe('checkToolchainConfig', () => {
       { file: 'apps/app/.clippy.toml', message: stray },
       { file: 'apps/app/crates/domain/rustfmt.toml', message: stray },
       { file: 'apps/app/rust-toolchain', message: stray },
+      {
+        file: 'harness.config.ts',
+        message:
+          'the artifact assets/app.wasm of app is not under target/, where the cargo build writes; the budget, validate and interface steps would check another file',
+      },
       {
         file: 'apps/app/clippy.toml',
         message:

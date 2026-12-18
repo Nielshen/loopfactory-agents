@@ -109,6 +109,13 @@ export interface Toolchain {
    * `CARGO_TARGET_DIR`, `build.target-dir`) must not leave the artifact
    * steps reading a stale file. Undefined when it cannot tell.
    */
+  /**
+   * The project-relative directory every artifact of `harness.config.ts`
+   * must lie under (cargo: `target`), so the artifact steps check what the
+   * build wrote and not a committed file; the `toolchain-config` rule
+   * reports any other.
+   */
+  readonly artifactRoot?: string;
   readonly buildDir?: (
     dir: string,
     env: Readonly<Record<string, string | undefined>>,

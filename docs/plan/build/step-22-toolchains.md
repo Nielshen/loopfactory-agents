@@ -45,13 +45,16 @@ checks in 1.7 s cold (empty `target/`), 0.8 s warm, of which `cargo deny` (never
   outside the product's marked lists; a product may be stricter; a file of the module's `strays`,
   such as `.clippy.toml` or a nested `rustfmt.toml`, is a finding). Lowering a lint by attribute
   is the compiler's to refuse: clippy runs with `-F` for every deny-by-default lint and every
-  lint the shape denies but `unsafe_code`, so any `allow`, `warn` or `expect` of them fails
-  (E0453), however it is spelled or built. The `loosened` rule lists every Rust `#[expect]`,
+  lint the shape denies but `unsafe_code`, through `CARGO_ENCODED_RUSTFLAGS`, so any `allow`,
+  `warn` or `expect` of them fails (E0453), however it is spelled or built, and a build script
+  cannot replace the flags. The steps that build take `--workspace`. The `loosened` rule lists every Rust `#[expect]`,
   `#[warn]` and `#[allow]` with its reason and what it weakens, as a list for review; its
   findings are what the compiler cannot see: a lint lowered in `Cargo.toml`'s `[lints]`, a cargo
   config key outside `source.*` and the shape's (outside the repo also outside the families that
-  cannot change a lint), and a set variable of the `RUSTFLAGS` family (`sccache` as the rustc
-  wrapper aside) (docs/guides/rust.md). The Rust toolchain configuration is a closed set the
+  cannot change a lint), a set variable of the `RUSTFLAGS` family (`sccache` as the rustc
+  wrapper aside), a build script the shape lacks, and a package outside the root workspace,
+  `default-members`, `exclude` or a second `[workspace]` (docs/guides/rust.md);
+  `toolchain-config` also reports an artifact outside `target/`. The Rust toolchain configuration is a closed set the
   shape owns; anything outside it is a finding, not a pattern to recognise.
 - **Tool pins** (*open*): each module's `tools` with their SHA-256 per platform, read from
   `LOOPFACTORY_TOOLS` or `PATH`; another version is a finding, as for `gitleaks`.
