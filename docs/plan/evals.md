@@ -55,11 +55,14 @@ it, run **before** the deletion on the base text and the current case, or a usag
 A **narrowing** reproduces no failure, so it needs no red record. Exactly two kinds count:
 `same-behaviour` (the body byte-identical, and the old frontmatter, repaired the way Claude Code
 repairs it by quoting values on a parse retry, the same object as the new one) and
-`owner-invoked` (only a line `disable-model-invocation: true` added, every other byte identical).
-The PR body names the skill or agent in a whole line `Narrowing: skill:<name>`, and every case
-tagged with it needs green records on the new text, each passing at least as many runs as the last
-green record on the base text, with as many runs; none may fall short. Everything else, a removed
-key, a changed description or an added sentence included, needs red and green as above
+`owner-invoked` (only a line `disable-model-invocation: true` added, every other byte identical,
+and the new frontmatter, parsed as written, the old object plus that key). A duplicate key, or a
+repair Claude Code may refuse (inline `#`, anchors, long or deep frontmatter), is no narrowing.
+The PR body names the skill or agent in a whole line `Narrowing: skill:<name>`, outside fenced
+code and HTML comments, and every case tagged with it needs green records on the new text, each
+passing at least as many runs as the last record of the base text on the same case (green, or
+red by its runs with the plugin), with as many runs; none may fall short. Everything else, a
+removed key, a changed description or an added sentence included, needs red and green as above
 (`src/check/narrowing.ts`).
 
 ```json
