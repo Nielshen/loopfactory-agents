@@ -164,6 +164,34 @@ export function restrictionOverrides(
   return overrides;
 }
 
+/**
+ * The overrides of a cast-free zone (spec 2.12): `typescript/consistent-type-assertions`
+ * with `assertionStyle: 'never'` in its files, back to the base setting in
+ * its exceptions and in test files.
+ */
+export function castFreeOverrides(
+  zone: CastFreeZone,
+  testFiles: readonly string[],
+): OxlintOverride[] {
+  const exempt = [
+    ...(zone.except ?? []),
+    ...testVariants(zone.files, testFiles),
+  ];
+  const never: DummyRuleMap = {
+    'typescript/consistent-type-assertions': [
+      'error',
+      { assertionStyle: 'never' },
+    ],
+  };
+  const asBase: DummyRuleMap = {
+    'typescript/consistent-type-assertions': 'error',
+  };
+  return [
+    { files: [...zone.files], rules: never },
+    ...(exempt.length > 0 ? [{ files: exempt, rules: asBase }] : []),
+  ];
+}
+
 /** The test files under directory globs: `src/ui/**` and `**\/*.test.ts` give `src/ui/**\/*.test.ts`. */
 export function testVariants(
   globs: readonly string[],
@@ -241,6 +269,12 @@ export interface LayerOptions {
 export interface Zone {
   readonly files: readonly string[];
   readonly restricted: readonly Restriction[];
+}
+
+/** Files where no type assertion may appear, and the files inside them that may still assert. */
+export interface CastFreeZone {
+  readonly files: readonly string[];
+  readonly except?: readonly string[];
 }
 
 export interface Restriction extends RestrictionScope {
