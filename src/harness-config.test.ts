@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_FILE_SIZE } from './check/file-size.ts';
 import { checkPrBody } from './check/pr-body.ts';
 import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
 import {
@@ -76,6 +77,7 @@ describe('harness config', () => {
       publicFixtures: [],
       check: DEFAULT_CHECK,
       copies: [],
+      fileSize: DEFAULT_FILE_SIZE,
     });
     const dir = await tempDir();
     await writeFile(
@@ -179,6 +181,18 @@ describe('harness config', () => {
       expect(() => parseHarnessConfig({ publicFixtures })).toThrow(
         'publicFixtures must be a list of globs',
       );
+  });
+
+  test('file size: Rust 600 by default, a whole number per known language', () => {
+    expect(parseHarnessConfig({}).fileSize).toEqual({ rust: 600 });
+    expect(parseHarnessConfig({ fileSize: { rust: 400 } }).fileSize).toEqual({
+      rust: 400,
+    });
+    expect(() => parseHarnessConfig({ fileSize: { go: 500 } })).toThrow(
+      'fileSize.go must be left out: the rule knows rust',
+    );
+    for (const fileSize of ['600', { rust: 0 }, { rust: 1.5 }, { rust: '600' }])
+      expect(() => parseHarnessConfig({ fileSize })).toThrow('fileSize');
   });
 
   test('a key of the wrong shape is an error', () => {

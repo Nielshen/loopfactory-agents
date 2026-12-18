@@ -46,6 +46,7 @@ import { checkCausedBy } from './check/caused-by.ts';
 import { checkContextBudget } from './check/context-budget.ts';
 import { checkCopies } from './check/copies.ts';
 import { checkDocs } from './check/docs.ts';
+import { checkFileSize } from './check/file-size.ts';
 import { checkFixedTests } from './check/fixed-tests.ts';
 import { checkFrozen } from './check/frozen.ts';
 import { checkKnip } from './check/knip.ts';
@@ -298,6 +299,9 @@ async function runRules(
     safely('pins', async () => checkPins(root)),
     safely('lessons', async () => checkLessons(root, config.check.lint, env)),
     safely('copies', async () => checkCopies(root, config.copies)),
+    safely('file-size', async () =>
+      checkFileSize(root, config.fileSize, config.check.lint, env),
+    ),
   ]);
 }
 
