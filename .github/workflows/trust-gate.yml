@@ -13,7 +13,9 @@
 #
 # Trust goes by numeric user ID, never by login (a login can be renamed and taken over).
 # TRUSTED: the JSON list of user IDs in both `contains(fromJSON('[]'), ...)` calls below;
-# empty by default. `edited` reruns the gate when the base branch changes.
+# empty by default. `edited` reruns the gate when the base branch changes; it has its own
+# concurrency lane, so it never cancels the run of a push for the same commit, nor the other
+# way round (the newest run decides the required check, and a cancelled one blocks the merge).
 name: trust-gate
 
 on:
@@ -24,7 +26,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: trust-gate-${{ github.event.pull_request.number }}
+  group: trust-gate-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && '-edited' || '' }}
   cancel-in-progress: true
 
 jobs:

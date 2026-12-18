@@ -262,4 +262,20 @@ describe('the CI runs on ready pull requests only', () => {
     expect(job('check').if).toBe(`\${{ !cancelled() && (${notDraft}) }}`);
     expect(job('check').needs).toEqual(['plan', 'rules', 'static', 'tests']);
   });
+
+  // The newest run of a commit decides its required check, so a push and an
+  // edit of the same commit must not cancel each other (PR #36: a cancelled
+  // newest run blocked the merge though an older run of it had passed).
+  test.each([
+    ['.github/workflows/ci.yml', 'ci'],
+    ['.github/workflows/trust-gate.yml', 'trust-gate'],
+    ['shapes/base/.github/workflows/check.yml', 'check'],
+  ])('%s runs an edit in its own concurrency lane', async (path, prefix) => {
+    const concurrency = (await workflow(path)).concurrency;
+    if (!isRecord(concurrency)) throw new Error(`${path}: no concurrency`);
+    expect(concurrency.group).toStartWith(`${prefix}-\${{ github.event.`);
+    expect(concurrency.group).toEndWith(
+      "${{ github.event.action == 'edited' && '-edited' || '' }}",
+    );
+  });
 });
