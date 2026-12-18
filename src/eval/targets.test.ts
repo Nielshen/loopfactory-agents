@@ -10,11 +10,14 @@ import {
   caseNames,
   hashCase,
   hashTargets,
+  isGuardFile,
   isHookFile,
   isPromptText,
   layoutOf,
   pluginLayout,
+  pluginNames,
   targetOf,
+  targetPlugins,
 } from './targets.ts';
 
 const made: string[] = [];
@@ -115,6 +118,77 @@ describe('pluginLayout', () => {
   });
 });
 
+describe('opt-in plugins of the marketplace', () => {
+  async function withOptIn(): Promise<string> {
+    const root = await repo();
+    await put(
+      root,
+      '.claude-plugin/marketplace.json',
+      JSON.stringify({
+        name: 'm',
+        plugins: [
+          { name: 'p', source: './' },
+          { name: 'startup', source: './plugins/startup' },
+          { name: 'remote', source: { source: 'github', repo: 'o/r' } },
+          { name: 'escape', source: './plugins/../../outside' },
+          { name: 'absolute', source: '/etc/plugin' },
+        ],
+      }),
+    );
+    await put(
+      root,
+      'plugins/startup/.claude-plugin/plugin.json',
+      '{"name":"p-startup","agents":["./team/"]}\n',
+    );
+    await put(root, 'plugins/startup/skills/offer/SKILL.md', 'offer\n');
+    await put(root, 'plugins/startup/agents/analyst.md', 'analyst\n');
+    await put(root, 'plugins/startup/team/lead.md', 'lead\n');
+    await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'startup');
+    return root;
+  }
+
+  test('their skills and agents are prompt text and targets of their own', async () => {
+    const root = await withOptIn();
+    const layout = await pluginLayout(root, WORKTREE);
+    expect(layout.pluginDirs).toEqual(['plugins/startup']);
+    expect(layout.skillDirs).toEqual(['skills', 'plugins/startup/skills']);
+    expect(targetOf('plugins/startup/skills/offer/SKILL.md', layout)).toBe(
+      'skill:offer',
+    );
+    expect(targetOf('plugins/startup/agents/analyst.md', layout)).toBe(
+      'agent:analyst',
+    );
+    expect(targetOf('plugins/startup/team/lead.md', layout)).toBe('agent:lead');
+    expect(targetOf('plugins/startup/README.md', layout)).toBeUndefined();
+    expect(isPromptText('plugins/startup/skills/notes.md', layout)).toBe(true);
+    expect(
+      isPromptText('plugins/startup/.claude-plugin/plugin.json', layout),
+    ).toBe(false);
+    const head = await git(root, 'rev-parse', 'HEAD~1');
+    expect((await pluginLayout(root, atCommit(head))).pluginDirs).toEqual([]);
+  });
+
+  test('a case loads an opt-in plugin only when one of its targets lives there', async () => {
+    const root = await withOptIn();
+    expect(
+      await targetPlugins(root, ['skill:offer', 'skill:tdd-loop'], WORKTREE),
+    ).toEqual(['plugins/startup']);
+    expect(await targetPlugins(root, ['skill:tdd-loop'], WORKTREE)).toEqual([]);
+    const before = await git(root, 'rev-parse', 'HEAD~1');
+    expect(
+      await targetPlugins(root, ['skill:offer'], atCommit(before)),
+    ).toEqual([]);
+  });
+
+  test('names every plugin: the manifest name, else the marketplace entry', async () => {
+    const root = await withOptIn();
+    expect(await pluginNames(root, WORKTREE)).toEqual(['p', 'p-startup']);
+    await put(root, 'plugins/startup/.claude-plugin/plugin.json', '{}\n');
+    expect(await pluginNames(root, WORKTREE)).toEqual(['p', 'startup']);
+  });
+});
+
 describe('hashTargets', () => {
   test('is equal at the commit and in an unchanged working tree', async () => {
     const root = await repo();
@@ -146,6 +220,17 @@ describe('hashTargets', () => {
     expect(await hashTargets(root, ['skill:tdd-loop'], WORKTREE)).toBe(skill);
     expect(isHookFile('hooks/report-cap.ts')).toBe(true);
     expect(isHookFile('src/hooks/x.ts')).toBe(false);
+  });
+
+  test('a tool guard stays in the agent hash, so its change stales records', async () => {
+    const root = await repo();
+    const agent = await hashTargets(root, ['agent:reviewer'], WORKTREE);
+    await put(root, 'hooks/guards/secret-guard.ts', 'guard\n');
+    expect(await hashTargets(root, ['agent:reviewer'], WORKTREE)).not.toBe(
+      agent,
+    );
+    expect(isGuardFile('hooks/guards/secret-guard.ts')).toBe(true);
+    expect(isGuardFile('hooks/report-cap.ts')).toBe(false);
   });
 
   test('lists the agent targets that exist', async () => {

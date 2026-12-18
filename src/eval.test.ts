@@ -231,4 +231,51 @@ describe('evalCommand records', () => {
       '.loopfactory/eval-failures/one/run.md',
     );
   });
+
+  test('`with` loads an opt-in plugin beside the root only for a case tagged with its skills', async () => {
+    const root = await stubRunnerRepo();
+    await put(
+      root,
+      '.claude-plugin/marketplace.json',
+      JSON.stringify({
+        name: 'demo',
+        plugins: [
+          { name: 'demo', source: './' },
+          { name: 'demo-startup', source: './plugins/startup' },
+        ],
+      }),
+    );
+    await put(
+      root,
+      'plugins/startup/.claude-plugin/plugin.json',
+      '{ "name": "demo-startup" }\n',
+    );
+    await put(root, 'plugins/startup/skills/offer/SKILL.md', 'offer\n');
+    await addCase(root, 'two', 'skill:offer');
+    // The stub records, for each plugin the `with` arm loads, whether its manifest was copied.
+    await put(
+      root,
+      'evals/lib/run.ts',
+      [
+        "import { existsSync } from 'node:fs';",
+        "const config = JSON.parse(await Bun.file(process.argv[2] ?? '').text());",
+        'const paths = config.providers[0].config.plugins.map((p) => p.path);',
+        "const plugins = paths.map((path) => !existsSync(`${path}/.claude-plugin/plugin.json`) ? 'no manifest' : path === paths[0] ? 'root' : path.slice(paths[0].length + 1));",
+        'await Bun.write(`../seen-${config.tests[0].description}.json`, JSON.stringify(plugins));',
+        "const pass = { arm: 'with', pass: true, failed: [] };",
+        "await Bun.write(process.argv[3] ?? '', JSON.stringify([pass, pass, pass]));",
+        '',
+      ].join('\n'),
+    );
+    await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'startup');
+    expect(await evalCommand(['green', 'one', 'two'], quiet, root, {})).toBe(0);
+    expect(await Bun.file(join(root, 'seen-one.json')).json()).toEqual([
+      'root',
+    ]);
+    expect(await Bun.file(join(root, 'seen-two.json')).json()).toEqual([
+      'root',
+      'plugins/startup',
+    ]);
+  });
 });

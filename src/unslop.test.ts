@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
-import { parseUnslopArgs, unslop } from './unslop.ts';
+import { parseUnslopArgs, unslop, useCounts } from './unslop.ts';
+import { count } from './usage/state.ts';
+import type { Counts } from './usage/state.ts';
 
 async function put(root: string, path: string, content: string): Promise<void> {
   await mkdir(dirname(join(root, path)), { recursive: true });
@@ -24,6 +26,26 @@ function correction(session: string, day: string): string {
     },
   });
 }
+
+describe('useCounts', () => {
+  test('counts the uses of every plugin of the marketplace, and nothing else', () => {
+    const counts: Counts = new Map();
+    count(counts, '2026-12-10', 'app', 'skill', 'loopfactory:plan');
+    count(counts, '2026-12-10', 'app', 'skill', 'loopfactory-startup:offer');
+    count(counts, '2026-12-11', 'app', 'agent', 'loopfactory-startup:analyst');
+    count(counts, '2026-12-11', 'app', 'skill', 'other:plan');
+    count(counts, '2026-11-01', 'app', 'skill', 'loopfactory:plan');
+    const { uses } = useCounts(counts, '2026-12-01', [
+      'loopfactory',
+      'loopfactory-startup',
+    ]);
+    expect(Object.fromEntries(uses)).toEqual({
+      'skill:plan': 1,
+      'skill:offer': 1,
+      'agent:analyst': 1,
+    });
+  });
+});
 
 describe('parseUnslopArgs', () => {
   test('reads the window, the repo, the projects and the model', () => {

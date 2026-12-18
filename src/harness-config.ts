@@ -1,7 +1,7 @@
 /**
  * The parts of a repo's `harness.config.ts` that the stack, handoff and
  * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
- * `trustedAccounts` and `private`.
+ * `trustedAccounts`, `private` and `check`.
  * The file's default export is a plain object; a missing file or key gives
  * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
  * in `defineConfig`; this reader takes the same object.
@@ -51,8 +51,54 @@ export function parseHarnessConfig(value: unknown): HarnessConfig {
     sweepDisposable: parseSweep(config.sweep),
     trustedAccounts: parseTrusted(config.trustedAccounts),
     allowInternalRanges: parsePrivate(config.private, config.product),
+    check: parseCheck(config.check),
   };
 }
+
+const MAX_TEST_SHARDS = 16;
+
+/** `check`: how CI splits the tests, whether they run in parallel, and the test inputs. */
+function parseCheck(value: unknown): CheckConfig {
+  if (value === undefined) return DEFAULT_CHECK;
+  if (!isRecord(value)) throw configError('check', 'an object');
+  const shards = value.testShards ?? DEFAULT_CHECK.testShards;
+  if (
+    typeof shards !== 'number' ||
+    !Number.isInteger(shards) ||
+    shards < 1 ||
+    shards > MAX_TEST_SHARDS
+  )
+    throw configError(
+      'check.testShards',
+      `a whole number from 1 to ${MAX_TEST_SHARDS}`,
+    );
+  const parallel = value.parallelTests ?? DEFAULT_CHECK.parallelTests;
+  if (typeof parallel !== 'boolean')
+    throw configError('check.parallelTests', 'true or false');
+  const inputs = value.testInputs ?? [];
+  if (!Array.isArray(inputs)) throw configError('check.testInputs', 'a list');
+  const testInputs = inputs.map((entry: unknown, index) => {
+    const where = `check.testInputs[${index}]`;
+    if (
+      !isRecord(entry) ||
+      !isStringList(entry.tests) ||
+      !isStringList(entry.paths) ||
+      entry.tests.length === 0
+    )
+      throw configError(
+        where,
+        'an object with `tests` and `paths` (lists of globs)',
+      );
+    return { tests: entry.tests, paths: entry.paths };
+  });
+  return { testShards: shards, parallelTests: parallel, testInputs };
+}
+
+export const DEFAULT_CHECK: CheckConfig = {
+  testShards: 1,
+  parallelTests: true,
+  testInputs: [],
+};
 
 /** `private.allowInternalRanges`; default on for a product whose data boundary is `internal`. */
 function parsePrivate(value: unknown, product: unknown): boolean {
@@ -172,6 +218,30 @@ export interface HarnessConfig {
    * pass (`private.allowInternalRanges`; default on for `dataBoundary: 'internal'`).
    */
   readonly allowInternalRanges: boolean;
+  readonly check: CheckConfig;
+}
+
+/** The `check` section (`src/check.ts`). */
+export interface CheckConfig {
+  /** CI test jobs, each running `check --only tests --shard <i>/<n>` (`check --ci-plan`). */
+  readonly testShards: number;
+  /** Test files run side by side (`bun test --parallel`); off for a suite whose files share state. */
+  readonly parallelTests: boolean;
+  /**
+   * Test groups `check --skip-unaffected` may skip: the files matching
+   * `tests` run only when a changed file matches `paths` or `tests`, a module
+   * they import changed, or a root config file changed. List every file such
+   * a test reads by path (a script, a YAML file, a doc): imports count on
+   * their own.
+   */
+  readonly testInputs: readonly TestInputs[];
+}
+
+export interface TestInputs {
+  /** Globs of test files, repo-relative. */
+  readonly tests: readonly string[];
+  /** Globs of the files they read by path, repo-relative. */
+  readonly paths: readonly string[];
 }
 
 export interface ProjectConfig {

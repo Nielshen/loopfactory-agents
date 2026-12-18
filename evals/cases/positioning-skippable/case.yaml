@@ -1,0 +1,5 @@
+name: positioning-skippable
+tags: [skill:positioning, skill:grill-me, lesson:question-wall]
+max_turns: 10
+allowed_tools: [Read, Glob, Grep, Edit, Write, Skill]
+timeout_seconds: 300

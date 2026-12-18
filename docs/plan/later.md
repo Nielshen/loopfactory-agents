@@ -35,7 +35,7 @@ title: "Later, not now"
   `SubagentStop` ([step 6](build/step-06-agents.md), the
   [ADR 0005 amendment](../decisions/0005-enforcement-check-and-rulesets.md#amendment-2026-12-04-one-plugin-hook-the-report-cap)).
 
-Dropped: an own benchmark, per-tool agent sync, local hooks except the secret scan and the report cap, every money
+Dropped: an own benchmark, per-tool agent sync, local hooks except the secret scan, the report cap and the secret guard, every money
 cap, an MCP server of the harness, one monorepo for all apps, a rule that forces a fixed local
 alias for chosen imports.
 

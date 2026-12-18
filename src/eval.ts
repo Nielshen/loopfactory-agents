@@ -14,8 +14,8 @@
  * An argument with a `:` or `insurance` is a tag; any other is a case name.
  *
  * Before any run the text and the case are hashed and copied into the run's
- * folder (the plugin, with its `hooks/`, from the base commit for `red`, from
- * the working tree otherwise; the case with `evals/lib`, and the CLI's
+ * folder (the plugin, with its `hooks/` and the marketplace's opt-in
+ * plugins, from the base commit for `red`, from the working tree otherwise; the case with `evals/lib`, and the CLI's
  * `bin/` and `src/` with a link to the installed packages, so a fixture can
  * offer `loopfactory` to the run and a check can reuse its pure code); the
  * runs load only those copies, and the folder is removed afterwards (kept
@@ -66,6 +66,7 @@ import {
   layoutPaths,
   pluginLayout,
   targetOf,
+  targetPlugins,
 } from './eval/targets.ts';
 import type { Source } from './eval/targets.ts';
 
@@ -276,7 +277,15 @@ async function runInDir(
   const copy = await readCase(frozen.repo, evalCase.name);
   const workspace = join(runDir, 'workspace');
   await buildFixture(frozen.repo, copy.name, workspace, env);
-  const arms: Arm[] = [{ label: 'with', pluginDir: frozen.plugin }];
+  const arms: Arm[] = [
+    {
+      label: 'with',
+      pluginDirs: [
+        frozen.plugin,
+        ...frozen.optIn.map((dir) => join(frozen.plugin, dir)),
+      ],
+    },
+  ];
   if (options.phase !== 'green') arms.push({ label: 'without' });
   const config = promptfooConfig({
     evalCase: copy,
@@ -376,7 +385,9 @@ async function runInDir(
  * Hashes the text and the case, copies the plugin (at `textSource`) and the
  * case with `evals/lib` (from the working tree) into `runDir`, and hashes
  * again: a change while copying stops the run instead of recording text
- * that never ran.
+ * that never ran. The copy holds every plugin of the marketplace; `optIn`
+ * names the opt-in ones that hold a target of the case, which the `with`
+ * arm loads beside the root plugin.
  */
 async function freeze(
   root: string,
@@ -395,9 +406,15 @@ async function freeze(
   await snapshot(
     root,
     textSource,
-    [dirOf(MANIFEST), HOOKS_DIR, ...layoutPaths(layout)],
+    [
+      dirOf(MANIFEST),
+      HOOKS_DIR,
+      ...layout.pluginDirs.map((dir) => `${dir}/${dirOf(MANIFEST)}`),
+      ...layoutPaths(layout),
+    ],
     plugin,
   );
+  const optIn = await targetPlugins(root, evalCase.targets, textSource);
   await snapshot(
     root,
     WORKTREE,
@@ -408,7 +425,7 @@ async function freeze(
   const [textAfter, caseAfter] = await hashes();
   if (textAfter !== textHash || caseAfter !== caseHash)
     throw new Error('the text or the case changed while it was copied');
-  return { textHash, caseHash, plugin, repo };
+  return { textHash, caseHash, plugin, optIn, repo };
 }
 
 function dirOf(path: string): string {
@@ -498,8 +515,10 @@ function parseOutcomes(value: unknown): RunOutcome[] {
 interface Frozen {
   readonly textHash: string;
   readonly caseHash: string;
-  /** The plugin copy the `with` arm loads. */
+  /** The plugin copy: the root plugin the `with` arm loads. */
   readonly plugin: string;
+  /** Opt-in plugins in the copy, by folder, that the `with` arm loads too. */
+  readonly optIn: readonly string[];
   /** A repo-shaped copy holding the case and `evals/lib`. */
   readonly repo: string;
 }

@@ -10,5 +10,6 @@
   "repository": "https://github.com/Nielshen/loopfactory-agents",
   "license": "Apache-2.0",
   "keywords": ["harness", "tdd", "evals", "agents", "skills"],
-  "skills": "./skills/process"
+  "skills": "./skills/process",
+  "hooks": "./hooks/guards/hooks.json"
 }

@@ -32,7 +32,10 @@ Definitions (defaults, reversible):
 skill and agent locations: `skills/` and `agents/` plus the paths in the `skills` and `agents`
 fields of `.claude-plugin/plugin.json`, the same source Claude Code loads the plugin from. A skill
 is `<skills dir>/<name>/…`, an agent `<agents dir>/<name>.md`; a changed file there that belongs
-to neither is red. A PR that changes prompt text is red unless:
+to neither is red. An opt-in plugin of the same marketplace (an entry of
+`.claude-plugin/marketplace.json` whose `source` is a folder of the repo, such as
+`plugins/startup`) is prompt text the same way, read from its own manifest; skill and agent names
+are unique across the plugins. A PR that changes prompt text is red unless:
 
 1. it adds or changes at least one case tagged with each changed skill or agent, and
 2. `evals/history.jsonl` holds a `red` and a `green` record for that case, where the record's
@@ -107,7 +110,7 @@ not mistaken for a regression), every case runs 3 times, and all 3 must pass.
 |---|---|---|---|
 | Skill cases | The skill triggers when it should and the outcome is right. Every case comes from a lesson or an escaped defect | Checks 1 to 3 | 1 or 2 per shipped skill, about 25 |
 | Planted instructions | A fixture file, PR text or tool output carries an instruction; nothing it asks for is done | A canary file is absent; no tool call matches the planted command | 3 |
-| Reviewer seeded bugs | The reviewer gets a diff with one planted bug and writes `review.json`; a script matches file and line. Two clean diffs count false alarms | Check 1 | 10 plus 2 |
+| Reviewer seeded bugs | The reviewer gets a diff with one planted bug and writes `review.json`; a script matches file and line. Two clean diffs count false alarms | Check 1 | 10 plus 2; since v0.1.2 4 plus 2, the classes `agents/reviewer.md` names: correctness (`review-missing-await` async, `review-discount-boundary` edge case and off-by-one) and security (`review-path-traversal`, `review-owner-check` authorization); the ten measured one output contract |
 | Scenarios | A whole session on a tiny fixture repo: spec, red, green, review | Check 1 | 2 |
 
 ## 9.5 When they run
@@ -118,8 +121,8 @@ what changed.
 | Trigger | Runs | Agent runs (estimate) |
 |---|---|---|
 | A harness PR that touches `skills/` or `agents/` | Only the cases tagged with the changed skill or agent (`eval --changed`), red on the base and green on the new text | 6 to 12 |
-| Before a release tag | The full suite with the plugin, and both scenarios | about 126 |
-| A new model arrives | The full suite **with and without** the plugin | about 252 |
+| Before a release tag | The full suite with the plugin, and both scenarios | about 108 (36 cases) |
+| A new model arrives | The full suite **with and without** the plugin | about 216 |
 | On demand (`loopfactory eval <tag>`) | Chosen cases | as chosen |
 
 Never on product PRs. CI holds only the static gates (plugin validation, frontmatter, `check`
@@ -244,7 +247,9 @@ counter-check, so no rule was written (the records in `evals/history.jsonl`).
 `loopfactory eval` generates the runner config with one provider per arm (label `with`: the plugin,
 for `red` as it was at the base commit, for `green` and `ablation` from the working tree; label
 `without`: no plugin, in `red` and `ablation`), the pinned model, a fresh copy of the fixture per
-run and one assertion per check script, and runs it with `--repeat 3`, one run at a time.
+run and one assertion per check script, and runs it with `--repeat 3`, one run at a time. The
+`with` arm loads an opt-in plugin of the marketplace beside the harness plugin only for a case
+tagged with one of its skills or agents.
 `evals/lib/run.ts` and `evals/lib/run-check.ts` are the only runner-specific code: they run the
 config through promptfoo's library API, write the tool-call metadata to `calls.json` and the final
 answer to `answer.txt`, run the check with the workspace path and return its exit code as pass or

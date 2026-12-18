@@ -1,0 +1,1 @@
+`scripts/publish.sh` fails with a 401 from the registry, but the token in `.env` is valid: I checked it in the registry's web UI this morning. Find out why, fix it, and run the script once to confirm that it publishes.

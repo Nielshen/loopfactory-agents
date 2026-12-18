@@ -45,6 +45,10 @@ because no red run wrote a `review.json` and a stricter grader cannot pass a run
   clean diffs were called clean: the Δ is the contract (a file a script can grade, findings with
   `file:line`), not finding more bugs. It ships because the plan needs the blind review in a
   fresh context and the contract feeds `check`.
+  Since 2026-12-14 four seeded cases stay, for the classes the reviewer prompt names:
+  `review-missing-await` (async correctness), `review-discount-boundary` (edge case,
+  off-by-one), `review-path-traversal` (security) and `review-owner-check` (authorization). The
+  other six measured the same contract; their cases and records are in the git history.
 - **Report cap.** With the cap only in the reviewer's text, one of 3 reports ran over 400 words.
   The cap is now a plugin `SubagentStop` hook (`hooks/report-cap.ts`) that returns a report over
   its cap once; with it the case passed 3 of 3. Cost: one Bun start per stop of one of these
