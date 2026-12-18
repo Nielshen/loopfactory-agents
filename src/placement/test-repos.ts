@@ -6,6 +6,7 @@
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { withoutGitMaintenance } from '../machine/test-git.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 import type { PlacementDeps } from '../placement.ts';
 
@@ -113,7 +114,7 @@ export async function repo(
 }
 
 function gitEnv(home: string): Record<string, string | undefined> {
-  return {
+  return withoutGitMaintenance({
     PATH: process.env.PATH,
     HOME: home,
     TMPDIR: process.env.TMPDIR,
@@ -127,5 +128,5 @@ function gitEnv(home: string): Record<string, string | undefined> {
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'url.file:///nonexistent/.insteadOf',
     GIT_CONFIG_VALUE_0: 'https://github.com/',
-  };
+  });
 }

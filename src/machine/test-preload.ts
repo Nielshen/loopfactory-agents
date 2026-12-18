@@ -8,20 +8,24 @@
  * and its owner process is gone (`sweepRunRoots`).
  *
  * It also marks the run as a test (`Symbol.for('loopfactory.under-test')`
- * on `globalThis`), so the kit template fetch stays offline.
+ * on `globalThis`), so the kit template fetch stays offline, and turns off
+ * git's automatic maintenance for the processes the tests start
+ * (`./test-git.ts`).
  *
  * Under `bun test --parallel` Bun evaluates the preload once per test file:
  * root, hooks and the leftover check are then per file.
  */
 import { afterAll, afterEach, beforeEach } from 'bun:test';
-import { readdirSync, rmSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { HARNESS_TEMP_PREFIXES } from './temp-prefixes.ts';
+import { withoutGitMaintenance } from './test-git.ts';
 import {
   enterTest,
   leaveRun,
   leaveTest,
   makeRunRoot,
+  removeTreeSync,
   sweepRunRoots,
 } from './test-temp.ts';
 
@@ -33,14 +37,23 @@ const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
 Object.assign(globalThis, { [Symbol.for('loopfactory.under-test')]: true });
 sweepRunRoots(tmpdir());
 const root = makeRunRoot(tmpdir());
-const removeRoot = (): void => rmSync(root, { recursive: true, force: true });
+const removeRoot = (): void => removeTreeSync(root);
+/** At exit or on a signal: a root that stays is swept by a later run. */
+const tryRemoveRoot = (): void => {
+  try {
+    removeRoot();
+  } catch {
+    // sweepRunRoots removes it once its owner is gone
+  }
+};
 process.env.TMPDIR = root;
+Object.assign(process.env, withoutGitMaintenance(process.env));
 inheritEnv();
 const onSignal = (signal: NodeJS.Signals): void => {
-  removeRoot();
+  tryRemoveRoot();
   process.exit(SIGNAL_EXIT[signal as keyof typeof SIGNAL_EXIT]);
 };
-process.once('exit', removeRoot);
+process.once('exit', tryRemoveRoot);
 for (const signal of Object.keys(SIGNAL_EXIT)) process.once(signal, onSignal);
 
 beforeEach(enterTest);
@@ -50,13 +63,15 @@ afterAll(async () => {
   const left = readdirSync(root).filter((name) =>
     HARNESS_TEMP_PREFIXES.some((prefix) => name.startsWith(prefix)),
   );
-  removeRoot();
-  process.off('exit', removeRoot);
+  process.off('exit', tryRemoveRoot);
   for (const signal of Object.keys(SIGNAL_EXIT)) process.off(signal, onSignal);
-  if (left.length > 0)
+  if (left.length > 0) {
+    tryRemoveRoot();
     throw new Error(
       `tests left ${left.length} temp entries behind: ${left.sort().join(', ')}. Make dirs with testTempDir (src/machine/test-temp.ts), which removes them.`,
     );
+  }
+  removeRoot();
 });
 
 /**

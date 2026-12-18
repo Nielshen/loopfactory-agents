@@ -7,6 +7,8 @@ import { exec } from '../check/shared.ts';
 import {
   OWNER_FILE,
   makeRunRoot,
+  removeTree,
+  removeTreeSync,
   sweepRunRoots,
   testTempDir,
 } from './test-temp.ts';
@@ -48,6 +50,33 @@ test(
   },
   SLOW,
 );
+
+test(
+  'a test that ends while its dir still loses entries leaves nothing behind',
+  async () => {
+    // Bun's rm stops early when an entry vanishes as it walks; git's detached
+    // maintenance deletes its lock in a fresh repo just so (#39 flaked on it).
+    const result = await exec(
+      [process.execPath, 'test', './src/machine/fixtures/temp-vanish.ts'],
+      { cwd: REPO, timeoutMs: SLOW },
+    );
+    const output = `${result.stdout}${result.stderr}`;
+    expect(output).not.toContain('temp entries behind');
+    expect(output).not.toContain('still there');
+    expect(result.code).toBe(0);
+  },
+  SLOW,
+);
+
+test('removeTree removes a tree and is done with a missing path', async () => {
+  const dir = await testTempDir('temp-remove-');
+  await mkdir(join(dir, 'a', 'b'), { recursive: true });
+  await writeFile(join(dir, 'a', 'b', 'c'), '');
+  await removeTree(dir);
+  expect(existsSync(dir)).toBe(false);
+  await removeTree(dir);
+  removeTreeSync(dir);
+});
 
 test(
   'an interrupted run removes its root',
