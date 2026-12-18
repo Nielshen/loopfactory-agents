@@ -1,13 +1,15 @@
 /**
  * The parts of a repo's `harness.config.ts` that the stack, handoff and
  * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
- * `trustedAccounts`, `private` and `check`.
+ * `trustedAccounts`, `private`, `check` and `copies`.
  * The file's default export is a plain object; a missing file or key gives
  * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
  * in `defineConfig`; this reader takes the same object.
  */
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isGlob } from './check/copies.ts';
+import type { CopyPair } from './check/copies.ts';
 import { isRecord } from './check/shared.ts';
 import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
 import type { BodyRules } from './handoff/body-check.ts';
@@ -54,6 +56,7 @@ export function parseHarnessConfig(value: unknown): HarnessConfig {
     trustedAccounts: parseTrusted(config.trustedAccounts),
     allowInternalRanges: parsePrivate(config.private, config.product),
     check,
+    copies: parseCopies(config.copies),
   };
 }
 
@@ -116,6 +119,47 @@ function parsePrivate(value: unknown, product: unknown): boolean {
   if (typeof allow !== 'boolean')
     throw configError('private.allowInternalRanges', 'true or false');
   return allow;
+}
+
+/** `copies`: the pairs of the `copies` rule (`src/check/copies.ts`). */
+function parseCopies(value: unknown): readonly CopyPair[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw configError('copies', 'a list');
+  return value.map((entry: unknown, index) => {
+    const where = `copies[${index}]`;
+    if (
+      !isRecord(entry) ||
+      !isRepoPath(entry.source) ||
+      !isRepoPath(entry.copy) ||
+      entry.source === entry.copy
+    )
+      throw configError(
+        where,
+        'an object with a `source` and another `copy` (repo-relative paths or globs)',
+      );
+    if (isGlob(entry.source) !== isGlob(entry.copy))
+      throw configError(
+        where,
+        'a glob in both `source` and `copy`, or in neither',
+      );
+    const regions = entry.regions ?? false;
+    if (typeof regions !== 'boolean')
+      throw configError(`${where}.regions`, 'true or false');
+    return { source: entry.source, copy: entry.copy, regions };
+  });
+}
+
+/** A repo-relative path: not empty, not absolute, no `..` or `.` segment. */
+function isRepoPath(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value !== '' &&
+    !value.startsWith('/') &&
+    !value.includes('\\') &&
+    value
+      .split('/')
+      .every((segment) => segment !== '' && segment !== '..' && segment !== '.')
+  );
 }
 
 function parseBodyRules(value: unknown): BodyRules {
@@ -225,6 +269,8 @@ export interface HarnessConfig {
    */
   readonly allowInternalRanges: boolean;
   readonly check: CheckConfig;
+  /** Files kept as copies of others, and where they may differ (`src/check/copies.ts`). */
+  readonly copies: readonly CopyPair[];
 }
 
 /** The `check` section (`src/check.ts`). */

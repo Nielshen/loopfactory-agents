@@ -73,6 +73,7 @@ describe('harness config', () => {
       trustedAccounts: [],
       allowInternalRanges: false,
       check: DEFAULT_CHECK,
+      copies: [],
     });
     const dir = await tempDir();
     await writeFile(
@@ -122,6 +123,30 @@ describe('harness config', () => {
     expect(() =>
       parseHarnessConfig({ private: { allowInternalRanges: 'yes' } }),
     ).toThrow('private.allowInternalRanges must be true or false');
+  });
+
+  test('copies takes paths or globs on both sides, regions off by default', () => {
+    expect(
+      parseHarnessConfig({
+        copies: [
+          { source: 'a/kit/**', copy: 'b/kit/**' },
+          { source: 'a/x.ts', copy: 'b/x.ts', regions: true },
+        ],
+      }).copies,
+    ).toEqual([
+      { source: 'a/kit/**', copy: 'b/kit/**', regions: false },
+      { source: 'a/x.ts', copy: 'b/x.ts', regions: true },
+    ]);
+    for (const copies of [
+      'a',
+      [{ source: 'a' }],
+      [{ source: 'a', copy: 'a' }],
+      [{ source: '/abs', copy: 'b' }],
+      [{ source: '../a', copy: 'b' }],
+      [{ source: 'a/**', copy: 'b' }],
+      [{ source: 'a', copy: 'b', regions: 'yes' }],
+    ])
+      expect(() => parseHarnessConfig({ copies })).toThrow('copies');
   });
 
   test('a key of the wrong shape is an error', () => {
