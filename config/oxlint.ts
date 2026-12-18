@@ -29,11 +29,13 @@ import type {
 } from 'oxlint';
 import { PLUGIN_PATH } from '../src/lint-rules/plugin-path.ts';
 import {
+  castFreeOverrides,
   looseningOverrides,
   restrictedImportsRule,
   restrictionOverrides,
 } from './oxlint-helpers.ts';
 import type {
+  CastFreeZone,
   LayerOptions,
   Loosening,
   Restriction,
@@ -88,8 +90,39 @@ export function lintConfig(options: LintOptions = {}): OxlintConfig {
   };
 }
 
+/**
+ * Preset `web` (spec 2.12): a complete root config for a browser project,
+ * such as a wasm app's `web/`. It is `lintConfig` plus React and `jsx-a11y`,
+ * the DOM sinks, the `in` ban, the stricter type-aware picks and the
+ * complexity caps. A web project's whole `oxlint.config.ts`:
+ *
+ *   import { layers, web } from '@nielshen/loopfactory/oxlint';
+ *
+ *   export default web({
+ *     importStyle: 'absolute',
+ *     layers: layers({ ui: ['features', 'app'], common: ['ui', 'api'] }),
+ *   });
+ */
+export function web(options: WebOptions = {}): OxlintConfig {
+  const syntax = [NO_IN_OPERATOR, ...(options.restrictedSyntax ?? [])];
+  return {
+    extends: [
+      compose({ ...options, restrictedSyntax: syntax }, webAdditions(options)),
+    ],
+    ignorePatterns: [...IGNORE_PATTERNS, ...(options.ignore ?? [])],
+  };
+}
+
 /** The base config every repo extends, through `lintConfig`. */
 export function base(options: BaseOptions = {}): OxlintConfig {
+  return compose(options, { rules: {}, overrides: [] });
+}
+
+/**
+ * `base()` with a preset's rules and overrides: they come after the base
+ * entries and before the loosenings, so `loosen()` reaches a preset rule too.
+ */
+function compose(options: BaseOptions, preset: Additions): OxlintConfig {
   const restricted = options.restricted ?? [];
   const loosened = options.loosened ?? [];
   const syntax = options.restrictedSyntax ?? [];
@@ -137,6 +170,7 @@ export function base(options: BaseOptions = {}): OxlintConfig {
       ...(syntax.length > 0
         ? { 'loopfactory/restricted-syntax': ['error', syntax] }
         : {}),
+      ...preset.rules,
       ...Object.fromEntries(
         loosened
           .filter((loosening) => loosening.files === undefined)
@@ -147,6 +181,8 @@ export function base(options: BaseOptions = {}): OxlintConfig {
       { files: CONFIG_FILES, rules: { 'import/no-default-export': 'off' } },
       tests(TEST_FILES, syntax),
       ...restrictionOverrides(restricted, options.zones ?? [], TEST_FILES),
+      ...preset.overrides,
+      ...preset.overrides.flatMap((override) => reloosened(override, loosened)),
       ...looseningOverrides(loosened),
     ],
   };
@@ -169,6 +205,34 @@ function optionalRules(options: BaseOptions): DummyRuleMap {
     rules['loopfactory/type-tests-last'] = ['error', marker];
   }
   return rules;
+}
+
+/**
+ * A loosening without files of a rule that a preset override sets, repeated
+ * on that override's files: the override would set the rule again. It names
+ * the override's plugins, since Oxlint ignores a plugin rule in an override
+ * that does not name the plugin. An override that switches the rule off
+ * (the test-file exemption of `max-lines-per-function`) keeps it off.
+ */
+function reloosened(
+  override: OxlintOverride,
+  loosened: readonly Loosening[],
+): OxlintOverride[] {
+  const set: Record<string, DummyRule | undefined> = override.rules ?? {};
+  const rules: Record<string, DummyRule> = {};
+  for (const { rule, setting, files } of loosened)
+    if (files === undefined && sets(set[rule])) rules[rule] = setting;
+  if (Object.keys(rules).length === 0) return [];
+  const plugins =
+    override.plugins === undefined ? {} : { plugins: override.plugins };
+  return [{ files: override.files, ...plugins, rules }];
+}
+
+/** Whether an override's setting switches a rule on: present and not `off`. */
+function sets(setting: DummyRule | undefined): boolean {
+  if (setting === undefined) return false;
+  const level = Array.isArray(setting) ? setting[0] : setting;
+  return level !== 'off' && level !== 0;
 }
 
 /**
@@ -241,29 +305,194 @@ const DISABLED_TESTS: readonly SyntaxRestriction[] = [
   },
 ];
 
-/** Preset `react` (spec 2.11), opt-in: a product adds it to its overrides. */
+/** Preset `react` (spec 2.11), opt-in: a product adds it to its overrides. `web()` includes it. */
 export function react(
   files: readonly string[] = ['**/*.tsx', '**/*.jsx'],
 ): OxlintOverride {
+  return { files: [...files], plugins: ['react'], rules: { ...REACT_RULES } };
+}
+
+/**
+ * `in` finds inherited keys too, so `'constructor' in parsed` is true for
+ * every object, and a parsed JSON object can carry an own `__proto__` (spec
+ * 2.12). A private brand check (`#field in value`) stays allowed. On in
+ * `web()`; any repo can add it to `restrictedSyntax`.
+ */
+export const NO_IN_OPERATOR: SyntaxRestriction = {
+  selector: 'BinaryExpression[operator="in"][left.type!="PrivateIdentifier"]',
+  message:
+    'No `in` on data: it also finds inherited keys such as constructor and __proto__. Look a key up with Object.hasOwn(value, key), a Set or a Map; narrow a union by a discriminant field or a type guard helper.',
+};
+
+/**
+ * The rules a `warn` lowering must leave at `error` (spec 2.12): imports
+ * across a boundary, banned syntax and the DOM injection sinks. A loosened
+ * style rule may warn; these never do.
+ */
+export const BOUNDARY_RULES: readonly string[] = [
+  'no-restricted-imports',
+  'loopfactory/layer-imports',
+  'loopfactory/restricted-syntax',
+  'no-restricted-properties',
+  'typescript/consistent-type-assertions',
+  'no-implied-eval',
+  'unicorn/no-document-cookie',
+  'react/no-danger',
+  'react/jsx-no-script-url',
+];
+
+/** The rules and overrides `web()` adds to the base. */
+function webAdditions(options: WebOptions): Additions {
   return {
-    files: [...files],
-    plugins: ['react'],
-    rules: {
-      'react/function-component-definition': [
-        'error',
-        { namedComponents: 'function-declaration' },
-      ],
-      'react/rules-of-hooks': 'error',
-      'react/no-danger': 'error',
-      'react/jsx-no-script-url': 'error',
-      'react/jsx-no-target-blank': 'error',
-      'react/no-unstable-nested-components': 'error',
-      'react/self-closing-comp': 'error',
-      'react/no-unknown-property': 'error',
-      'react/prefer-function-component': 'error',
-    },
+    rules: { ...WEB_RULES, ...WEB_TYPE_RULES, ...COMPLEXITY_RULES },
+    overrides: [
+      {
+        files: [...(options.files ?? WEB_FILES)],
+        plugins: ['react', 'jsx-a11y'],
+        rules: { ...REACT_RULES, ...REACT_WEB_RULES, ...A11Y_RULES },
+      },
+      { files: [...TEST_FILES], rules: { 'max-lines-per-function': 'off' } },
+      ...castFreeOverrides(options.castFree ?? CAST_FREE, TEST_FILES),
+    ],
   };
 }
+
+/** The files of a web project that get the React and `jsx-a11y` rules: hooks live in `.ts` files too. */
+const WEB_FILES = ['**/*.ts', '**/*.tsx'];
+
+/** The default cast-free zone: the API layer of the web layer map, except its guards. */
+const CAST_FREE: CastFreeZone = {
+  files: ['src/api/**'],
+  except: ['src/api/guards.ts', 'src/api/gen/**'],
+};
+
+/** `window` exists only in a browser; `globalThis` everywhere. */
+const NO_WINDOW = {
+  name: 'window',
+  message: 'Use globalThis, so the code runs in Bun and in tests too.',
+};
+
+/** Spec 2.12: stray logging and the DOM injection sinks. */
+const WEB_RULES: DummyRuleMap = {
+  'no-console': 'error',
+  'no-restricted-globals': [
+    'error',
+    NO_WINDOW,
+    { name: 'event', message: 'Use the event the handler receives.' },
+    { name: 'name', message: 'A bare name is window.name: declare your own.' },
+    {
+      name: 'status',
+      message: 'A bare status is window.status: declare your own.',
+    },
+  ],
+  'no-restricted-properties': [
+    'error',
+    ...['innerHTML', 'outerHTML', 'insertAdjacentHTML'].map((property) => ({
+      property,
+      message: `${property} parses markup: build nodes, or set textContent.`,
+    })),
+    ...['write', 'writeln'].map((property) => ({
+      object: 'document',
+      property,
+      message: `document.${property} parses markup: build nodes instead.`,
+    })),
+  ],
+};
+
+/** Spec 2.12: no implicit truthiness, and the small type-level slips. Type-aware. */
+const WEB_TYPE_RULES: DummyRuleMap = {
+  'typescript/strict-boolean-expressions': [
+    'error',
+    { allowString: false, allowNumber: false, allowNullableObject: false },
+  ],
+  'typescript/no-unnecessary-boolean-literal-compare': 'error',
+  'typescript/prefer-nullish-coalescing': 'error',
+  'typescript/no-confusing-void-expression': [
+    'error',
+    { ignoreArrowShorthand: true },
+  ],
+  'typescript/no-meaningless-void-operator': 'error',
+  'typescript/unbound-method': 'error',
+  'typescript/promise-function-async': 'error',
+};
+
+/** Spec 2.12: a function an agent can review in one read. Tests are exempt from the length cap. */
+const COMPLEXITY_RULES: DummyRuleMap = {
+  'max-depth': ['error', { max: 3 }],
+  'max-params': ['error', { max: 4 }],
+  'max-lines-per-function': [
+    'error',
+    { max: 80, skipBlankLines: true, skipComments: true },
+  ],
+  complexity: ['error', { max: 12 }],
+};
+
+/** Spec 2.11. */
+const REACT_RULES: DummyRuleMap = {
+  'react/function-component-definition': [
+    'error',
+    { namedComponents: 'function-declaration' },
+  ],
+  'react/rules-of-hooks': 'error',
+  'react/no-danger': 'error',
+  'react/jsx-no-script-url': 'error',
+  'react/jsx-no-target-blank': 'error',
+  'react/no-unstable-nested-components': 'error',
+  'react/self-closing-comp': 'error',
+  'react/no-unknown-property': 'error',
+  'react/prefer-function-component': 'error',
+};
+
+/** Spec 2.12: React rules beside the `react` preset. */
+const REACT_WEB_RULES: DummyRuleMap = {
+  'react/exhaustive-deps': 'error',
+  'react/jsx-key': 'error',
+  'react/no-array-index-key': 'error',
+  'react/button-has-type': 'error',
+  'react/jsx-no-useless-fragment': 'error',
+  'react/no-children-prop': 'error',
+};
+
+/**
+ * Spec 2.12: the recommended set of `jsx-a11y` at the pinned Oxlint, named
+ * one by one. The `correctness` category adds the rest of the plugin's
+ * correctness rules but one: `prefer-tag-over-role` would replace correct
+ * ARIA such as `role="status"` with tags of other behaviour.
+ */
+const A11Y_RULES: DummyRuleMap = {
+  'jsx-a11y/alt-text': 'error',
+  'jsx-a11y/anchor-has-content': 'error',
+  'jsx-a11y/anchor-is-valid': 'error',
+  'jsx-a11y/aria-activedescendant-has-tabindex': 'error',
+  'jsx-a11y/aria-props': 'error',
+  'jsx-a11y/aria-proptypes': 'error',
+  'jsx-a11y/aria-role': 'error',
+  'jsx-a11y/aria-unsupported-elements': 'error',
+  'jsx-a11y/autocomplete-valid': 'error',
+  'jsx-a11y/click-events-have-key-events': 'error',
+  'jsx-a11y/heading-has-content': 'error',
+  'jsx-a11y/html-has-lang': 'error',
+  'jsx-a11y/iframe-has-title': 'error',
+  'jsx-a11y/img-redundant-alt': 'error',
+  'jsx-a11y/interactive-supports-focus': 'error',
+  'jsx-a11y/label-has-associated-control': 'error',
+  'jsx-a11y/media-has-caption': 'error',
+  'jsx-a11y/mouse-events-have-key-events': 'error',
+  'jsx-a11y/no-access-key': 'error',
+  'jsx-a11y/no-autofocus': 'error',
+  'jsx-a11y/no-distracting-elements': 'error',
+  'jsx-a11y/no-interactive-element-to-noninteractive-role': 'error',
+  'jsx-a11y/no-noninteractive-element-interactions': 'error',
+  'jsx-a11y/no-noninteractive-element-to-interactive-role': 'error',
+  'jsx-a11y/no-noninteractive-tabindex': 'error',
+  'jsx-a11y/no-redundant-roles': 'error',
+  'jsx-a11y/no-static-element-interactions': 'error',
+  'jsx-a11y/role-has-required-aria-props': 'error',
+  'jsx-a11y/role-supports-aria-props': 'error',
+  'jsx-a11y/scope': 'error',
+  'jsx-a11y/tabindex-no-positive': 'error',
+  'jsx-a11y/prefer-tag-over-role': 'off',
+};
 
 /** Spec 2.1. */
 const PROMISE_RULES: DummyRuleMap = {
@@ -310,6 +539,7 @@ const TYPE_RULES: DummyRuleMap = {
   'typescript/ban-ts-comment': 'error',
   'typescript/prefer-ts-expect-error': 'error',
   'typescript/no-useless-default-assignment': 'error',
+  'typescript/no-for-in-array': 'error',
 };
 
 /** Spec 2.3; `no-restricted-imports` comes from the `restricted` option (spec 2.9). */
@@ -379,13 +609,7 @@ const CURRENT_FEATURE_RULES: DummyRuleMap = {
   'prefer-const': 'error',
   'no-var': 'error',
   'func-style': ['error', 'declaration', { allowArrowFunctions: true }],
-  'no-restricted-globals': [
-    'error',
-    {
-      name: 'window',
-      message: 'Use globalThis, so the code runs in Bun and in tests too.',
-    },
-  ],
+  'no-restricted-globals': ['error', NO_WINDOW],
 };
 
 /** Spec 2.6. */
@@ -415,6 +639,7 @@ const SUSPICIOUS_RULES: DummyRuleMap = {
   'preserve-caught-error': 'error',
   'no-unexpected-multiline': 'error',
   'no-prototype-builtins': 'error',
+  'guard-for-in': 'error',
   'no-regex-spaces': 'error',
   'array-callback-return': 'error',
   'block-scoped-var': 'error',
@@ -496,9 +721,15 @@ const OFF_ON_PURPOSE: DummyRuleMap = {
   'no-case-declarations': 'off',
   'no-fallthrough': 'off',
   'unicorn/no-useless-switch-case': 'off',
-  'typescript/no-use-before-define': 'off',
   'no-use-before-define': 'off',
 };
+
+interface WebOptions extends LintOptions {
+  /** The files that get the React and `jsx-a11y` rules; default every `.ts` and `.tsx` file. */
+  readonly files?: readonly string[];
+  /** Where a type assertion is banned outright, so a fetch result passes a guard instead of a cast. */
+  readonly castFree?: CastFreeZone;
+}
 
 interface LintOptions extends BaseOptions {
   /** Paths to skip beside the shared ignore list, such as test fixtures. */
@@ -522,6 +753,12 @@ interface BaseOptions {
   readonly typeTestMarker?: string;
   /** Loosened base rules, built with `loosen()`. */
   readonly loosened?: readonly Loosening[];
+}
+
+/** A preset's part of the config, placed by `compose`. */
+interface Additions {
+  readonly rules: DummyRuleMap;
+  readonly overrides: readonly OxlintOverride[];
 }
 
 type ImportStyle = 'absolute' | 'relative';

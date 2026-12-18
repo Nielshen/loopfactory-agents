@@ -253,14 +253,25 @@ class MergeRun {
   private readonly merged: number[] = [];
   private readonly restacked: number[] = [];
   private trusted: ReadonlySet<number> = new Set();
+  private readonly gh: Gh;
+  private readonly config: HarnessConfig;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly io: Io;
+  private readonly mergeTimeoutMs: number;
 
   constructor(
-    private readonly gh: Gh,
-    private readonly config: HarnessConfig,
-    private readonly sleep: (ms: number) => Promise<void>,
-    private readonly io: Io,
-    private readonly mergeTimeoutMs: number,
-  ) {}
+    gh: Gh,
+    config: HarnessConfig,
+    sleep: (ms: number) => Promise<void>,
+    io: Io,
+    mergeTimeoutMs: number,
+  ) {
+    this.gh = gh;
+    this.config = config;
+    this.sleep = sleep;
+    this.io = io;
+    this.mergeTimeoutMs = mergeTimeoutMs;
+  }
 
   /** Every check that needs no change, then the steps in order. */
   async plan(target: number): Promise<Plan> {

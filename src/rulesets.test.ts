@@ -409,8 +409,10 @@ class FakeServer {
   forkApproval: object = FORK_APPROVAL_DEFAULT;
   failDetailReads = false;
   private nextId = 1;
+  private readonly options: FakeServerOptions;
 
-  constructor(private readonly options: FakeServerOptions = {}) {
+  constructor(options: FakeServerOptions = {}) {
+    this.options = options;
     this.settings = { ...(options.settings ?? GITHUB_DEFAULTS) };
   }
 

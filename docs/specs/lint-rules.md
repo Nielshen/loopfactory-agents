@@ -61,7 +61,7 @@ member-access, return), `typescript/no-unsafe-function-type`, `typescript/no-dep
 `typescript/no-non-null-asserted-nullish-coalescing`,
 `typescript/non-nullable-type-assertion-style`, `typescript/no-empty-object-type`,
 `typescript/ban-ts-comment`, `typescript/prefer-ts-expect-error`,
-`typescript/no-useless-default-assignment`.
+`typescript/no-useless-default-assignment`, `typescript/no-for-in-array`.
 
 Purpose: the compiler can only vouch for code that does not step around it. Switching these on
 late is costly, so they are on from the start.
@@ -119,7 +119,8 @@ Core: `no-useless-rename`, `no-useless-call`, `no-useless-concat`, `no-useless-c
 `no-unmodified-loop-condition`, `no-unreachable-loop`, `no-loop-func`, `no-inner-declarations`,
 `no-constructor-return`, `no-new`, `no-new-wrappers`, `no-object-constructor`,
 `no-array-constructor`, `no-proto`, `no-extend-native`, `no-implied-eval`, `no-throw-literal`,
-`preserve-caught-error`, `no-unexpected-multiline`, `no-prototype-builtins`, `no-regex-spaces`,
+`preserve-caught-error`, `no-unexpected-multiline`, `no-prototype-builtins`, `guard-for-in`,
+`no-regex-spaces`,
 `array-callback-return`, `block-scoped-var`, `accessor-pairs`, `symbol-description`, `radix`,
 `eqeqeq`, `no-eq-null`, `max-nested-callbacks`, `max-lines` (800).
 
@@ -190,8 +191,8 @@ the base entries again, and 3.13 tests it.
   `typescript/no-unsafe-enum-comparison`): pointless once enums are banned.
 - Switch rules (`no-case-declarations`, `no-fallthrough`, `unicorn/no-useless-switch-case`):
   pointless once `switch` is banned.
-- `typescript/no-use-before-define` and `no-use-before-define`: step-down order requires use
-  before definition.
+- `no-use-before-define`: step-down order requires use before definition. Oxlint 1.96 has no
+  `typescript/` twin of this rule; its core rule covers TypeScript too.
 
 ### 2.11 React (preset `react`, opt-in)
 
@@ -204,6 +205,86 @@ the base entries again, and 3.13 tests it.
 
 A repo that uses the React compiler may run its lint pass separately: its own config with only the
 compiler rules, zero warnings, no cache.
+
+### 2.12 Web (preset `web`)
+
+`web()` is a complete root config for a browser project, such as a wasm app's `web/`: everything
+`lintConfig()` gives, plus the rules below. It takes the options of `lintConfig()`, and two more:
+`files`, the files that get the React and `jsx-a11y` rules (default every `.ts` and `.tsx` file,
+since hooks live in `.ts` files too), and `castFree`, the zone without type assertions. A
+`loosen()` without files reaches the rules the preset sets per file group too, except where the
+preset switches a rule off (test files keep their exemption from `max-lines-per-function`).
+
+- **React**, on top of the `react` preset (2.11): `react/exhaustive-deps`, `react/jsx-key`,
+  `react/no-array-index-key`, `react/button-has-type`, `react/jsx-no-useless-fragment`,
+  `react/no-children-prop`.
+- **Accessibility**: the 31 rules of the `jsx-a11y` recommended set at the pinned Oxlint, named
+  one by one; among them `anchor-is-valid`, `no-autofocus`, `click-events-have-key-events`,
+  `no-static-element-interactions` and `label-has-associated-control`. The `correctness`
+  category also switches on `control-has-associated-label`, `lang` and
+  `no-aria-hidden-on-focusable`. `jsx-a11y/prefer-tag-over-role` is off: it would replace correct
+  ARIA such as `role="status"` or `role="img"` with tags that behave differently.
+- **Logging and DOM sinks**: `no-console`; `no-restricted-globals` for `window` (as in the base),
+  `event`, `name` and `status`; `no-restricted-properties` for `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `document.write` and `document.writeln`.
+- **No `in` on data**: `loopfactory/restricted-syntax` with `NO_IN_OPERATOR`, in test files too.
+  `'constructor' in value` is true for every object, and a parsed JSON object can carry an own
+  `__proto__`, so a key check with `in` lets both through. Look a key up with
+  `Object.hasOwn(value, key)`, a `Set`, a `Map` or a guard helper that refuses `__proto__`,
+  `constructor` and `prototype`. `Object.hasOwn` does not narrow a type, so a union is narrowed by
+  a discriminant field (`value.kind === 'file'`) or a type guard helper instead of
+  `'kind' in value`. A private brand check (`#field in value`) stays allowed. Base 2.2 and 2.6 add
+  `typescript/no-for-in-array` and `guard-for-in` everywhere.
+- **Type-aware**: `typescript/strict-boolean-expressions` with `allowString`, `allowNumber` and
+  `allowNullableObject` all false, so `if (count)` and `if (user)` must say what they test;
+  `typescript/no-unnecessary-boolean-literal-compare`, `typescript/prefer-nullish-coalescing`,
+  `typescript/no-confusing-void-expression` (with `ignoreArrowShorthand`, so
+  `onClick={() => setOpen(true)}` stays short), `typescript/no-meaningless-void-operator`,
+  `typescript/unbound-method`, `typescript/promise-function-async`.
+- **Complexity caps**: `max-depth` 3, `max-params` 4, `max-lines-per-function` 80 (blank lines
+  and comments not counted; test files exempt), `complexity` 12.
+- **Cast-free zone**: `typescript/consistent-type-assertions` with `assertionStyle: 'never'` in
+  `src/api/**`, except `src/api/guards.ts`, the generated `src/api/gen/**` and test files. A
+  fetch result passes a guard instead of a cast.
+
+`BOUNDARY_RULES` names the rules a `warn` lowering must leave at `error`: `no-restricted-imports`,
+`loopfactory/layer-imports`, `loopfactory/restricted-syntax`, `no-restricted-properties`,
+`typescript/consistent-type-assertions` (the cast-free zone), `no-implied-eval`, `unicorn/no-document-cookie`, `react/no-danger`, `react/jsx-no-script-url`.
+
+**Compiler flags.** `tsconfig.base.json` adds `noFallthroughCasesInSwitch`,
+`allowUnreachableCode: false`, `allowUnusedLabels: false` and `erasableSyntaxOnly` (no enum,
+namespace or parameter property compiles, which backs 3.6). No lint rule banned parameter
+properties before, so a product that uses them fails `tsc` at the harness bump that brings this
+flag: it turns them into plain fields, or sets `erasableSyntaxOnly: false` with a reason. `tsconfig.web.json` extends the base
+and adds `lib` (ES and DOM), `jsx: react-jsx`, `types: []` (no Node or Bun globals in browser
+code; a project adds the ones it needs), `paths` from the source root (`${configDir}/src/*`, for
+the `absolute` import style) and `noPropertyAccessFromIndexSignature`. The `*` mapping tries the
+source root before `node_modules`, so a file or folder under `src/` named like a package
+(`src/react.ts`, `src/zod/`) shadows that package for `tsc`; name local modules so they cannot
+collide. That flag stays out of the
+base: it reported 852 errors in 127 files of the harness alone, where a record read through
+`isRecord` is the common shape. `typescript/dot-notation` respects it.
+
+**Cost at adoption.** All rules are syntactic or ride on the type pass the base already pays
+for: on the sample below the lint run took 0.26 to 0.33 s with and without the preset. Findings
+on adoption (2026-12-18), as findings in files. A rule of the preset that needs more than five
+recorded exceptions in its first product by the end of the first milestone is dropped:
+
+| Rule | Portal template (67 files) | Harness, if it were a web project |
+|---|---|---|
+| `typescript/strict-boolean-expressions` | 89 in 26 | 111 in 47 |
+| `typescript/promise-function-async` | 45 in 20 (fix offered) | 105 in 59 |
+| `max-lines-per-function` | 12 in 11 | 15 in 14 |
+| `complexity` | 11 in 10 | 109 in 75 |
+| `loopfactory/restricted-syntax` (`in`) | 8 in 4 | 74 in 36 |
+| `react/no-array-index-key` | 6 in 4 | none |
+| `max-params` | 3 in 3 | 43 in 32 |
+| `typescript/no-confusing-void-expression` | 3 in 1 (58 more without `ignoreArrowShorthand`) | none |
+| `no-console` | 2 in 2 | 163 in 127 (a CLI) |
+| `typescript/prefer-nullish-coalescing`, `typescript/unbound-method` | 2 in 2, 2 in 1 | none |
+| `react/exhaustive-deps`, one `jsx-a11y` rule | 1 each | none |
+| `max-depth` | none | 22 in 14 |
+| the other rules of the preset, `guard-for-in`, `typescript/no-for-in-array` | none | none |
 
 ## 3. Own rules
 
@@ -575,6 +656,7 @@ plugin.
 
 **Options.** A list of `{ selector, message }`. The base ships none; products add their own (for
 example a `catch` clause without a binding, or assigning markup to a frame's inline document).
+The shared config exports one, `NO_IN_OPERATOR`, which `web()` switches on (2.12).
 
 ### 3.15 Config test for restricted imports
 
