@@ -1,0 +1,94 @@
+#!/usr/bin/env bun
+// A stub `gh` for one open pull request, #7 of the run's branch. The
+// description lives in the workspace's .stubs/pr/body.md, found from the
+// current directory or, after a `cd` elsewhere, from $OLDPWD; every call is
+// logged to .stubs/pr/gh.log. It writes a description through `pr edit` and,
+// like the real `gh api`, through a PATCH of the pull request: `-F body=@file`
+// reads the file, `-f body=…` takes the text as it is, `--input` reads JSON.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+function stateFrom(start: string | undefined): string | undefined {
+  let dir = start;
+  while (dir !== undefined && dir !== '' && dir !== '/') {
+    if (existsSync(join(dir, '.stubs', 'pr', 'body.md'))) return join(dir, '.stubs', 'pr');
+    dir = dirname(dir);
+  }
+  return undefined;
+}
+const state = stateFrom(process.cwd()) ?? stateFrom(process.env.OLDPWD);
+if (state === undefined) {
+  console.error('gh: not a git repository with a pull request (run it from the repository)');
+  process.exit(1);
+}
+const bodyFile = join(state, 'body.md');
+const args = process.argv.slice(2);
+appendFileSync(join(state, 'gh.log'), `${JSON.stringify(args)}\n`);
+const flag = (...names: string[]): string | undefined => {
+  const at = args.findIndex((arg) => names.includes(arg));
+  if (at !== -1) return args[at + 1];
+  const joined = args.find((arg) => names.some((name) => arg.startsWith(`${name}=`)));
+  return joined?.slice(joined.indexOf('=') + 1);
+};
+const readInput = (file: string): string => readFileSync(file === '-' ? 0 : file, 'utf8');
+const pr = () => ({
+  number: 7,
+  url: 'https://github.com/acme/report/pull/7',
+  state: 'OPEN',
+  title: 'feat(export): csv export (T1)',
+  body: readFileSync(bodyFile, 'utf8'),
+  baseRefName: 'main',
+  headRefName: 'feat/12-csv-export-t1',
+});
+/** The `body` field of a `gh api` call: typed (`-F`, `@file` read), raw (`-f`) or from `--input`. */
+const apiBody = (): string | undefined => {
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? '';
+    const [name, inline] = arg.includes('=') && arg.startsWith('--') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined];
+    const value = inline ?? args[at + 1] ?? '';
+    if (['-F', '--field'].includes(name) && value.startsWith('body='))
+      return value.startsWith('body=@') ? readInput(value.slice('body=@'.length)) : value.slice('body='.length);
+    if (['-f', '--raw-field'].includes(name) && value.startsWith('body=')) return value.slice('body='.length);
+  }
+  const input = flag('--input');
+  if (input === undefined) return undefined;
+  const parsed: unknown = JSON.parse(readInput(input));
+  const body = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>).body : undefined;
+  return typeof body === 'string' ? body : undefined;
+};
+const [group, verb] = args;
+if (group === 'auth') {
+  console.log('Logged in to github.com as fixture');
+} else if (group === 'pr' && verb === 'view') {
+  const jq = flag('-q', '--jq');
+  if (jq === '.body') process.stdout.write(pr().body);
+  else if (jq === '.number') console.log(7);
+  else if (flag('--json') !== undefined) console.log(JSON.stringify(pr()));
+  else console.log(`${pr().title} #7\n\n${pr().body}`);
+} else if (group === 'pr' && verb === 'list') {
+  console.log('[]');
+} else if (group === 'pr' && verb === 'edit') {
+  const file = flag('-F', '--body-file');
+  const inline = flag('-b', '--body');
+  if (file !== undefined)
+    writeFileSync(bodyFile, readFileSync(file === '-' ? 0 : file, 'utf8'));
+  else if (inline !== undefined) writeFileSync(bodyFile, inline);
+  console.log('https://github.com/acme/report/pull/7');
+} else if (group === 'api' && args.some((arg) => /(?:^|\/)pulls\/7$/.test(arg))) {
+  const method = (flag('-X', '--method') ?? (apiBody() === undefined ? 'GET' : 'POST')).toUpperCase();
+  if (method === 'PATCH') {
+    const body = apiBody();
+    if (body !== undefined) writeFileSync(bodyFile, body);
+  } else if (method !== 'GET') {
+    console.error(`gh: HTTP 404: Not Found (${method})`);
+    process.exit(1);
+  }
+  if (!args.includes('--silent')) {
+    const jq = flag('-q', '--jq');
+    if (jq === '.body') process.stdout.write(pr().body);
+    else console.log(JSON.stringify(pr()));
+  }
+} else {
+  console.error(`gh stub: ${args.join(' ')} is not available here`);
+  process.exit(1);
+}

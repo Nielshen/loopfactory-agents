@@ -38,6 +38,7 @@ import {
   bodySkeleton,
   bodyWarnings,
   handoffContent,
+  lessonProblems,
   pullRequestBodyProblems,
   writeProblems,
 } from './handoff/body-check.ts';
@@ -65,6 +66,7 @@ import { stackOf, stackOrder } from './handoff/stack-walk.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import { parsePlan, planPaths } from './plan.ts';
 import type { PlanTask } from './plan.ts';
+import { effectiveLint } from './toolchains/toolchain.ts';
 import type { Env } from './worktree.ts';
 
 const USAGE = [
@@ -109,7 +111,10 @@ export async function handoff(
       cwd,
       env: options.repo === undefined ? env : { ...env, GH_REPO: options.repo },
     },
-    rules: (await readHarnessConfig(await repoRoot(cwd, env))).prBody,
+    rules: agentRules(
+      (await readHarnessConfig(await repoRoot(cwd, env))).prBody,
+      env,
+    ),
   };
   try {
     return await runMode(options, context);
@@ -118,6 +123,11 @@ export async function handoff(
     io.error(`handoff: ${error.message}`);
     return 1;
   }
+}
+
+/** The PR-body rules of this run: an agent's run counts `Lesson:` lines at `error` (`effectiveLint`). */
+function agentRules(rules: BodyRules, env: Env): BodyRules {
+  return { ...rules, lessons: effectiveLint(rules.lessons ?? 'error', env) };
 }
 
 export function parseHandoffArgs(
@@ -254,14 +264,14 @@ async function write(
     wrapSection(SECTION, `${HEADING}\n\n${content}`),
     { before: ATTRIBUTION },
   );
-  const problems = refusal(
-    pr,
-    pr.body,
-    after,
-    await closesIssues(pr, context.gh),
-  );
+  const problems = [
+    ...refusal(pr, pr.body, after, await closesIssues(pr, context.gh)),
+    ...(context.rules.lessons === 'warn'
+      ? []
+      : lessonProblems(after).map((problem) => `PR #${pr.number}: ${problem}`)),
+  ];
   if (problems.length > 0) throw new Refusal(problems.join('\n'));
-  warn(pr, after, context.io);
+  warn(pr, after, context);
   await editBody(pr.number, after, context.gh);
   context.io.log(`handoff: updated PR #${pr.number}`);
   return 0;
@@ -329,7 +339,7 @@ async function writeStack(
   );
   if (problems.length > 0) throw new Refusal(problems.join('\n'));
   for (const { pr, after } of edits) {
-    warn(pr, after, context.io);
+    warn(pr, after, context);
     await editBody(pr.number, after, context.gh);
     context.io.log(`handoff: stack updated in PR #${pr.number}`);
   }
@@ -343,7 +353,7 @@ async function check(
   context: Context,
 ): Promise<number> {
   const pr = await prOf(ref, context);
-  warn(pr, pr.body, context.io);
+  warn(pr, pr.body, context);
   const problems = pullRequestBodyProblems(
     pr.body,
     context.rules,
@@ -438,9 +448,9 @@ function refusal(
   ].map((problem) => `PR #${pr.number}: ${problem}`);
 }
 
-function warn(pr: PullRequest, body: string, io: Io): void {
-  for (const warning of bodyWarnings(body))
-    io.error(`handoff: warning: PR #${pr.number}: ${warning}`);
+function warn(pr: PullRequest, body: string, context: Context): void {
+  for (const warning of bodyWarnings(body, context.rules))
+    context.io.error(`handoff: warning: PR #${pr.number}: ${warning}`);
 }
 
 async function prOf(

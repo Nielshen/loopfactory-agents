@@ -10,3 +10,4 @@ okf_version: "0.2"
 - [decisions/](decisions/index.md): the main decisions, one short record each.
 - [guides/](guides/index.md): how to use loopfactory day to day.
 - [spikes/](spikes/index.md): what a build step measured or probed before deciding.
+- [lessons/](lessons/index.md): what the harness learned, each lesson with the rule that holds it.

@@ -7,15 +7,23 @@
  * not mean to close (in code, negated, describing another PR, or below the
  * top of a stack). `loopfactory handoff --check` runs the same rule.
  *
+ * A `Lesson:` line of the handoff with neither its rule nor the reason no
+ * rule can hold it is a finding where `check.lint` is `error` and in every
+ * agent's run (`effectiveLint`); at `warn` it is printed as a notice.
+ *
  * The body comes from `LOOPFACTORY_PR_BODY_FILE`, then the pull request
  * event in CI, then the open pull request of the branch through `gh`. Whether
  * a PR sits below the top of its stack needs `gh`; without it that part is
  * skipped with a notice.
  */
 import { readFile } from 'node:fs/promises';
-import { pullRequestBodyProblems } from '../handoff/body-check.ts';
+import {
+  lessonProblems,
+  pullRequestBodyProblems,
+} from '../handoff/body-check.ts';
 import type { BodyRules } from '../handoff/body-check.ts';
 import { openPullRequestsOnto } from '../handoff/gh.ts';
+import { effectiveLint } from '../toolchains/toolchain.ts';
 import { exec, isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
 
@@ -41,9 +49,16 @@ export async function checkPrBody(
       );
     }
   }
-  const findings = pullRequestBodyProblems(found.body, rules, closes).map(
-    (message) => ({ message }),
-  );
+  const lessons = effectiveLint(rules.lessons ?? 'error', env);
+  const findings = pullRequestBodyProblems(
+    found.body,
+    { ...rules, lessons },
+    closes,
+  ).map((message) => ({ message }));
+  if (lessons === 'warn')
+    notices.push(
+      ...lessonProblems(found.body).map((problem) => `warning: ${problem}`),
+    );
   return { rule: RULE, findings, notices };
 }
 

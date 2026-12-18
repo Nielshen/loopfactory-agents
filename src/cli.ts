@@ -25,6 +25,7 @@
  *   loopfactory mutate [...]     mutation testing of the listed files
  *   loopfactory ratchet coverage [<lcov>]  line coverage that may only rise
  *   loopfactory issues <sync | check>  issue drafts to GitHub issues
+ *   loopfactory lessons --open   the lessons whose rule's pull request is not merged yet
  *   loopfactory acceptance [...]  run the acceptance suites through their adapter, record and review clips
  *   loopfactory review [...]     the local review app: rounds of options, clips, sweep
  *   loopfactory stubs [--write]  a product's generated files against the pinned harness
@@ -40,6 +41,7 @@ import { context } from './context.ts';
 import { evalCommand } from './eval.ts';
 import { handoff } from './handoff.ts';
 import { issues } from './issues.ts';
+import { lessons } from './lessons.ts';
 import { machine } from './machine.ts';
 import { metrics } from './metrics.ts';
 import { movedOnly } from './moved-only.ts';
@@ -65,7 +67,7 @@ import { usage } from './usage.ts';
 import { worktree } from './worktree.ts';
 
 const USAGE =
-  'usage: loopfactory <check | rulesets | step-down-fix | moved-only | eval | usage | unslop | metrics | context | review-external | plan | stack | worktree | slot | machine | red | handoff | sweep | blast-radius | architecture | mutate | ratchet | issues | acceptance | review | stubs | new-app | placement | release> [options]';
+  'usage: loopfactory <check | rulesets | step-down-fix | moved-only | eval | usage | unslop | metrics | context | review-external | plan | stack | worktree | slot | machine | red | handoff | sweep | blast-radius | architecture | mutate | ratchet | issues | lessons | acceptance | review | stubs | new-app | placement | release> [options]';
 
 process.exit(await main(process.argv.slice(2)));
 
@@ -102,6 +104,7 @@ async function main(args: readonly string[]): Promise<number> {
   if (verb === 'mutate') return mutate(rest, io);
   if (verb === 'ratchet') return ratchet(rest, io);
   if (verb === 'issues') return issues(rest, io);
+  if (verb === 'lessons') return lessons(rest, io);
   if (verb === 'acceptance') return acceptanceCommand(rest, io);
   if (verb === 'review') return review(rest, io);
   if (verb === 'stubs') return stubs(rest, io);

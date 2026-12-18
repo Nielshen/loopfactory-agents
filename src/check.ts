@@ -48,6 +48,7 @@ import { checkDocs } from './check/docs.ts';
 import { checkFixedTests } from './check/fixed-tests.ts';
 import { checkFrozen } from './check/frozen.ts';
 import { checkKnip } from './check/knip.ts';
+import { checkLessons } from './check/lessons.ts';
 import { checkLoosened } from './check/loosened.ts';
 import { checkPins } from './check/pins.ts';
 import { checkPrBody } from './check/pr-body.ts';
@@ -293,6 +294,7 @@ async function runRules(
     safely('loosened', async () => checkLoosened(root)),
     safely('stubs', async () => checkStubs(root)),
     safely('pins', async () => checkPins(root)),
+    safely('lessons', async () => checkLessons(root, config.check.lint, env)),
   ]);
 }
 
