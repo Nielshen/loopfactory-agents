@@ -16,13 +16,20 @@
  *
  * Telling a host from what only looks like one:
  *
- * - In a URL (`scheme://host`) the host is always a host, in every kind of file; so is the
- *   domain of an e-mail address (the `private` rule's mail check).
- * - A bare name is a run of two or more dot-separated lowercase labels whose last label starts
- *   with a letter and has two characters or more, standing on its own: not after a word
- *   character, `.`, `@`, `/`, `\`, `$` or `-`, not before a word character, `-`, a further label
- *   or `(`. So a path segment (`src/index.ts`), a method call (`path.join(`), a mixed-case chain
- *   (`process.env.HOME`), `e.g.` and a number (`1.5em`) are not hosts.
+ * - A line is read as a client would: `\/` is `/`, and `%XX` escapes are decoded once, so
+ *   `https:\/\/db.internal` and `https%3A%2F%2Fdb%2Einternal` are found.
+ * - In a URL (`scheme://host`, or `//host` with a dot after the start of the line, a space, a
+ *   quote, `=` or `(`) the host is always a host, in every kind of file; so is the domain of an
+ *   e-mail address (the `private` rule's mail check).
+ * - A bare name is a run of two or more dot-separated labels whose last label starts with a
+ *   letter and has two characters or more, standing on its own: not after a letter, digit,
+ *   `_`, `.`, `@`, `/`, `\`, `$`, `*` or `-`, not before a letter, digit, `_`, `-`, a further
+ *   label or `(`. So a path segment (`src/index.ts`), a method call (`path.join(`), `e.g.` and a
+ *   number (`1.5em`) are not hosts. A `*.` (`*.svc.cluster.local`) or one leading `.` after the
+ *   start of the line, a space, a quote, `,`, `=`, `:` or `[` (`NO_PROXY=.corp.internal`) belongs
+ *   to the name; `.env.local` and the like are dotfiles.
+ * - Labels may hold any letter: a name with a label outside ASCII (`пример.рф`) is never
+ *   reserved. In a URL `。`, `．` and `｡` separate labels too.
  * - A name whose last label is a file extension (`index.ts`, `package.json`, `notes.md`) is a
  *   file name. A real host under such a top-level domain (`.sh`, `.md`, `.rs`, `.zip`) is
  *   therefore found only in a URL or an e-mail address.
@@ -30,14 +37,23 @@
  *   code, not text, and are skipped.
  * - In a URL with the `docker` scheme a name without a dot is an image (`docker://alpine:3`), as
  *   Docker itself reads it, and `image@sha256:` holds a digest, not a user.
- * - In a code file (`.ts`, `.rs` and the like, also `.ts.fixture`) property chains (`options.names`) are common, so a
- *   bare name counts only inside a string literal on its line; a line comment is skipped. A host
- *   in a comment of a code fixture is found only in a URL.
+ * - In a code file (`.ts`, `.rs` and the like, also `.ts.fixture`) property chains
+ *   (`options.names`, `process.env.HOME`) are common, so a bare name counts only inside a string
+ *   literal on its line and only in lower case; a line comment is skipped. A host in a comment
+ *   or a multi-line string of a code fixture is found only in a URL. In a text fixture a name
+ *   of any case counts (`Host: DB.Internal`).
  * - A semantic version has three parts and is never an IPv4 address. A four-part one is no IP
- *   after a `v` (`v1.2.3.4`), before a pre-release tag (`1.2.3.4-beta`), after a range operator
- *   (`^`, `~`, `==`, `>=`, `<=`) or as the value of a `version` key (`"version": "1.2.3.4"`).
- * - An IPv6 address holds a digit and either `::` or eight groups, so a time (`12:34:56`), a
- *   MAC address (six groups) and a Rust path (`de::Error`) are not addresses.
+ *   after a `v` (`v1.2.3.4`) or before a pre-release tag (`1.2.3.4-beta`); in a fixture also
+ *   right after a package name and a range operator (`pkg==1.2.3.x`, `pkg^1.2.3.x`) or as the
+ *   value of a `version` key (`"version": "1.2.3.x"`, `node-version: 1.2.3.x`). An operator
+ *   after a space (`[[ $ip == 1.2.3.x ]]`) or another key (`conversion: 1.2.3.x`) is no version.
+ * - An IPv6 address has either `::` or eight groups, and a digit or at least two groups with
+ *   one of three hex letters or more (`dead:beef::cafe`); so a time (`12:34:56`), a MAC address
+ *   (six groups) and a Rust path (`de::Error`) are not addresses. It may follow a colon after a
+ *   letter (`ip:fd00::1`).
+ *
+ * The scan catches a real host written down carelessly; deliberate obfuscation (a name built
+ * from parts, an encoding it does not decode) is the reviewer's job.
  */
 
 const RESERVED_NAMES = [
@@ -76,21 +92,34 @@ const CODE_FILE =
  * left to the IPv6 scan, and `@sha256:` is a digest, not a user part.
  */
 const URL_HOST =
-  /\b([A-Za-z][\w+.-]*):\/\/(?:[^\s/?#@'"`<>]*@(?!sha\d+:))?([^\s/?#:'"`<>()[\]{}\\,;|]*)/g;
-/** Dot-separated lowercase labels on their own, an optional `*.` in front (see the head comment). */
-const BARE_HOST =
-  /(?<![\w.@/\\$*-])(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9](?![\w-]|\.[\w-]|\()/g;
-const HOST_CHARS = /^(?:\*\.)?[A-Za-z0-9.-]+$/;
+  /(?:\b([A-Za-z][\w+.-]*):|(?<=^|[\s"'`=(]))\/\/(?:[^\s/?#@'"`<>]*@(?!sha\d+:))?([^\s/?#:'"`<>()[\]{}\\,;|]*)/g;
+/**
+ * Dot-separated labels on their own, a `*.` or one leading `.` in front (see
+ * the head comment): any case in a text fixture, lower case in code.
+ */
+const BARE_HOST = {
+  text: /(?<![\p{L}\p{N}_.@/\\$*-])(?:\*\.|(?<=^|[\s"'`,=:[])\.)?(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}[\p{L}\p{N}-]*[\p{L}\p{N}](?![\p{L}\p{N}_-]|\.[\p{L}\p{N}_-]|\()/gu,
+  code: /(?<![\p{L}\p{N}_.@/\\$*-])(?:\*\.|(?<=^|[\s"'`,=:[])\.)?(?:[\p{Ll}\p{Lo}\p{N}](?:[\p{Ll}\p{Lo}\p{N}-]*[\p{Ll}\p{Lo}\p{N}])?\.)+[\p{Ll}\p{Lo}][\p{Ll}\p{Lo}\p{N}-]*[\p{Ll}\p{Lo}\p{N}](?![\p{L}\p{N}_-]|\.[\p{L}\p{N}_-]|\()/gu,
+};
+const HOST_CHARS = /^(?:\*\.)?[\p{L}\p{N}.。．｡-]+$/u;
+/** Full stops other than `.` that a browser reads as one in a host. */
+const OTHER_STOPS = /[。．｡]/g;
+const DOTFILE = /^\.env\./i;
+/** A run of `%XX` escapes. */
+const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g;
 const IPV4_SHAPE = /^\d+(?:\.\d+){3}$/;
 /** `${{ … }}`, `{{ … }}` and `${ … }`: template expressions, code. */
 const TEMPLATE = /\$?\{\{.*?\}\}|\$\{[^}]*\}/g;
 /** Colon-separated hex groups, the last one may be an IPv4 address; checked by `ipv6Groups`. */
 const IPV6_CANDIDATE =
-  /(?<![\w:.])[0-9A-Fa-f]{0,4}(?::(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4})){2,8}(?![\w:.])/g;
-/** Four octets after a range operator: a version, not an IP. */
-const RANGE_OPERATOR = /(?:[~^]|[=<>]=)\s*$/;
+  /(?<![\w.])(?<!(?<![A-Za-z]):)[0-9A-Fa-f]{0,4}(?::(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4})){2,8}(?![\w:.])/g;
+/** Four octets right after a package name and a range operator (`pkg==`): a version, not an IP. */
+const RANGE_OPERATOR = /[\w.-](?:==|>=|<=|~=|\^|~)$/;
 /** The text before a value of a `version` key: `"version": "`, `version = `, `node-version: `. */
-const VERSION_KEY = /[\w-]*version["']?\s*[:=]\s*["']?$/i;
+const VERSION_KEY =
+  /(?:^|[\s"'{,])["']?(?:[\w-]*[-_])?version["']?\s*[:=]\s*["']?$/i;
+/** An IPv6 group of three hex letters or more: with two groups, an address without a digit. */
+const LONG_GROUP = /(?:^|:)[0-9A-Fa-f]{3}/;
 const IPV6_GROUPS = 8;
 const HEX = 16;
 const DOC_PREFIX = [0x20_01, 0x0d_b8];
@@ -105,7 +134,21 @@ export function isReservedIpv4(address: string): boolean {
   return RESERVED_IPV4.test(address);
 }
 
-/** Whether four octets at `index` of `line` are a version, not an address. */
+/**
+ * A fixture line as a client reads it: `\/` is `/`, and each run of `%XX`
+ * escapes is decoded once (left as it is when it is no UTF-8).
+ */
+export function normaliseFixtureLine(line: string): string {
+  return line.replaceAll('\\/', '/').replaceAll(PERCENT_RUN, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+/** Whether four octets at `index` of a fixture line are a version, not an address. */
 export function isVersionContext(line: string, index: number): boolean {
   const before = line.slice(0, index);
   return RANGE_OPERATOR.test(before) || VERSION_KEY.test(before);
@@ -130,8 +173,11 @@ function urlHosts(line: string): FixtureMatch[] {
   const found: FixtureMatch[] = [];
   for (const match of line.matchAll(URL_HOST)) {
     const host = (match[2] ?? '').replace(/\.$/, '');
+    const dotted = host.replaceAll(OTHER_STOPS, '.').includes('.');
     // `docker://alpine:3` names an image; Docker reads a registry host only with a dot.
-    const image = match[1]?.toLowerCase() === 'docker' && !host.includes('.');
+    // A `//` without a scheme is a URL only with a dot: `//TODO` is a comment.
+    const scheme = match[1]?.toLowerCase();
+    const image = (scheme === 'docker' || scheme === undefined) && !dotted;
     if (
       !image &&
       host !== '' &&
@@ -150,10 +196,14 @@ function bareHosts(line: string, kind: FixtureKind): FixtureMatch[] {
   );
   const scanned = kind === 'code' ? stringContents(text) : text;
   const found: FixtureMatch[] = [];
-  for (const match of scanned.matchAll(BARE_HOST)) {
+  for (const match of scanned.matchAll(BARE_HOST[kind])) {
     const host = match[0];
-    const last = host.slice(host.lastIndexOf('.') + 1);
-    if (!FILE_EXTENSIONS.has(last) && !isReservedHost(host))
+    const last = host.slice(host.lastIndexOf('.') + 1).toLowerCase();
+    if (
+      !FILE_EXTENSIONS.has(last) &&
+      !DOTFILE.test(host) &&
+      !isReservedHost(host)
+    )
       found.push({ message: `host name: ${host}`, text: host });
   }
   return found;
@@ -187,7 +237,10 @@ export function stringContents(line: string): string {
 
 /** A host name reserved for documentation; a trailing dot and the case do not matter. */
 export function isReservedHost(name: string): boolean {
-  const host = name.toLowerCase().replace(/\.$/, '');
+  const host = name
+    .toLowerCase()
+    .replaceAll(OTHER_STOPS, '.')
+    .replace(/\.$/, '');
   return RESERVED_NAMES.some(
     (reserved) => host === reserved || host.endsWith(`.${reserved}`),
   );
@@ -197,7 +250,10 @@ function ipv6Addresses(line: string): FixtureMatch[] {
   const found: FixtureMatch[] = [];
   for (const match of line.matchAll(IPV6_CANDIDATE)) {
     const address = match[0];
-    const groups = /\d/.test(address) ? ipv6Groups(address) : undefined;
+    const named = address.split(':').filter((group) => group !== '');
+    const plausible =
+      /\d/.test(address) || (named.length >= 2 && LONG_GROUP.test(address));
+    const groups = plausible ? ipv6Groups(address) : undefined;
     if (groups !== undefined && !isReservedIpv6(groups))
       found.push({ message: `IPv6 address: ${address}`, text: address });
   }

@@ -37,9 +37,45 @@ describe('the public fixture allow-list', () => {
       ['fd00::1', 'IPv6 address: fd00::1'],
       ['0.0.0.0', 'IP address: 0.0.0.0'],
       [`ops${AT}db.internal`, `e-mail address: ops${AT}db.internal`],
+      ['DB.Internal', 'host name: DB.Internal'],
+      ['пример.рф', 'host name: пример.рф'],
+      ['dead:beef::cafe', 'IPv6 address: dead:beef::cafe'],
     ];
     for (const [text, message] of cases)
       expect(found(`"host": "${text}"`)).toEqual([message]);
+  });
+
+  test('escaped, protocol-relative, leading-dot and Unicode forms are found', () => {
+    const cases: [string, string][] = [
+      [
+        String.raw`{"url":"https:\/\/db.internal\/x"}`,
+        'host name: db.internal',
+      ],
+      ['next=https%3A%2F%2Fdb.internal%2Fx', 'host name: db.internal'],
+      ['host: db%2einternal', 'host name: db.internal'],
+      ["fetch('//db.internal/x')", 'host name: db.internal'],
+      ['NO_PROXY=.corp.internal,localhost', 'host name: .corp.internal'],
+      ['domain: .corp.internal', 'host name: .corp.internal'],
+      ['Host: DB.ACME.IO', 'host name: DB.ACME.IO'],
+      ['https://пример.рф/', 'host name: пример.рф'],
+      ['http://db。internal/', 'host name: db。internal'],
+      ['ip:fd00::1', 'IPv6 address: fd00::1'],
+    ];
+    for (const [text, message] of cases) expect(found(text)).toEqual([message]);
+  });
+
+  test('a version skip never hides an address outside a version', () => {
+    const shapes = [
+      `[[ $ip == ${PUBLIC_IP} ]]`,
+      `conversion: ${PUBLIC_IP}`,
+      `k: ^${PUBLIC_IP}`,
+    ];
+    for (const line of shapes)
+      expect(found(line)).toEqual([`IP address: ${PUBLIC_IP}`]);
+    for (const line of [...shapes, `version: ${PUBLIC_IP}`])
+      expect(
+        privateFindings('run.sh', line, []).map((finding) => finding.message),
+      ).toEqual([`IP address: ${PUBLIC_IP}`]);
   });
 
   test('a private range fails even with the internal-ranges switch on', () => {
@@ -95,10 +131,10 @@ describe('the public fixture allow-list', () => {
   test('versions, file names and code are no hosts or addresses', () => {
     const text = [
       `"version": "${FOUR_PART}", "node-version": ${FOUR_PART}`,
-      `version = "${FOUR_PART}" and "dep": "^${FOUR_PART}", pkg>=${FOUR_PART}, x==${FOUR_PART}`,
+      `version = "${FOUR_PART}", server_version: ${FOUR_PART}, pkg>=${FOUR_PART}, x==${FOUR_PART}, pkg~=${FOUR_PART}`,
       `v${FOUR_PART} ${FOUR_PART}-beta.1 1.2.3 1.2.3-rc.4 2.0.0+build.5`,
       'index.ts package.json notes.md src/check/private.ts foo.test.ts .env.local',
-      'path.join(a, b) and process.env.HOME and Object.entries(x)',
+      'path.join(a, b) and Object.entries(x), //TODO and // later',
       'e.g. this, i.e. that; 1.5em 0.75rem',
       'at 12:34:56 on 2026-12-18T10:00:00Z, mac 00:1a:2b:3c:4d:5e',
       'use serde::de::Error; std::net::Ipv6Addr; a::before',
@@ -115,7 +151,8 @@ describe('the public fixture allow-list', () => {
 
   test('in a code file a bare name counts only inside a string literal', () => {
     const code = [
-      'const db = options.names.length;',
+      'const db = options.names.length + process.env.HOME;',
+      "const label = 'Object.keys'; // comment.here",
       "const host = 'db.internal'; // see backup.internal",
       'const url = `https://cache.internal/${path}`;',
       "import { x } from './util.ts';",
@@ -193,6 +230,14 @@ describe('checkPrivate with publicFixtures', () => {
       await lines(await repo([{ ...entry, reason: '' }]), ['fixtures/**']),
     ).toEqual([
       `${PRIVATE_ALLOWLIST}: entry 1 needs a path, a pattern and a reason`,
+      `${FIXTURE}: host name: db.internal`,
+    ]);
+    expect(
+      await lines(await repo([{ ...entry, reason: 'test data' }]), [
+        'fixtures/**',
+      ]),
+    ).toEqual([
+      `${PRIVATE_ALLOWLIST}: entry 1 needs a reason of 3 words or more: say why the match is public`,
       `${FIXTURE}: host name: db.internal`,
     ]);
   });

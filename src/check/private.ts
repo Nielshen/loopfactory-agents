@@ -10,21 +10,23 @@
  * (`100.64/10`) name no one's private data, only an address plan: with
  * `private.allowInternalRanges` in `harness.config.ts` (default on for a
  * product whose `dataBoundary` is `internal`) they pass. A public IP never
- * does. A four-part version (`v1.2.3.4`, `1.2.3.4-beta`, `^1.2.3.4`,
- * `"version": "1.2.3.4"`) is no IP.
+ * does. A four-part version (`v1.2.3.4`, `1.2.3.4-beta`) is no IP.
  *
  * In a repo whose data boundary is public, the files of `publicFixtures`
  * are held to an allow-list of documentation hosts and addresses
  * (`public-fixtures.ts`): there every IPv4 outside the documentation ranges
  * and loopback is red whatever the switch says, an e-mail domain must be
- * reserved too, and host names and IPv6 addresses are scanned as well.
+ * reserved too, and host names and IPv6 addresses are scanned as well. A
+ * fixture line is read unescaped (`\/`, `%XX`), and a four-part version
+ * after a package name (`pkg==1.2.3.x`) or as a `version` value is no IP.
  *
  * `private-allowlist.json` allows a legitimate match: a list of
  * `{ path, pattern, reason }`, where `path` is a repo file or a glob over
  * repo files (one entry for a generated tree, never wildcards alone) and `pattern` the
  * found text as a masked literal, every `.` and `/` escaped and no wildcard
  * (a public support address, a documented IP). It never allows a listed
- * private name, and secrets stay with gitleaks. An entry without a reason,
+ * private name, and secrets stay with gitleaks. An entry without a reason
+ * of three words or more,
  * with a pattern that is no masked literal or that allows nothing is red, so
  * the list stays minimal. The allowlist is scanned like any other file: the
  * masking keeps a pattern from matching itself, a `reason` gets no pass.
@@ -38,6 +40,7 @@ import {
   isReservedHost,
   isReservedIpv4,
   isVersionContext,
+  normaliseFixtureLine,
 } from './public-fixtures.ts';
 import type { FixtureKind } from './public-fixtures.ts';
 import { isRecord, repoFiles } from './shared.ts';
@@ -79,6 +82,7 @@ const INTERNAL_IP =
 /** The text before the user part of a URL: `scheme://` and maybe `user:`. */
 const URL_USER = /:\/\/[^\s/?#@]*$/;
 const MAX_BYTES = 2_000_000;
+const MIN_REASON_WORDS = 3;
 /** An allowlist path of wildcards, slashes and dots only: it would allow a pattern repo-wide. */
 const EVERY_FILE = /^[*/.]+$/;
 /** Plain characters and backslash escapes of punctuation; `.` and `/` only escaped. */
@@ -201,9 +205,10 @@ function lineMatches(
   for (const match of line.matchAll(ROOT_HOME_PATTERN)) {
     found.push({ message: `home-directory path: ${match[0]}`, text: match[0] });
   }
-  found.push(...mailMatches(line, mode), ...ipMatches(line, mode));
+  const text = mode.fixture === undefined ? line : normaliseFixtureLine(line);
+  found.push(...mailMatches(text, mode), ...ipMatches(text, mode));
   if (mode.fixture !== undefined)
-    found.push(...fixtureMatches(line, mode.fixture));
+    found.push(...fixtureMatches(text, mode.fixture));
   for (const [index, name] of names.entries()) {
     if (namePattern(name).test(line))
       found.push({
@@ -239,7 +244,7 @@ function ipMatches(line: string, mode: ScanMode): Omit<Match, 'file'>[] {
     const octets = match.slice(1, 5).map(Number);
     if (
       octets.some((octet) => octet > 255) ||
-      isVersionContext(line, match.index)
+      (mode.fixture !== undefined && isVersionContext(line, match.index))
     )
       continue;
     const allowed =
@@ -292,6 +297,13 @@ async function readAllowlist(root: string): Promise<Allowlist> {
       findings.push({
         file: PRIVATE_ALLOWLIST,
         message: `entry ${index} needs a path, a pattern and a reason`,
+      });
+      continue;
+    }
+    if (reason.trim().split(/\s+/).length < MIN_REASON_WORDS) {
+      findings.push({
+        file: PRIVATE_ALLOWLIST,
+        message: `entry ${index} needs a reason of ${MIN_REASON_WORDS} words or more: say why the match is public`,
       });
       continue;
     }

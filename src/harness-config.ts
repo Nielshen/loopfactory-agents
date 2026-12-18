@@ -168,6 +168,12 @@ export const DEFAULT_PUBLIC_FIXTURES: readonly string[] = [
   '**/fixtures/**',
   '**/testdata/**',
   '**/__fixtures__/**',
+  '**/__snapshots__/**',
+  '**/__mocks__/**',
+  '**/cassettes/**',
+  '**/recordings/**',
+  '**/__recordings__/**',
+  '**/*.har',
 ];
 
 /**
