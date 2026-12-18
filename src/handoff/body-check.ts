@@ -2,9 +2,10 @@
  * Structure checks of a pull request description: the generated sections'
  * markers, the required headings with content under them and above the
  * handoff, the handoff section with its `Friction:` line (`none`, or a lesson
- * draft of what cost extra rounds) and GitHub's length limit. A write checks
- * only what it would break (`writeProblems`); `bodyProblems` checks a whole
- * body.
+ * draft of what cost extra rounds), its `Lesson:` lines (each `none`, or a
+ * lesson with the rule that holds it or the reason no rule can) and GitHub's
+ * length limit. A write checks only what it would break (`writeProblems`);
+ * `bodyProblems` checks a whole body.
  */
 import { closingKeywordProblems } from './closing-keywords.ts';
 import { fencedRanges, inRanges, readSection } from './sections.ts';
@@ -25,6 +26,27 @@ const FRICTION =
 /** A `Friction` heading, whose value is the text under it. */
 const FRICTION_HEADING = /^[ \t]*#{2,6}[ \t]+friction:?[ \t]*$/i;
 const ANY_HEADING = /^[ \t]*#{1,6}[ \t]/;
+/**
+ * The handoff's `Lesson:` lines, in any case: plain, quoted, as a list item,
+ * or bold (`- **Lesson:** none`); group 1 is its value.
+ */
+const LESSON =
+  /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?lesson(?:\*\*|__)?[ \t]*:(?:\*\*|__)?(.*)$/i;
+/**
+ * `<lesson> → rule: <where>` or `<lesson> → no rule possible: <reason>`;
+ * `->` and `no-rule:` count too. Groups: the lesson, the form, the rest.
+ */
+const LESSON_FORM =
+  /^(.*?)[ \t]*(?:→|->)[ \t]*(rule|no[- ]rule(?:[ \t]+possible)?)[ \t]*:[ \t]*(.*)$/i;
+/**
+ * A place a rule can be named by: a pull request or issue (`#12`,
+ * `repo#12`, `owner/repo#12`, a URL), a path or rule id in backticks, or a
+ * bare path with a file name (`src/check/lessons.ts`) or a trailing slash.
+ */
+const RULE_PLACE =
+  /(?<![\w&])(?:[\w.-]+\/)?[\w.-]*#\d+\b|https?:\/\/\S+|`[^`\s][^`]*`|(?<![\w/])[\w.-]+(?:\/[\w.-]+)*(?:\/[\w-]+\.\w+|\/)(?![\w/])/;
+const LESSON_FILL =
+  '"→ rule: <where>" (a pull request such as #12 or repo#12, open counts; a path; a rule id in backticks), or "→ no rule possible: <why>, and what catches it instead"';
 const FRICTION_FILL =
   'a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link';
 
@@ -60,6 +82,7 @@ export function bodySkeleton(rules: BodyRules): string {
           '## Handoff',
           '',
           'Friction: none',
+          'Lesson: none',
           '<!-- handoff:end -->',
           '',
         ]
@@ -92,6 +115,7 @@ export function bodyProblems(body: string, rules: BodyRules): string[] {
   }
   const handoff = handoffProblem(body, rules.handoff);
   if (handoff !== undefined) problems.push(handoff);
+  if (rules.lessons !== 'warn') problems.push(...lessonProblems(body));
   if (body.length > BODY_LIMIT)
     problems.push(
       `the body is ${length(body.length)}, over GitHub's limit of ${length(BODY_LIMIT)}; ${SHORTEN}`,
@@ -119,13 +143,103 @@ export function writeProblems(before: string, after: string): string[] {
   return problems;
 }
 
-/** Warnings about a body that still works: its length near the limit. */
-export function bodyWarnings(body: string): string[] {
-  return body.length > BODY_WARN
-    ? [
-        `the body is ${length(body.length)}, near GitHub's limit of ${length(BODY_LIMIT)}; ${SHORTEN}`,
-      ]
-    : [];
+/**
+ * Warnings about a body that still works: its length near the limit, and
+ * its `Lesson:` problems where `rules.lessons` is `warn`.
+ */
+export function bodyWarnings(body: string, rules?: BodyRules): string[] {
+  return [
+    ...(body.length > BODY_WARN
+      ? [
+          `the body is ${length(body.length)}, near GitHub's limit of ${length(BODY_LIMIT)}; ${SHORTEN}`,
+        ]
+      : []),
+    ...(rules?.lessons === 'warn' ? lessonProblems(body) : []),
+  ];
+}
+
+/**
+ * What is wrong with the `Lesson:` lines of a body's handoff: a lesson with
+ * neither the rule that holds it nor the reason no rule can. A body without
+ * a readable handoff section has none to check.
+ */
+export function lessonProblems(body: string): string[] {
+  let section: string | undefined;
+  try {
+    section = readSection(body, 'handoff');
+  } catch {
+    return [];
+  }
+  return lessonsOf(section ?? '').flatMap((lesson) =>
+    lesson.form === 'invalid' ? [lesson.problem] : [],
+  );
+}
+
+/** The `Lesson:` lines of a handoff outside fenced code and HTML comments, parsed. */
+export function lessonsOf(section: string): Lesson[] {
+  const skipped = [...fencedRanges(section), ...commentRanges(section)];
+  return [...section.matchAll(/^.*$/gm)]
+    .filter((line) => !inRanges(line.index, skipped))
+    .flatMap((line) => {
+      const value = LESSON.exec(line[0])?.[1];
+      return value === undefined ? [] : [parseLesson(value)];
+    });
+}
+
+/** One `Lesson:` value: `none`, a lesson with its rule, or one with the reason it has none. */
+export function parseLesson(raw: string): Lesson {
+  const value = withoutComments(raw)
+    .replaceAll(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
+    .trim();
+  if (/^none\.?$/i.test(value)) return { form: 'none' };
+  if (value === '')
+    return invalid(
+      '',
+      `a "Lesson:" line of the handoff is empty: write "Lesson: none", or the lesson followed by ${LESSON_FILL}`,
+    );
+  const match = LESSON_FORM.exec(value);
+  if (match === null)
+    return invalid(
+      value,
+      `the lesson "${value}" names no rule: append ${LESSON_FILL}`,
+    );
+  const [, text = '', form = '', rest = ''] = match;
+  if (text === '')
+    return invalid(
+      value,
+      `the "Lesson:" line "${value}" names no lesson before the arrow: say what was learned`,
+    );
+  if (/^rule$/i.test(form)) {
+    const place = RULE_PLACE.exec(rest)?.[0];
+    return place === undefined
+      ? invalid(
+          text,
+          `the lesson "${text}" says where its rule is, but names no place: after "rule:" give a pull request (#12, repo#12 or its URL), a path, or a rule id in backticks`,
+        )
+      : { form: 'rule', text, rule: rest, refs: pullRequestRefs(rest) };
+  }
+  return rest === ''
+    ? invalid(
+        text,
+        `the lesson "${text}" says no rule is possible but not why: give the reason, and what catches it instead`,
+      )
+    : { form: 'no-rule', text, reason: rest };
+}
+
+/**
+ * The pull requests a text names: `#12`, `repo#12`, `owner/repo#12` and
+ * `https://github.com/owner/repo/pull/12`, each as written.
+ */
+export function pullRequestRefs(text: string): string[] {
+  return [
+    ...text.matchAll(
+      /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|(?<![\w&/])(?:[\w.-]+\/)?[\w.-]*#\d+\b/g,
+    ),
+  ].map((match) => match[0]);
+}
+
+function invalid(text: string, problem: string): Lesson {
+  return { form: 'invalid', text, problem };
 }
 
 /** One message for each broken generated section, naming the section. */
@@ -250,7 +364,11 @@ export function handoffContent(
         kept.slice(0, entry.index) + kept.slice(entry.index + entry.length),
       text,
     );
-  return withoutComments(rest) === '' ? undefined : text;
+  const kept = rest
+    .split('\n')
+    .filter((line) => !LESSON.test(line))
+    .join('\n');
+  return withoutComments(kept) === '' ? undefined : text;
 }
 
 /**
@@ -369,7 +487,31 @@ export interface BodyRules {
   readonly headings: readonly string[];
   /** Whether the handoff section is required (default); a present one is never empty. */
   readonly handoff: boolean;
+  /**
+   * How a `Lesson:` line without a rule or a reason counts: `error` (the
+   * default) fails, `warn` prints it. `harness.config.ts` sets it from
+   * `check.lint`; `check` runs an agent at `error` (`effectiveLint`).
+   */
+  readonly lessons?: 'error' | 'warn';
 }
+
+/** A parsed `Lesson:` line of a handoff. */
+export type Lesson =
+  | { readonly form: 'none' }
+  | {
+      readonly form: 'rule';
+      readonly text: string;
+      /** Everything after `rule:`. */
+      readonly rule: string;
+      /** The pull requests it names (`pullRequestRefs`). */
+      readonly refs: readonly string[];
+    }
+  | { readonly form: 'no-rule'; readonly text: string; readonly reason: string }
+  | {
+      readonly form: 'invalid';
+      readonly text: string;
+      readonly problem: string;
+    };
 
 interface FrictionEntry {
   readonly index: number;

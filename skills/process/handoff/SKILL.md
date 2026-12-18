@@ -19,7 +19,14 @@ The description holds:
   - **State:** what is done and how it was verified (command, pass or fail).
   - **Decisions — Agent:** each choice made, with its reason.
   - **Next:** the next step, concrete enough to start without asking.
+
+  Friction: none, or what cost extra rounds, with an evidence link.
+  Lesson: <what was learned> → rule: <the pull request, path or rule id that holds it>
   ```
+
+  One `Lesson:` line per lesson, ending in `→ rule: <where>` (an open pull request counts) or
+  `→ no rule possible: <why, and what catches it instead>`; `Lesson: none` when there is none.
+  `check` refuses a lesson with neither.
 
 1. Write the handoff with `loopfactory handoff --write <file>`; change any other section with
    `gh pr view <n> --json body -q .body > <file>`, an edit of the file, then

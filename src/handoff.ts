@@ -261,7 +261,7 @@ async function write(
     await closesIssues(pr, context.gh),
   );
   if (problems.length > 0) throw new Refusal(problems.join('\n'));
-  warn(pr, after, context.io);
+  warn(pr, after, context);
   await editBody(pr.number, after, context.gh);
   context.io.log(`handoff: updated PR #${pr.number}`);
   return 0;
@@ -329,7 +329,7 @@ async function writeStack(
   );
   if (problems.length > 0) throw new Refusal(problems.join('\n'));
   for (const { pr, after } of edits) {
-    warn(pr, after, context.io);
+    warn(pr, after, context);
     await editBody(pr.number, after, context.gh);
     context.io.log(`handoff: stack updated in PR #${pr.number}`);
   }
@@ -343,7 +343,7 @@ async function check(
   context: Context,
 ): Promise<number> {
   const pr = await prOf(ref, context);
-  warn(pr, pr.body, context.io);
+  warn(pr, pr.body, context);
   const problems = pullRequestBodyProblems(
     pr.body,
     context.rules,
@@ -438,9 +438,9 @@ function refusal(
   ].map((problem) => `PR #${pr.number}: ${problem}`);
 }
 
-function warn(pr: PullRequest, body: string, io: Io): void {
-  for (const warning of bodyWarnings(body))
-    io.error(`handoff: warning: PR #${pr.number}: ${warning}`);
+function warn(pr: PullRequest, body: string, context: Context): void {
+  for (const warning of bodyWarnings(body, context.rules))
+    context.io.error(`handoff: warning: PR #${pr.number}: ${warning}`);
 }
 
 async function prOf(

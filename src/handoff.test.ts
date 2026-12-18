@@ -141,6 +141,7 @@ describe('handoff --init', () => {
         '## Handoff',
         '',
         'Friction: none',
+        'Lesson: none',
         '<!-- handoff:end -->',
         '',
       ].join('\n'),

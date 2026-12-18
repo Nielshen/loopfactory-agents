@@ -92,6 +92,12 @@ number did not move by the next run is listed for removal. Old against new text 
 compared here: that is prompt-TDD's red and green ([section 9](evals.md)). Unslop changes nothing
 by itself.
 
+**Lesson → rule.** A lesson that names no rule changes nothing, so each `Lesson:` line of a
+handoff names the rule that holds it, or the reason no rule can, and each file in `docs/lessons/`
+does the same in its frontmatter; `check` refuses a lesson without either, and a lesson whose rule
+was deleted. `loopfactory lessons --open` lists the rules whose pull request is not merged yet.
+The [lessons spec](../specs/lessons.md) has the format.
+
 **Unused code** is the code-side twin: knip runs in `check` ([section 4.1](coding-standards.md#41-tools)), because agents leave
 dead code behind.
 

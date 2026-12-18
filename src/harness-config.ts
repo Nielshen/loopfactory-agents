@@ -44,14 +44,16 @@ async function defaultExport(root: string): Promise<unknown> {
 /** The config from a default export; throws on a key of the wrong shape. */
 export function parseHarnessConfig(value: unknown): HarnessConfig {
   const config = isRecord(value) ? value : {};
+  const check = parseCheck(config.check);
+  const prBody = parseBodyRules(config.prBody);
   return {
-    prBody: parseBodyRules(config.prBody),
+    prBody: check.lint === 'warn' ? { ...prBody, lessons: 'warn' } : prBody,
     projects: parseProjects(config.projects),
     agent: parseAgent(config.agent),
     sweepDisposable: parseSweep(config.sweep),
     trustedAccounts: parseTrusted(config.trustedAccounts),
     allowInternalRanges: parsePrivate(config.private, config.product),
-    check: parseCheck(config.check),
+    check,
   };
 }
 

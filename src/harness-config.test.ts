@@ -188,4 +188,31 @@ describe('pr-body rule', () => {
     });
     expect(none.notices).toEqual(['no pull request body: skipped']);
   });
+  test('a lesson without a rule is red at error and in an agent run, a warning at warn', async () => {
+    const dir = await tempDir();
+    const file = join(dir, 'body.md');
+    await writeFile(
+      file,
+      '## Summary\n\nx\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\nState: open.\nFriction: none\nLesson: x leaks\n<!-- handoff:end -->\n',
+    );
+    const warn = { ...DEFAULT_BODY_RULES, lessons: 'warn' as const };
+    const env = { LOOPFACTORY_PR_BODY_FILE: file };
+    const red = await checkPrBody(dir, DEFAULT_BODY_RULES, env);
+    expect(red.findings).toHaveLength(1);
+    expect(red.findings[0]?.message).toStartWith('the lesson "x leaks"');
+    const lenient = await checkPrBody(dir, warn, env);
+    expect(lenient.findings).toEqual([]);
+    expect(lenient.notices).toHaveLength(1);
+    expect(lenient.notices[0]).toStartWith('warning: the lesson "x leaks"');
+    const agent = await checkPrBody(dir, warn, { ...env, CLAUDECODE: '1' });
+    expect(agent.findings).toHaveLength(1);
+  });
+
+  test('check.lint warn carries over to the lessons of the PR body', () => {
+    expect(parseHarnessConfig({ check: { lint: 'warn' } }).prBody).toEqual({
+      ...DEFAULT_BODY_RULES,
+      lessons: 'warn',
+    });
+    expect(parseHarnessConfig({}).prBody).toEqual(DEFAULT_BODY_RULES);
+  });
 });
