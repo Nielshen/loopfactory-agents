@@ -55,8 +55,12 @@ agents.
   imports it; a section that is not plain `key: literal` pairs gives the defaults, so the guard
   can then differ from the CLI, which runs the file. It gives up after 250 ms and fails open: any
   error is silence. `LOOPFACTORY_MACHINE_GUARD=off` silences it; the eval runner sets it, so the
-  load of the machine that runs the evals never reaches a run. It stays under 100 ms per call even
-  on a heavily loaded laptop.
+  load of the machine that runs the evals never reaches a run. A repo's own settings can set it
+  too (`env` in `.claude/settings.json`), and a `machine` section can loosen the thresholds, so
+  neither is silent: at session start the guard shows the user a one-line `systemMessage` naming
+  the switch (unless `LOOPFACTORY_EVAL` marks an eval run) or each setting looser than the
+  default, and `loopfactory machine` prints the same as `note` lines. It stays under 100 ms per
+  call even on a heavily loaded laptop.
 - **`loopfactory machine --leftovers`** lists cleanup candidates with their sizes: worktrees of the
   repo whose branch is merged; worktrees whose branch is gone on the remote but holds commits not
   in the default branch; clean worktrees idle a week; folders beside the worktrees that git no
@@ -72,20 +76,31 @@ agents.
    branch created and pushed without one never counts, whatever its upstream), and every change
    of its HEAD is in the default branch (HEAD is reachable from it, or merging HEAD into it
    changes nothing, which covers a squash merge). It is clean (no change to a tracked file, no
-   untracked file), not locked, not the working directory of a running process, holds no ignored
+   untracked file, no file marked skip-worktree or assume-unchanged in `git ls-files -v`, whose
+   edits git status hides), not locked, not the working directory of a running process, holds no ignored
    files beyond build output, and neither its last commit, index or HEAD nor any file in it
    changed for `leftoverHours`. It is removed by `git worktree remove` without force, so git
    refuses anything unclean, and its branch stays: `git worktree add <path> <branch>` brings it
    back.
 2. A temp dir under one of the prefixes the harness itself creates (`src/machine/temp-prefixes.ts`:
-   `lf-test-` for every test, and the CLI's own scratch folders), owned by the user, idle
-   `leftoverHours`, holding no `.git` at any depth and no worktree of the repo.
+   `lf-test-` for every test, and the CLI's own scratch folders), owned by the user, with no
+   file in it changed for `leftoverHours` (the newest file counts, not the folder's own time;
+   symlinks are not followed), not the working directory of a running process, and holding no
+   worktree of the repo and no git repo at any depth: no `.git`, and no bare repo (`HEAD` beside
+   `objects/` and `refs/`).
    `loopfactory-review-` is not among them: review-external leaves its report there for a
    person. A test checks every `mkdtemp` of the repo against the list.
 
-Right before each removal it judges the leftover again from fresh facts: git status and ignored
-files, the processes working in it, the reflog, the `.git` search, and the newest file. Nothing
-modified in the last hour is removed, whatever `leftoverHours` says. It prints each removal with its size and the total freed. Everything else is listed only,
+Right before each removal it judges the leftover again from fresh facts: git status, hidden and
+ignored files, the processes working in it, the reflog, the repo search, and the newest file.
+Then it moves the leftover aside to a `.lf-trash-` sibling (`git worktree move` for a worktree),
+so nothing that writes by path reaches it any more, looks at it once more, and only then deletes
+it; if that last look finds a change, it moves the leftover back and keeps it. Nothing modified
+in the last hour is removed, whatever `leftoverHours` says.
+
+Removing a worktree takes the files in its ignored build-output folders with it (`node_modules`,
+`dist`, `build`, `coverage`, `.cache`, `target`, `.turbo`, `.next`, `.nuxt`, `.svelte-kit`,
+`.parcel-cache`, and `sweep.disposable`); any other ignored file keeps it. It prints each removal with its size and the total freed. Everything else is listed only,
 for a person or the session to decide. A branch is never deleted; `loopfactory sweep`, which
 asks GitHub, stays the tool for that.
 

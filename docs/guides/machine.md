@@ -38,11 +38,19 @@ loopfactory machine --leftovers --clean            # remove the safe ones
 loopfactory machine --leftovers --scratch <dir>    # also large entries of a scratchpad
 ```
 
-`--clean` removes only two kinds of leftover, both idle at least two hours. The first is a clean
-worktree whose branch has commits of its own that are all in the default branch, merged or
-squash-merged. The second is a temp dir the harness itself made that holds no git repo. Before
-each removal it looks again. It never touches a worktree with changes, a branch without commits
-of its own, or anything modified in the last hour, and it never deletes a branch. Everything else
+`--clean` removes only two kinds of leftover, both with no file changed for at least two hours.
+The first is a clean worktree whose branch has commits of its own that are all in the default
+branch, merged or squash-merged. The second is a temp dir the harness itself made that holds no
+git repo (bare ones included) and that no process works in. Before each removal it looks again,
+moves the leftover aside, looks once more, and only then deletes it. It never touches a worktree with changes, with files marked
+`--skip-worktree` or `--assume-unchanged`, or on a branch without commits of its own, nor anything
+modified in the last hour, and it never deletes a branch.
+
+Removing a worktree deletes the files in its ignored build-output folders along with it: whatever
+lies below a folder named `node_modules`, `dist`, `build`, `coverage`, `.cache`, `target`,
+`.turbo`, `.next`, `.nuxt`, `.svelte-kit` or `.parcel-cache`, or a name listed under
+`sweep.disposable` in `harness.config.ts`. Any other ignored file keeps the worktree on the list
+for you. Keep notes out of those folders. Everything else
 in the list is yours to decide: a branch gone on the remote with commits not in the default
 branch, worktrees idle a week, folders that are no longer worktrees, `target` and other build
 folders, a temp dir holding a repo, and large scratch files. Names it does not know are left out.
@@ -69,7 +77,11 @@ export default {
 The guard reads the top-level `machine` section as plain `key: value` pairs, without running the
 file. Keep the values literal: a computed value, a spread or a nested object makes the guard fall
 back to the defaults while `loopfactory machine`, which runs the file, uses yours. With `block:
-true` it refuses an `Agent` call on `stop` instead of warning. `LOOPFACTORY_MACHINE_GUARD=off`
-silences it. The full list is in the ADR.
+true` it refuses an `Agent` call on `stop` instead of warning. The full list is in the ADR.
+
+A repo's own settings can weaken the guard: `LOOPFACTORY_MACHINE_GUARD=off` in the environment,
+which a project's `.claude/settings.json` can set under `env`, silences it, and `machine` in
+`harness.config.ts` can loosen the thresholds. Both are visible: at session start the guard shows
+a one-line notice, and `loopfactory machine` prints a `note` line for each.
 
 Up: [guides](index.md).

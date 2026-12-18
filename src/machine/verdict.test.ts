@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_THRESHOLDS,
   judgeMachine,
+  looserThanDefaults,
   parseMachineConfig,
   verdictLine,
 } from './verdict.ts';
@@ -156,6 +157,23 @@ describe('parseMachineConfig', () => {
     expect(() => parseMachineConfig({ loadPerAgent: 0 })).toThrow('above 0');
     expect(() => parseMachineConfig({ block: 'yes' })).toThrow('true or false');
   });
+});
+
+test('looserThanDefaults names each setting that lets more agents start or cleans sooner', () => {
+  expect(looserThanDefaults(DEFAULT_THRESHOLDS)).toEqual([]);
+  expect(
+    looserThanDefaults({
+      ...DEFAULT_THRESHOLDS,
+      stopLoadPerCore: 3,
+      stopFreeDiskGb: 5,
+      maxAgents: 2,
+      leftoverHours: 1,
+    }),
+  ).toEqual([
+    'stopLoadPerCore 3 (default 2)',
+    'stopFreeDiskGb 5 (default 20)',
+    'leftoverHours 1 (default 2)',
+  ]);
 });
 
 test('verdictLine names the count and the reasons', () => {

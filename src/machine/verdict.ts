@@ -34,6 +34,12 @@ const NUMBER_KEYS = [
   'maxAgents',
   'leftoverHours',
 ] as const;
+/** Settings where a higher value lets more agents start; the rest the other way. */
+const HIGHER_IS_LOOSER: ReadonlySet<string> = new Set([
+  'throttleLoadPerCore',
+  'stopLoadPerCore',
+  'maxAgents',
+]);
 
 /**
  * The verdict for one sample; each reason names the reading and its limit.
@@ -124,6 +130,24 @@ export function parseMachineConfig(value: unknown): Thresholds {
   if (result.loadPerAgent === 0)
     throw new Error('harness.config.ts: machine.loadPerAgent must be above 0');
   return result;
+}
+
+/**
+ * The settings looser than the defaults, each as `key value (default d)`:
+ * higher load limits or `maxAgents`; lower disk and memory limits,
+ * `loadPerAgent` or `leftoverHours`. The CLI and the guard name them, so a
+ * repo cannot weaken the guard unseen.
+ */
+export function looserThanDefaults(limits: Thresholds): string[] {
+  const looser: string[] = [];
+  for (const key of NUMBER_KEYS) {
+    const value = limits[key];
+    const base = DEFAULT_THRESHOLDS[key];
+    const higherIsLooser = HIGHER_IS_LOOSER.has(key);
+    if (higherIsLooser ? value > base : value < base)
+      looser.push(`${key} ${value} (default ${base})`);
+  }
+  return looser;
 }
 
 /** One line per verdict for a person or a model; empty reasons on `ok`. */

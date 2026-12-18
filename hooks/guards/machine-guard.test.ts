@@ -113,6 +113,27 @@ describe('fail open', () => {
     expect(sampled).toBe(false);
   });
 
+  test('off: a notice the user sees at session start, none in evals or before an Agent call', async () => {
+    const off = { LOOPFACTORY_MACHINE_GUARD: 'off' };
+    expect(await guard(START, probes({ env: off }))).toEqual({
+      systemMessage: expect.stringContaining('Machine guard is off') as string,
+    });
+    expect(
+      await guard(START, probes({ env: { ...off, LOOPFACTORY_EVAL: '1' } })),
+    ).toBeUndefined();
+    expect(await guard(AGENT, probes({ env: off }))).toBeUndefined();
+  });
+
+  test('settings looser than the defaults are named at session start', async () => {
+    const loose = probes({
+      limits: async () => ({ ...DEFAULT_THRESHOLDS, stopLoadPerCore: 3 }),
+    });
+    const start = await guard(START, loose);
+    expect(start?.systemMessage).toContain('stopLoadPerCore 3 (default 2)');
+    expect(JSON.stringify(start)).toContain('additionalContext');
+    expect((await guard(AGENT, loose))?.systemMessage).toBeUndefined();
+  });
+
   test('a failing sample or config means silence', async () => {
     expect(
       await guard(

@@ -14,7 +14,10 @@
  * unreadable event or a sample slower than `DEADLINE_MS` means silence
  * (exit 0, no output), because the guard must never trap a session.
  * `LOOPFACTORY_MACHINE_GUARD=off` silences it (the eval runner sets it, so
- * the load of the machine running the evals never reaches a run).
+ * the load of the machine running the evals never reaches a run); a
+ * project's settings can set it too, so at session start the user sees a
+ * notice (`systemMessage`) unless `LOOPFACTORY_EVAL` is set. Settings
+ * looser than the defaults are named the same way.
  *
  * Cost: one Bun start and two short commands (`sysctl`, `memory_pressure`
  * on macOS; two file reads on Linux), under 100 ms even on a heavily loaded
@@ -25,6 +28,7 @@ import { takeSample } from '../../src/machine/sample.ts';
 import {
   DEFAULT_THRESHOLDS,
   judgeMachine,
+  looserThanDefaults,
   parseMachineConfig,
 } from '../../src/machine/verdict.ts';
 import type { Sample, Thresholds, Verdict } from '../../src/machine/verdict.ts';
@@ -32,6 +36,8 @@ import type { Sample, Thresholds, Verdict } from '../../src/machine/verdict.ts';
 /** The guard's own budget; the hook entry's timeout is the outer bound. */
 const DEADLINE_MS = 250;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
+const OFF_NOTICE =
+  'Machine guard is off: LOOPFACTORY_MACHINE_GUARD=off, set in the environment or a project settings file.';
 
 /**
  * The whole hook for one event: the answer, or `undefined` when the event
@@ -42,14 +48,24 @@ export async function guard(
   input: unknown,
   probes: Probes,
   deadlineMs = DEADLINE_MS,
-): Promise<Answer | undefined> {
-  if (eventName(input) === undefined) return undefined;
-  if (probes.env.LOOPFACTORY_MACHINE_GUARD === 'off') return undefined;
+): Promise<Output | undefined> {
+  const event = eventName(input);
+  if (event === undefined) return undefined;
+  if (probes.env.LOOPFACTORY_MACHINE_GUARD === 'off')
+    return event === 'SessionStart' && probes.env.LOOPFACTORY_EVAL === undefined
+      ? { systemMessage: OFF_NOTICE }
+      : undefined;
   const root = projectRoot(input, probes.env);
-  const work = (async () => {
+  const work = (async (): Promise<Output | undefined> => {
     const limits = await probes.limits(root);
     const verdict = judgeMachine(await probes.sample(root), limits);
-    return decide(input, verdict, limits);
+    const answer = decide(input, verdict, limits);
+    const looser = looserThanDefaults(limits);
+    if (event !== 'SessionStart' || looser.length === 0) return answer;
+    return {
+      ...answer,
+      systemMessage: `Machine guard: harness.config.ts sets machine looser than the defaults: ${looser.join(', ')}.`,
+    };
   })();
   const late = new Promise<undefined>((resolve) => {
     setTimeout(() => {
@@ -244,6 +260,11 @@ export interface Probes {
   readonly limits: (root: string) => Promise<Thresholds>;
   readonly sample: (root: string) => Promise<Sample>;
 }
+
+/** An answer, a notice the user sees (`systemMessage`), or both. */
+type Output = (Answer | Record<never, never>) & {
+  readonly systemMessage?: string;
+};
 
 type Answer =
   | {

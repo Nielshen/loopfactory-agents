@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import type { Io } from './check.ts';
+import { configSection, readHarnessConfig } from './harness-config.ts';
 /**
  * `loopfactory machine`: whether this machine can take more agents, and
  * what parallel agents left on its disk (ADR 0015).
@@ -22,18 +25,13 @@
  * Exit codes: 0 `ok` or `throttle`, or leftovers listed or cleaned; 1 `stop`,
  * or a removal failed; 2 usage error or a bad `machine` setting.
  */
-import { tmpdir } from 'node:os';
-import type { Io } from './check.ts';
-import { configSection, readHarnessConfig } from './harness-config.ts';
-import {
-  cleanLeftovers,
-  findLeftovers,
-  formatBytes,
-} from './machine/leftovers.ts';
+import { cleanLeftovers } from './machine/clean.ts';
+import { findLeftovers, formatBytes } from './machine/leftovers.ts';
 import type { Leftover } from './machine/leftovers.ts';
 import { takeSample } from './machine/sample.ts';
 import {
   judgeMachine,
+  looserThanDefaults,
   parseMachineConfig,
   verdictLine,
 } from './machine/verdict.ts';
@@ -75,11 +73,19 @@ export async function machine(
     return leftovers(options, { cwd, env, limits, disposable }, io);
   const sample = await takeSample({ cwd, detail: true });
   const verdict = judgeMachine(sample, limits);
+  const notices = machineNotices(limits, env);
   if (options.json)
     io.log(
-      JSON.stringify({ ...verdict, sample, thresholds: limits }, undefined, 2),
+      JSON.stringify(
+        { ...verdict, notices, sample, thresholds: limits },
+        undefined,
+        2,
+      ),
     );
-  else for (const line of report(sample, verdict, limits)) io.log(line);
+  else {
+    for (const line of report(sample, verdict, limits)) io.log(line);
+    for (const notice of notices) io.log(`  note    ${notice}`);
+  }
   return verdict.verdict === 'stop' ? 1 : 0;
 }
 
@@ -102,6 +108,24 @@ export function parseMachineArgs(
   }
   if ((clean || scratch !== undefined) && !leftovers) return undefined;
   return { json, leftovers, clean, scratch };
+}
+
+/**
+ * What weakens the guard, for the owner to see: the switch that silences
+ * it, and settings looser than the defaults.
+ */
+export function machineNotices(limits: Thresholds, env: Env): string[] {
+  const notices: string[] = [];
+  if (env.LOOPFACTORY_MACHINE_GUARD === 'off')
+    notices.push(
+      'LOOPFACTORY_MACHINE_GUARD=off: the guard hook is silent (set in the environment or a project settings file)',
+    );
+  const looser = looserThanDefaults(limits);
+  if (looser.length > 0)
+    notices.push(
+      `harness.config.ts sets machine looser than the defaults: ${looser.join(', ')}`,
+    );
+  return notices;
 }
 
 /** The report's lines: the verdict first, then one line per reading. */

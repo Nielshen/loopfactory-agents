@@ -1,5 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { machine, parseMachineArgs, report } from './machine.ts';
+import {
+  machine,
+  machineNotices,
+  parseMachineArgs,
+  report,
+} from './machine.ts';
 import { DEFAULT_THRESHOLDS } from './machine/verdict.ts';
 import type { Sample } from './machine/verdict.ts';
 import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
@@ -55,6 +60,17 @@ test('the report starts with the verdict and names every reading', () => {
   expect(text).toContain('85.0 GB free on /work');
   expect(text).toContain('claude 6, bun test 2, cargo 0, rustc 0');
   expect(text).toContain('--leftovers');
+});
+
+test('notices name the off switch and looser settings', () => {
+  expect(machineNotices(DEFAULT_THRESHOLDS, {})).toEqual([]);
+  const notices = machineNotices(
+    { ...DEFAULT_THRESHOLDS, throttleFreeDiskGb: 10 },
+    { LOOPFACTORY_MACHINE_GUARD: 'off' },
+  );
+  expect(notices).toHaveLength(2);
+  expect(notices[0]).toContain('LOOPFACTORY_MACHINE_GUARD=off');
+  expect(notices[1]).toContain('throttleFreeDiskGb 10 (default 40)');
 });
 
 test(

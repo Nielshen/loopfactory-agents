@@ -1,17 +1,19 @@
 /**
  * `loopfactory machine --leftovers`: what parallel agents left on the disk,
- * with sizes, and with `--clean` the removal of the safe classes only
- * (ADR 0015):
+ * with sizes; `--clean` removes the safe classes only (`./clean.ts`,
+ * ADR 0015):
  *
  * - a worktree of this repo whose branch has commits of its own (an entry
  *   `commit…` in the branch's reflog) and whose changes are all in the
  *   default branch (HEAD is reachable from it, or merging HEAD into it
  *   changes nothing: a squash merge), clean, holding no ignored files beyond
  *   build output, not locked, not in use, with no file, index or HEAD
- *   change for `leftoverHours` (safe: `git worktree remove` without force;
- *   its branch stays);
+ *   change for `leftoverHours`, no file marked skip-worktree or
+ *   assume-unchanged (safe: `git worktree remove` without force; its branch
+ *   stays);
  * - a temp dir under one of the harness's own prefixes
- *   (`./temp-prefixes.ts`), holding no git repo or worktree, idle
+ *   (`./temp-prefixes.ts`), holding no git repo (bare ones included) or
+ *   worktree, no process working in it, no file in it changed for
  *   `leftoverHours` (safe);
  * - anything else it finds is listed only: a worktree whose branch is gone
  *   on the remote but holds commits not in the default branch, a clean
@@ -19,15 +21,9 @@
  *   worktree, a build folder (`target`, `.turbo`, …) idle `leftoverHours`,
  *   a temp dir of the harness that holds a git repo, a large entry of the
  *   given scratchpad. A name it does not know is left alone.
- *
- * `--clean` judges each safe leftover again right before removing it, with
- * fresh facts (git status and ignored files, processes working in it, the
- * reflog, the newest file), and never removes anything modified in the
- * last hour, whatever `leftoverHours` says.
  */
-import { lstat, readdir, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { Io } from '../check.ts';
+import { lstat, readdir, stat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import { inspect, processCwds } from '../sweep.ts';
 import {
@@ -47,7 +43,7 @@ const MINUTES_PER_HOUR = 60;
 const RECENT_MS = HOUR;
 const IDLE_DAYS = 7;
 /** Build output and caches beyond `DISPOSABLE` that a removal may delete. */
-const BUILD_DIRS = [
+export const BUILD_DIRS = [
   'target',
   '.turbo',
   '.next',
@@ -59,6 +55,8 @@ const SCRATCH_MIN_BYTES = 100e6;
 const FIND_TIMEOUT_MS = 120_000;
 const BATCH = 4;
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
+export const HIDDEN =
+  'files hidden from git status (skip-worktree or assume-unchanged)';
 /** A reflog entry that made a commit on the branch itself. */
 const OWN_COMMIT = /^(?:commit|cherry-pick)\b/;
 
@@ -75,96 +73,12 @@ export async function findLeftovers(
   return sized(found);
 }
 
-/**
- * Removes the safe leftovers, each after a fresh judgement; prints each
- * removal and the space freed. A leftover that changed since is kept and
- * named.
- */
-export async function cleanLeftovers(
-  leftovers: readonly Leftover[],
-  options: LeftoverOptions,
-  io: Io,
-): Promise<CleanResult> {
-  const result: CleanResult = {
-    removed: [],
-    kept: [],
-    failed: [],
-    freedBytes: 0,
-  };
-  for (const leftover of leftovers) {
-    if (!leftover.safe) continue;
-    const blocker = await stillSafe(leftover, options);
-    if (blocker !== undefined) {
-      result.kept.push({ path: leftover.path, reason: blocker });
-      io.log(`Kept ${leftover.path}: ${blocker}`);
-      continue;
-    }
-    const error = await removeLeftover(leftover, options);
-    if (error !== undefined) {
-      result.failed.push({ path: leftover.path, reason: error });
-      io.error(`machine: could not remove ${leftover.path}: ${error}`);
-      continue;
-    }
-    result.removed.push({ path: leftover.path, bytes: leftover.bytes });
-    result.freedBytes += leftover.bytes;
-    io.log(`Removed ${leftover.path} (${formatBytes(leftover.bytes)})`);
-  }
-  io.log(`machine: freed ${formatBytes(result.freedBytes)}`);
-  return result;
-}
-
-/** Why a safe leftover must stay after all, undefined when it may go. */
-async function stillSafe(
-  leftover: Leftover,
-  options: LeftoverOptions,
-): Promise<string | undefined> {
-  const now = { ...options, now: Date.now() };
-  const repo = await repoContext(now);
-  if (leftover.kind === 'temp-dir') {
-    const blocker = await tempBlocker(leftover.path, repo);
-    if (blocker !== undefined) return blocker;
-    const touched = await modifiedWithin(leftover.path, RECENT_MS);
-    return touched === false ? undefined : 'modified in the last hour';
-  }
-  if (leftover.kind !== 'worktree') return 'not a safe class';
-  const entry = repo?.entries.find((each) => each.path === leftover.path);
-  if (repo === undefined || entry === undefined)
-    return 'no longer a worktree of this repo';
-  const verdict = await judgeWorktree(entry, repo, now);
-  if (verdict === undefined) return 'git could not read it';
-  return verdict.safe ? undefined : verdict.reason;
-}
-
-/** Undefined when removed, else why not. */
-async function removeLeftover(
-  leftover: Leftover,
-  options: LeftoverOptions,
-): Promise<string | undefined> {
-  if (leftover.kind === 'worktree') {
-    const root = await mainCheckout(options.cwd, options.env);
-    if (root === undefined) return 'not in a git repo';
-    const removed = await git(
-      ['worktree', 'remove', leftover.path],
-      root,
-      options.env,
-    );
-    return removed.code === 0 ? undefined : removed.stderr.trim();
-  }
-  if (leftover.kind !== 'temp-dir') return 'not a safe class';
-  try {
-    await rm(leftover.path, { recursive: true });
-    return undefined;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
-}
-
 export function formatBytes(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
   return `${Math.round(bytes / 1e6)} MB`;
 }
 
-async function repoContext(
+export async function repoContext(
   options: LeftoverOptions,
 ): Promise<RepoContext | undefined> {
   const root = await mainCheckout(options.cwd, options.env);
@@ -225,7 +139,7 @@ async function repoLeftovers(
  * looks for a file modified within `leftoverHours`. Undefined when git
  * cannot read it.
  */
-async function judgeWorktree(
+export async function judgeWorktree(
   entry: WorktreeEntry,
   repo: RepoContext,
   options: LeftoverOptions,
@@ -242,8 +156,7 @@ async function judgeWorktree(
   };
   const first = classifyWorktree(facts, classify);
   if (!first.safe) return first;
-  const window = Math.max(RECENT_MS, options.leftoverHours * HOUR);
-  const touched = await modifiedWithin(entry.path, window);
+  const touched = await modifiedWithin(entry.path, windowOf(options));
   return classifyWorktree({ ...facts, touched }, classify);
 }
 
@@ -269,6 +182,7 @@ export function classifyWorktree(
   if (facts.locked) return keep('locked');
   if (facts.inUse) return keep('in use');
   if (facts.dirty) return keep('uncommitted changes');
+  if (facts.hidden) return keep(HIDDEN);
   const idle = options.now - facts.lastActive;
   if (idle < RECENT_MS || facts.touched === true)
     return keep('modified in the last hour');
@@ -315,6 +229,7 @@ async function worktreeFacts(
     locked: entry.locked,
     inUse: repo.inUse.has(entry.path),
     dirty: worktree.dirty,
+    hidden: await hasHiddenFiles(entry.path, env),
     lastActive: worktree.lastActive,
     branch: entry.branch,
     ownCommits:
@@ -325,6 +240,19 @@ async function worktreeFacts(
     ignored: worktree.ignored,
     touched: undefined,
   };
+}
+
+/**
+ * Tracked files git status does not show: `git ls-files -v` tags them `S`
+ * (skip-worktree) or in lower case (assume-unchanged). A local edit there is
+ * invisible to `git worktree remove`, so the worktree is never safe.
+ */
+export async function hasHiddenFiles(path: string, env: Env): Promise<boolean> {
+  const listed = await git(['ls-files', '-v'], path, env);
+  if (listed.code !== 0) return true;
+  return listed.stdout
+    .split('\n')
+    .some((line) => line.startsWith('S ') || /^[a-z] /.test(line));
 }
 
 /** The branch's reflog holds a commit made on it, beyond its creation. */
@@ -463,24 +391,24 @@ async function tempLeftovers(
     const idle = options.now - info.mtimeMs;
     if (idle >= RECENT_MS) candidates.push({ path, idle });
   }
+  const context = {
+    repo,
+    cwds: candidates.length === 0 ? [] : await processCwds(options.env),
+    windowMs: windowOf(options),
+  };
   const found: Unsized[] = [];
   for (let index = 0; index < candidates.length; index += BATCH) {
     const batch = candidates.slice(index, index + BATCH);
     const blockers = await Promise.all(
-      batch.map(({ path }) => tempBlocker(path, repo)),
+      batch.map(({ path }) => tempBlocker(path, context)),
     );
     batch.forEach(({ path, idle }, at) => {
       const blocker = blockers[at];
-      const hours = `idle ${Math.floor(idle / HOUR)} h`;
-      const late = idle >= options.leftoverHours * HOUR;
       found.push({
         kind: 'temp-dir',
         path,
-        reason:
-          blocker === undefined
-            ? `harness temp dir, ${hours}${late ? '' : ` (safe after ${options.leftoverHours} h)`}`
-            : `harness temp dir, ${hours}, but ${blocker}`,
-        safe: blocker === undefined && late,
+        reason: `harness temp dir, folder idle ${Math.floor(idle / HOUR)} h${blocker === undefined ? '' : `, but ${blocker}`}`,
+        safe: blocker === undefined,
       });
     });
   }
@@ -488,24 +416,57 @@ async function tempLeftovers(
 }
 
 /**
- * Why a harness temp dir must stay: it holds a git repo or worktree (`.git`
- * at any depth), or it is or holds a worktree of the repo.
+ * Why a harness temp dir must stay: it is or holds a worktree of the repo,
+ * a process works in it, it holds a git repo (`.git`, or a bare repo's
+ * `HEAD` beside `objects/` and `refs/`) at any depth, or a file in it
+ * changed within `windowMs`.
  */
-async function tempBlocker(
+export async function tempBlocker(
   path: string,
-  repo: RepoContext | undefined,
+  context: TempContext,
 ): Promise<string | undefined> {
-  const registered = repo?.entries.find(
+  const registered = context.repo?.entries.find(
     (entry) => entry.path === path || entry.path.startsWith(`${path}/`),
   );
   if (registered !== undefined) return `holds the worktree ${registered.path}`;
-  const found = await exec(['find', path, '-name', '.git', '-print', '-quit'], {
-    cwd: '/',
-    timeoutMs: FIND_TIMEOUT_MS,
-  });
-  if (found.code !== 0) return 'could not look inside';
-  if (found.stdout.trim() !== '') return 'holds a git repo or worktree';
+  if (context.cwds.some((cwd) => cwd === path || cwd.startsWith(`${path}/`)))
+    return 'in use';
+  if (await holdsRepo(path)) return 'holds a git repo or worktree';
+  const touched = await modifiedWithin(path, context.windowMs);
+  if (touched === true) return 'modified in the last hour';
+  if (touched === 'window')
+    return `a file changed in the last ${Math.round(context.windowMs / HOUR)} h`;
   return undefined;
+}
+
+/** A `.git` entry, or a bare repo, anywhere below `path`; true when it cannot tell. */
+async function holdsRepo(path: string): Promise<boolean> {
+  const found = await exec(
+    [
+      'find',
+      path,
+      '-name',
+      '.git',
+      '-print',
+      '-prune',
+      '-o',
+      '-type',
+      'f',
+      '-name',
+      'HEAD',
+      '-print',
+    ],
+    { cwd: '/', timeoutMs: FIND_TIMEOUT_MS },
+  );
+  if (found.code !== 0) return true;
+  for (const line of found.stdout.split('\n')) {
+    if (line === '') continue;
+    if (basename(line) === '.git') return true;
+    const dir = dirname(line);
+    if ((await isDir(join(dir, 'objects'))) && (await isDir(join(dir, 'refs'))))
+      return true;
+  }
+  return false;
 }
 
 /** The scratchpad's entries of 100 MB or more; listed, never removed. */
@@ -547,14 +508,25 @@ async function diskUsage(entry: Unsized | Leftover): Promise<number> {
  * `'hour'` when a file below `path` changed in the last hour, `'window'`
  * when within `windowMs`, else `false`.
  */
-async function modifiedWithin(
+export async function modifiedWithin(
   path: string,
   windowMs: number,
 ): Promise<Touched> {
   const look = async (ms: number): Promise<boolean | undefined> => {
     const minutes = String(Math.ceil(ms / (HOUR / MINUTES_PER_HOUR)));
     const found = await exec(
-      ['find', path, '-mmin', `-${minutes}`, '-print', '-quit'],
+      [
+        'find',
+        path,
+        '-name',
+        '.git',
+        '-prune',
+        '-o',
+        '-mmin',
+        `-${minutes}`,
+        '-print',
+        '-quit',
+      ],
       { cwd: '/', timeoutMs: FIND_TIMEOUT_MS },
     );
     return found.code === 0 ? found.stdout.trim() !== '' : undefined;
@@ -564,6 +536,11 @@ async function modifiedWithin(
   const window = await look(windowMs);
   if (window !== false) return 'window';
   return false;
+}
+
+/** The idle window: `leftoverHours`, never less than an hour. */
+export function windowOf(options: LeftoverOptions): number {
+  return Math.max(RECENT_MS, options.leftoverHours * HOUR);
 }
 
 async function isDir(path: string): Promise<boolean> {
@@ -608,6 +585,8 @@ export interface WorktreeFacts {
   readonly locked: boolean;
   readonly inUse: boolean;
   readonly dirty: boolean;
+  /** Tracked files marked skip-worktree or assume-unchanged. */
+  readonly hidden: boolean;
   /** Milliseconds since the epoch: the last commit, index or HEAD change. */
   readonly lastActive: number;
   readonly branch: string | undefined;
@@ -640,14 +619,14 @@ export interface Classification {
   readonly reason: string;
 }
 
-export interface CleanResult {
-  readonly removed: { path: string; bytes: number }[];
-  readonly kept: { path: string; reason: string }[];
-  readonly failed: { path: string; reason: string }[];
-  freedBytes: number;
+interface TempContext {
+  readonly repo: RepoContext | undefined;
+  /** Working directories of running processes. */
+  readonly cwds: readonly string[];
+  readonly windowMs: number;
 }
 
-interface RepoContext {
+export interface RepoContext {
   readonly root: string;
   readonly entries: readonly WorktreeEntry[];
   readonly defaultRef: string;

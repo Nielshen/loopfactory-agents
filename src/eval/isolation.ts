@@ -27,7 +27,7 @@ const PASSED = [
  * promptfoo without telemetry, update check, sharing or remote generation,
  * prompts kept verbatim; Claude Code without telemetry or error reports;
  * the plugin's machine guard silent, so the load of the machine that runs
- * the evals never reaches a run (ADR 0015).
+ * the evals never reaches a run, and without its notice (ADR 0015).
  */
 const FIXED: Readonly<Record<string, string>> = {
   PROMPTFOO_DISABLE_TELEMETRY: '1',
@@ -39,6 +39,7 @@ const FIXED: Readonly<Record<string, string>> = {
   DISABLE_TELEMETRY: '1',
   DISABLE_ERROR_REPORTING: '1',
   LOOPFACTORY_MACHINE_GUARD: 'off',
+  LOOPFACTORY_EVAL: '1',
 };
 
 /** Home-relative secret locations no run may read, with `Bash` or `Read`. */
