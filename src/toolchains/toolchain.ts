@@ -104,18 +104,18 @@ export interface Toolchain {
    */
   readonly keyInputs?: KeyInputs;
   /**
-   * The absolute directory the toolchain builds into for the project in
-   * `dir`, for a project with artifacts: a moved build directory (cargo's
-   * `CARGO_TARGET_DIR`, `build.target-dir`) must not leave the artifact
-   * steps reading a stale file. Undefined when it cannot tell.
-   */
-  /**
    * The project-relative directory every artifact of `harness.config.ts`
    * must lie under (cargo: `target`), so the artifact steps check what the
    * build wrote and not a committed file; the `toolchain-config` rule
    * reports any other.
    */
   readonly artifactRoot?: string;
+  /**
+   * The absolute directory the toolchain builds into for the project in
+   * `dir`, for a project with artifacts: a moved build directory (cargo's
+   * `CARGO_TARGET_DIR`, `build.target-dir`) must not leave the artifact
+   * steps reading a stale file. Undefined when it cannot tell.
+   */
   readonly buildDir?: (
     dir: string,
     env: Readonly<Record<string, string | undefined>>,
@@ -151,7 +151,9 @@ export interface LooseningScan {
   /**
    * Pure: the project's files (by project-relative path, the outside ones by
    * absolute path), the shape's rendered files of the same globs (empty for
-   * a project without a shape) and the environment. Notices list a
+   * a project without a shape), with the shape's `allowed/` files (a
+   * project may hold one as it is, such as a build script) under
+   * `allowed/…`, and the environment. Notices list a
    * loosening with its reason; findings are loosenings the language does
    * not allow.
    */

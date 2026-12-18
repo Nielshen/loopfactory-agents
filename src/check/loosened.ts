@@ -10,7 +10,7 @@
  * `expect` with its reason, and a lint lowered in `Cargo.toml` as a
  * finding), compared with the files of the project's shape.
  */
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { isAbsolute, join, posix, relative } from 'node:path';
 import { configSection } from '../harness-config.ts';
 import type { ProjectConfig } from '../harness-config.ts';
@@ -25,6 +25,7 @@ import type { Finding, RuleResult } from './shared.ts';
 import { shapeFile } from './toolchain-config.ts';
 
 const RULE = 'loosened';
+const ALLOWED = 'allowed';
 export async function checkLoosened(
   root: string,
   projects?: readonly ProjectConfig[],
@@ -145,7 +146,11 @@ async function readMatching(
   );
 }
 
-/** The shape's rendered project files that the scan reads. */
+/**
+ * The shape's rendered project files that the scan reads, and the files of
+ * its `allowed/` directory (a project may hold one as it is) under
+ * `allowed/…`.
+ */
 async function shapeFiles(
   shape: ShapeName,
   app: string,
@@ -159,6 +164,14 @@ async function shapeFiles(
     if (!globs.some((glob) => glob.match(name))) continue;
     const text = await shapeFile(shape, name, app);
     if (text !== undefined) files.set(name, text);
+  }
+  const allowed = join(SHAPES_DIR, shape, ALLOWED);
+  const names = await readdir(allowed, { recursive: true }).catch(() => []);
+  for (const name of names) {
+    const text = await readFile(join(allowed, name), 'utf8').catch(
+      () => undefined,
+    );
+    if (text !== undefined) files.set(`${ALLOWED}/${name}`, text);
   }
   return files;
 }

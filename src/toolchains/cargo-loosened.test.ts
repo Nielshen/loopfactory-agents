@@ -1,22 +1,15 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkLoosened } from '../check/loosened.ts';
 import { exec } from '../check/shared.ts';
 import { shapeFile } from '../check/toolchain-config.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   attributes,
   cargoConfigFiles,
   cargoLoosenings,
 } from './cargo-loosened.ts';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 const SHAPED = new Map([
   ['Cargo.toml', (await shapeFile('rust-wasm', 'Cargo.toml', 'app')) ?? ''],
@@ -324,8 +317,7 @@ describe('cargoLoosenings', () => {
   });
 
   test("a cargo config above a project but inside the repo, or ignored by git, is the repo's own, closed", async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-cargo-loosened-'));
-    made.push(root);
+    const root = await testTempDir('cargo-loosened-');
     await exec(['git', 'init', '-q'], { cwd: root });
     await mkdir(join(root, 'apps', 'app', 'src'), { recursive: true });
     await mkdir(join(root, '.cargo'), { recursive: true });

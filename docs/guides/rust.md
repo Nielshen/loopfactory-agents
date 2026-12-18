@@ -113,12 +113,16 @@ expectation rule below behaves as described.
   shape dropped or lowered, any `allow`, a deny-by-default lint or a group holding one below
   `deny`, a group below `deny` at priority 0 or more; and the configuration below.
 - **Every crate is in the workspace, and builds as the shape builds.** The steps run with
-  `--workspace`, so `loosened` reports a package that the root's `members` and their path
-  dependencies do not reach, `default-members` and `exclude`, and a `[workspace]` in any other
-  `Cargo.toml` (such a crate builds outside the project, with its own lints). A build script the
-  shape does not have (`build.rs`, `package.build`) is a finding too: it can set `CLIPPY_ARGS` or
-  `CLIPPY_CONF_DIR` for its crate. An artifact in `harness.config.ts` lies under `target/`, so
-  its budget, validation and interface check read what the build wrote.
+  `--workspace`, so `loosened` reports a package that the root's `members` and the path
+  dependencies of members do not reach, `exclude`, a `[workspace]` in any other `Cargo.toml`
+  (such a crate builds outside the project, with its own lints) and a path dependency outside
+  the project. `default-members` is fine: `--workspace` ignores it. A build script can set
+  `CLIPPY_ARGS` or `CLIPPY_CONF_DIR` for its crate, so it is part of the closed set by content:
+  a `build.rs` must equal the shape's copy (`shapes/rust-wasm/allowed/build.rs`, the kit's
+  `web/dist` embedder) apart from line endings, and a `package.build` naming another file is a
+  finding. A build script that mentions `rustc-env=CLIPPY` or `CLIPPY_ARGS` is a finding even
+  as a copy. An artifact in `harness.config.ts` lies under `target/`, so its budget, validation
+  and interface check read what the build wrote.
 - **The configuration is a closed set the shape owns.** Anything outside it is a finding, not a
   pattern to recognise. The repo's own `.cargo/config.toml` (the project's, or one above it
   inside the repo) may set only `source.*` and what the shape's copy sets, so flags, an argfile,

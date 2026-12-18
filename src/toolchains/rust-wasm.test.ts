@@ -12,9 +12,8 @@
  * fails. The advisory database comes from `cargo deny`'s own fetch into
  * CARGO_HOME on the first online run.
  */
-import { afterAll, describe, expect, test } from 'bun:test';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkLoosened } from '../check/loosened.ts';
 import { exec } from '../check/shared.ts';
@@ -22,6 +21,7 @@ import { checkToolchainConfig } from '../check/toolchain-config.ts';
 import { readHarnessConfig } from '../harness-config.ts';
 import type { LintLevel } from '../harness-config.ts';
 import { harnessFacts } from '../harness-facts.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { project, shape } from '../shape.ts';
 import { renderProject } from '../stubs.ts';
 import {
@@ -38,17 +38,8 @@ const COMPONENT = 'target/wasm32-wasip2/release/app.wasm';
 const CACHED = 'passed before on these files (--no-cache runs it)';
 const SLOW = 600_000;
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function temp(prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), `lf-test-${prefix}`));
-  made.push(dir);
-  return dir;
+  return testTempDir(prefix);
 }
 
 async function run(root: string, ...command: string[]): Promise<string> {
@@ -424,7 +415,7 @@ describe('the rules on a rendered rust-wasm project', () => {
     expect(loosened.notices).toEqual([]);
   });
 
-  test('loosened finds a build script the shape lacks, and an excluded path dependency with a workspace and lints of its own', async () => {
+  test("loosened finds a build script that is not the shape's copy, and an excluded path dependency with a workspace and lints of its own", async () => {
     const root = await rendered();
     await writeFile(join(root, 'build.rs'), 'fn main() {}\n');
     await edit(root, 'Cargo.toml', (text) =>
@@ -452,7 +443,7 @@ describe('the rules on a rendered rust-wasm project', () => {
         'Cargo.toml',
         '[workspace] exclude leaves crates out of the steps, which run with --workspace; list every crate in members',
       ],
-      ['build.rs', 'a build script the shape does not have'],
+      ['build.rs', "a build script that is not the shape's copy"],
       ['vendor/loose/Cargo.toml', 'a second [workspace]'],
     ]);
   });

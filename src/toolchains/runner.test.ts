@@ -1,9 +1,9 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import type { ProjectConfig } from '../harness-config.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   agentPullRequest,
   fixToolchains,
@@ -32,17 +32,8 @@ const EVERY_GATE: Step = {
 };
 const APP: ProjectConfig = { name: 'app', path: '.', stages: {} };
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function temp(prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), `lf-test-${prefix}`));
-  made.push(dir);
-  return dir;
+  return testTempDir(prefix);
 }
 
 async function git(root: string, ...args: string[]): Promise<string> {

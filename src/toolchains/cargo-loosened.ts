@@ -39,6 +39,8 @@ import { workspaceFindings } from './cargo-workspace.ts';
 import type { LooseningFinding, LooseningScan } from './toolchain.ts';
 
 const MANIFEST = 'Cargo.toml';
+/** Where the shape's files a project may hold as they are sit in `shape`. */
+const ALLOWED = 'allowed/';
 const CARGO_CONFIG = /(?:^|\/)\.cargo\/config(?:\.toml)?$/u;
 const LEVELS = ['allow', 'warn', 'deny', 'forbid'] as const;
 const ATTRIBUTE_START = /#\s*(!?)\s*\[/gu;
@@ -122,8 +124,10 @@ export const cargoLoosenings: LooseningScan = {
     findings.push(
       ...workspaceFindings(
         manifests,
-        new Set(files.keys()),
-        new Set(shape.keys()),
+        files,
+        [...shape]
+          .filter(([path]) => path.startsWith(ALLOWED))
+          .map(([, text]) => text),
       ),
       ...configEnv(env),
     );

@@ -12,8 +12,11 @@
  * Clippy gets these flags as `CARGO_ENCODED_RUSTFLAGS`, not after `--`:
  * those arguments travel in `CLIPPY_ARGS`, which a build script can
  * replace (`cargo::rustc-env=CLIPPY_ARGS=`); the flags are part of
- * `stepKey`, as are rustdoc's `RUSTDOCFLAGS`. Every step that builds takes
- * `--workspace`, so no member is left out.
+ * `stepKey`, as are rustdoc's `RUSTDOCFLAGS`. With `--target`, cargo does
+ * not give these flags to host units (build scripts, proc macros), so the
+ * wasm step does not forbid there; the host step, which always runs with
+ * it, does, and build scripts are a closed set (`cargo-workspace.ts`).
+ * Every step that builds takes `--workspace`, so no member is left out.
  *
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.

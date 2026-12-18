@@ -1,8 +1,8 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SHAPES_DIR } from '../harness-facts.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { exec } from './shared.ts';
 import {
   checkToolchainConfig,
@@ -10,13 +10,6 @@ import {
   productLists,
   shapeFile,
 } from './toolchain-config.ts';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 const DENY = join(SHAPES_DIR, 'rust-wasm', 'project', 'deny.toml');
 
@@ -90,8 +83,7 @@ describe('configDrift', () => {
 
 describe('checkToolchainConfig', () => {
   test("a shaped project's missing or loosened config is red", async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-toolchain-config-'));
-    made.push(root);
+    const root = await testTempDir('toolchain-config-');
     await exec(['git', 'init', '-q'], { cwd: root });
     await writeFile(
       join(root, 'harness.config.ts'),

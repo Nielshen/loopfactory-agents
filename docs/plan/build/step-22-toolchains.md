@@ -52,8 +52,9 @@ checks in 1.7 s cold (empty `target/`), 0.8 s warm, of which `cargo deny` (never
   findings are what the compiler cannot see: a lint lowered in `Cargo.toml`'s `[lints]`, a cargo
   config key outside `source.*` and the shape's (outside the repo also outside the families that
   cannot change a lint), a set variable of the `RUSTFLAGS` family (`sccache` as the rustc
-  wrapper aside), a build script the shape lacks, and a package outside the root workspace,
-  `default-members`, `exclude` or a second `[workspace]` (docs/guides/rust.md);
+  wrapper aside), a build script other than the shape's copy, and a package outside the root
+  workspace, `exclude`, a second `[workspace]` or a path dependency outside the project
+  (docs/guides/rust.md);
   `toolchain-config` also reports an artifact outside `target/`. The Rust toolchain configuration is a closed set the
   shape owns; anything outside it is a finding, not a pattern to recognise.
 - **Tool pins** (*open*): each module's `tools` with their SHA-256 per platform, read from
