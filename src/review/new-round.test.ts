@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import { draftRound } from './new-round.ts';
 
-const folder = mkdtempSync(join(tmpdir(), 'lf-test-review-new-round-'));
+const folder = testTempDirSync('review-new-round-');
 for (const name of [
   'card-A-dark-mode.png',
   'card-B-dark-mode.png',

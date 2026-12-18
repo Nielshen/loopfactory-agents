@@ -4,7 +4,7 @@
  * run, so a record's hashes name exactly what ran, whatever changes in the
  * working tree while the runs take minutes.
  */
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec, repoFiles } from '../check/shared.ts';
 import type { Source } from './targets.ts';
@@ -39,25 +39,30 @@ export async function snapshot(
   );
   const paths = listed.stdout.split('\n').filter((path) => path !== '');
   if (paths.length === 0) return;
+  // Beside `dest`, not in it: the archive must not land in the snapshot.
   const archive = `${dest}.tar`;
-  const archived = await exec(
-    [
-      'git',
-      'archive',
-      '--format=tar',
-      '-o',
-      archive,
-      source.commit,
-      '--',
-      ...paths,
-    ],
-    { cwd: root },
-  );
-  if (archived.code !== 0)
-    throw new Error(`git archive failed: ${archived.stderr.trim()}`);
-  const unpacked = await exec(['tar', '-xf', archive, '-C', dest], {
-    cwd: root,
-  });
-  if (unpacked.code !== 0)
-    throw new Error(`tar failed: ${unpacked.stderr.trim()}`);
+  try {
+    const archived = await exec(
+      [
+        'git',
+        'archive',
+        '--format=tar',
+        '-o',
+        archive,
+        source.commit,
+        '--',
+        ...paths,
+      ],
+      { cwd: root },
+    );
+    if (archived.code !== 0)
+      throw new Error(`git archive failed: ${archived.stderr.trim()}`);
+    const unpacked = await exec(['tar', '-xf', archive, '-C', dest], {
+      cwd: root,
+    });
+    if (unpacked.code !== 0)
+      throw new Error(`tar failed: ${unpacked.stderr.trim()}`);
+  } finally {
+    await rm(archive, { force: true });
+  }
 }

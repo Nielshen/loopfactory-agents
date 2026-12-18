@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { testPrefix } from '../machine/temp-prefixes.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { checkCopies, compareCopy } from './copies.ts';
 import type { CopyPair } from './copies.ts';
 
@@ -20,7 +19,7 @@ afterEach(async () => {
 async function repo(
   files: Record<string, string>,
 ): Promise<{ root: string; files: string[] }> {
-  const root = await mkdtemp(join(tmpdir(), testPrefix('copies-')));
+  const root = await testTempDir('copies-');
   dirs.push(root);
   await Promise.all(
     Object.entries(files).map(async ([path, text]) => {

@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   blastRadius,
   blastRadiusCommand,
   parseBlastArgs,
 } from './blast-radius.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
 import type { FixtureRepo } from './quality/test-repo.ts';
 
@@ -262,7 +262,7 @@ describe('blast-radius', () => {
   });
 
   test('outside a git work tree the risk is Unavailable', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-blast-none-'));
+    const dir = await testTempDir('blast-none-');
     await writeFile(join(dir, 'a.ts'), 'export const a = 1;\n');
     const { io, out, err } = capture();
     const code = await blastRadiusCommand(['main'], io, dir, {

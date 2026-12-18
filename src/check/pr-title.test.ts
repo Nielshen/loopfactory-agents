@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { checkPrTitle, prTitle } from './pr-title.ts';
 
 describe('checkPrTitle', () => {
@@ -44,7 +44,7 @@ describe('prTitle', () => {
   });
 
   test('reads the pull request event in CI', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-pr-title-'));
+    const dir = await testTempDir('pr-title-');
     const path = join(dir, 'event.json');
     await writeFile(
       path,
@@ -55,7 +55,7 @@ describe('prTitle', () => {
   });
 
   test('has no title for a CI run outside a pull request', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-pr-title-'));
+    const dir = await testTempDir('pr-title-');
     const path = join(dir, 'event.json');
     await writeFile(path, JSON.stringify({ ref: 'refs/heads/main' }));
     const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_PATH: path };
@@ -63,7 +63,7 @@ describe('prTitle', () => {
   });
 
   test('fails clearly on a missing or broken event file', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-pr-title-'));
+    const dir = await testTempDir('pr-title-');
     const broken = join(dir, 'event.json');
     await writeFile(broken, '{ not json');
     for (const path of [broken, join(dir, 'missing.json')]) {

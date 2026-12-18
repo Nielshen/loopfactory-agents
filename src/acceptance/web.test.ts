@@ -1,14 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   mkdirSync,
-  mkdtempSync,
   realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import { parseAcceptanceSection } from './config.ts';
 import { runAcceptance } from './run.ts';
 import { parseWebSettings, startServer } from './web.ts';
@@ -26,9 +25,7 @@ const BROWSER =
       () => false,
     ),
   ));
-const base = realpathSync(
-  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-web-')),
-);
+const base = realpathSync(testTempDirSync('acceptance-web-'));
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

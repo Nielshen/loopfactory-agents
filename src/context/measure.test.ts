@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { checkContextBudget } from '../check/context-budget.ts';
 import { context } from '../context.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   contextDirs,
   estimateTokens,
@@ -302,7 +302,7 @@ async function write(root: string, path: string, text: string): Promise<void> {
 }
 
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-context-'));
+  const dir = await testTempDir('context-');
   made.push(dir);
   return dir;
 }

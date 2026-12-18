@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { causedByResult, checkCausedBy } from './caused-by.ts';
 
 const made: string[] = [];
@@ -12,7 +13,7 @@ afterAll(async () => {
 });
 
 async function bodyFile(body: string): Promise<Record<string, string>> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-caused-by-'));
+  const dir = await testTempDir('caused-by-');
   made.push(dir);
   const file = join(dir, 'body.md');
   await writeFile(file, body);

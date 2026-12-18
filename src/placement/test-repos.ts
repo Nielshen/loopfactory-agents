@@ -3,10 +3,10 @@
  * managed host, a never-host that holds private data, an unmanaged one) and
  * a stub `gh` that records its calls. Nothing here reaches the network.
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import type { PlacementDeps } from '../placement.ts';
 
 const SHAPE_MODULE = join(import.meta.dir, '..', 'shape.ts');
@@ -25,9 +25,7 @@ export async function fixtureRepos(): Promise<{
   deps: PlacementDeps;
   calls: string[][];
 }> {
-  const base = await realpath(
-    await mkdtemp(join(tmpdir(), 'lf-test-placement-')),
-  );
+  const base = await realpath(await testTempDir('placement-'));
   made.push(base);
   const repos = join(base, 'repos');
   const env = gitEnv(base);

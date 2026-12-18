@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { CLI_SCRIPT } from '../usage/cli-verbs.ts';
 import { runVerbs, verbItems } from './verbs.ts';
 
@@ -76,7 +76,7 @@ describe('runVerbs', () => {
 
 describe('verbItems', () => {
   test('dates a verb by its first dispatch line, in either quote style, across a rename', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-unslop-verb-items-'));
+    const root = await testTempDir('unslop-verb-items-');
     made.push(root);
     await exec(['git', 'init', '-q', '-b', 'main'], { cwd: root });
     await mkdir(join(root, 'src'));

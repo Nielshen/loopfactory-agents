@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { PRIVATE_ALLOWLIST, checkPrivate, privateFindings } from './private.ts';
 import { exec } from './shared.ts';
 
@@ -116,7 +116,7 @@ describe('privateFindings', () => {
 
 describe('checkPrivate', () => {
   test('scans the files of a repo, untracked ones included, ignored ones not', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-private-'));
+    const root = await testTempDir('private-');
     await exec(['git', 'init', '-q'], { cwd: root });
     await writeFile(join(root, '.gitignore'), 'ignored.txt\n');
     await writeFile(join(root, 'clean.md'), 'nothing here\n');
@@ -127,7 +127,7 @@ describe('checkPrivate', () => {
   });
 
   test('checks the file paths too', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-private-'));
+    const root = await testTempDir('private-');
     await exec(['git', 'init', '-q'], { cwd: root });
     await writeFile(join(root, 'notes-acme.md'), 'nothing here\n');
     const result = await checkPrivate(root, { names: ['acme'] });
@@ -141,7 +141,7 @@ describe('checkPrivate', () => {
   });
 
   test('passes the internal-ranges switch on', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-private-'));
+    const root = await testTempDir('private-');
     await exec(['git', 'init', '-q'], { cwd: root });
     await writeFile(join(root, 'net.md'), `pod network ${LAN_IP}\n`);
     expect(
@@ -156,7 +156,7 @@ describe('checkPrivate', () => {
   });
 
   test('says when no private names list is available', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-private-'));
+    const root = await testTempDir('private-');
     await exec(['git', 'init', '-q'], { cwd: root });
     const result = await checkPrivate(root, { names: undefined });
     expectOnly(result.notices, 'no private names list');
@@ -170,7 +170,7 @@ describe('the private allowlist', () => {
     files: Record<string, string>,
     allowlist: unknown,
   ): Promise<string> {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-private-'));
+    const root = await testTempDir('private-');
     await exec(['git', 'init', '-q'], { cwd: root });
     await Promise.all([
       ...Object.entries(files).map(([file, text]) =>

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { checkLessons } from './lessons.ts';
 
 const TODAY = '2026-12-18';
@@ -14,7 +14,7 @@ afterAll(async () => {
 
 /** A repo with a rule file and the given lesson files. */
 async function repo(lessons: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-lessons-'));
+  const root = await testTempDir('lessons-');
   made.push(root);
   await mkdir(join(root, 'docs/lessons'), { recursive: true });
   await mkdir(join(root, 'src/check'), { recursive: true });
@@ -199,7 +199,7 @@ describe('lessons rule', () => {
   });
 
   test('a repo without docs/lessons passes with a notice', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-lessons-'));
+    const root = await testTempDir('lessons-');
     made.push(root);
     expect(await checkLessons(root, 'error', {}, TODAY)).toEqual({
       rule: 'lessons',

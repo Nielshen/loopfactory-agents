@@ -5,16 +5,15 @@ import {
   cp,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exec } from './check/shared.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { parseReviewArgs, reviewExternal } from './review-external.ts';
 import { agentEnv, agentOptions, toolPolicy } from './review-external/agent.ts';
 import type { AgentPaths } from './review-external/agent.ts';
@@ -50,7 +49,7 @@ afterAll(async () => {
 });
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-review-test-'));
+  const dir = await testTempDir('review-test-');
   made.push(dir);
   return dir;
 }

@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { branchPlan, handoff, parseHandoffArgs } from './handoff.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { fakeGithub } from './stack/fake-github.ts';
 import type { FakeGithub } from './stack/fake-github.ts';
 
@@ -119,7 +119,7 @@ describe('parseHandoffArgs', () => {
 
 describe('handoff --init', () => {
   test('writes the skeleton of the configured sections above the handoff, never over a file', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-handoff-init-'));
+    const dir = await testTempDir('handoff-init-');
     made.push(dir);
     await writeFile(
       join(dir, 'harness.config.ts'),

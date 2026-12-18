@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ignoreArgs, runCached } from '../check.ts';
 import type { Tool } from '../check.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { exec } from './shared.ts';
 
 const made: string[] = [];
@@ -14,7 +14,7 @@ afterAll(async () => {
 });
 
 async function temp(prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), `lf-test-${prefix}`));
+  const dir = await testTempDir(prefix);
   made.push(dir);
   return dir;
 }

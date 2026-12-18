@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import type { RedRecord } from '../red/record.ts';
 import { checkFixedTests } from './fixed-tests.ts';
 import { exec } from './shared.ts';
@@ -48,7 +48,7 @@ async function commit(
 
 /** `main` holds a stub and a test helper; HEAD is a feature branch. */
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-fixed-tests-'));
+  const root = await testTempDir('fixed-tests-');
   made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, 'src/sum.ts', 'export const sum = (): number => 0;\n');
@@ -314,7 +314,7 @@ describe('checkFixedTests', () => {
   });
 
   test('skips with a notice when there is no base branch', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-fixed-tests-'));
+    const root = await testTempDir('fixed-tests-');
     made.push(root);
     await git(root, 'init', '-q', '-b', 'feat/x');
     const result = await checkFixedTests(root, {});

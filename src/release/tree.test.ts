@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { sha256, treeList } from './tree.ts';
 
 async function git(root: string, ...args: string[]): Promise<string> {
@@ -25,7 +25,7 @@ async function put(
 
 describe('treeList', () => {
   test('lists every committed file in sha256sum format, sorted by byte', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-release-tree-'));
+    const root = await testTempDir('release-tree-');
     await git(root, 'init', '-q', '-b', 'main');
     const binary = new Uint8Array([0, 10, 255, 10, 13, 0]);
     await put(root, 'b.txt', 'bee\n');
@@ -57,7 +57,7 @@ describe('treeList', () => {
   });
 
   test('fails on a ref that does not exist', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-release-tree-'));
+    const root = await testTempDir('release-tree-');
     await git(root, 'init', '-q', '-b', 'main');
     expect(
       await treeList(root, 'v9.9.9').catch((error: unknown) => String(error)),

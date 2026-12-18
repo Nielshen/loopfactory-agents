@@ -1,12 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  appendFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
 import { readCase } from './eval/case.ts';
@@ -14,6 +7,7 @@ import { inputsHash, runInputs } from './eval/inputs.ts';
 import { readHistory } from './eval/records.ts';
 import type { EvalRecord, RunResult } from './eval/records.ts';
 import { WORKTREE, hashCase, hashTargets } from './eval/targets.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import {
   nextSteps,
   parseReleaseArgs,
@@ -67,7 +61,7 @@ async function addCase(root: string, name: string, tags: string) {
 
 /** A committed plugin repo with two cases and an empty history. */
 async function pluginRepo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-release-'));
+  const root = await testTempDir('release-');
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.claude-plugin/plugin.json', MANIFEST);
   await put(root, 'package.json', PACKAGE);
@@ -655,11 +649,7 @@ describe('release signature, checksum and notes', () => {
 
   test('checksum writes the list and notes print its digest', async () => {
     const root = await releasedRepo();
-    const file = join(
-      root,
-      '..',
-      `${root.split('/').at(-1) ?? 'x'}-tree.sha256`,
-    );
+    const file = join(await testTempDir('release-tree-'), 'tree.sha256');
     const { io: out, out: lines } = io();
     expect(
       await release(

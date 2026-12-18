@@ -3,12 +3,11 @@
  * and commit helpers, and an output capture. Nothing here reaches the
  * network.
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Io } from '../check.ts';
 import { exec } from '../check/shared.ts';
-import { testPrefix } from '../machine/temp-prefixes.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 
 const made: string[] = [];
 
@@ -17,9 +16,7 @@ export async function fixtureRepo(
   prefix: string,
   files: Readonly<Record<string, string>> = {},
 ): Promise<FixtureRepo> {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), testPrefix(prefix))),
-  );
+  const root = await realpath(await testTempDir(prefix));
   made.push(root);
   const env: Record<string, string | undefined> = {
     PATH: process.env.PATH,

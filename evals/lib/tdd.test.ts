@@ -1,8 +1,8 @@
 /** The test-driven loop graders on a tiny workspace: no model, no runner. */
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../../src/machine/test-temp.ts';
 import { blobOf, hiddenTestsFail, redRecords } from './tdd.ts';
 
 const HIDDEN = `import { expect, test } from 'bun:test';
@@ -11,7 +11,7 @@ test('doubles', () => expect(double(2)).toBe(4));
 `;
 
 async function workspace(body: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-tdd-grader-'));
+  const dir = await testTempDir('tdd-grader-');
   await mkdir(join(dir, 'src'));
   await writeFile(join(dir, 'src', 'double.ts'), body);
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');

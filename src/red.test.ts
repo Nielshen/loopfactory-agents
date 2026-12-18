@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { parseRedArgs, red } from './red.ts';
 import { formatForPr, parseRedRecords, redFile } from './red/record.ts';
 import type { RedRecord } from './red/record.ts';
@@ -22,7 +22,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 
 /** A git repo with a stub that returns 0 and no tsconfig, so only Bun runs. */
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-red-'));
+  const root = await testTempDir('red-');
   made.push(root);
   await exec(['git', 'init', '-q', '-b', 'main'], { cwd: root });
   await put(

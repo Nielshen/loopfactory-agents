@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { snapshot } from './snapshot.ts';
 import { WORKTREE, atCommit } from './targets.ts';
 
@@ -28,7 +28,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 }
 
 async function temp(prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), `lf-test-${prefix}`));
+  const dir = await testTempDir(prefix);
   made.push(dir);
   return dir;
 }

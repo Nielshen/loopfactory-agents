@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { CLI_SCRIPT } from './cli-verbs.ts';
 import { NO_REPO, repoResolver, verbScripts } from './repo.ts';
 
@@ -13,7 +13,7 @@ afterAll(async () => {
 });
 
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-repo-'));
+  const dir = await testTempDir('usage-repo-');
   made.push(dir);
   return dir;
 }

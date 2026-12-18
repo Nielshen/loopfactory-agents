@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { EvalRecord, RunResult } from '../eval/records.ts';
 import { WORKTREE, atCommit, hashCase, hashTargets } from '../eval/targets.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { checkPromptTdd } from './prompt-tdd.ts';
 import { exec } from './shared.ts';
 
@@ -36,7 +36,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 
 /** `main` holds one skill and nothing else; HEAD is a feature branch. */
 async function repo(): Promise<{ root: string; base: string }> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-prompt-tdd-'));
+  const root = await testTempDir('prompt-tdd-');
   made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.claude-plugin/plugin.json', '{"name":"p"}\n');
@@ -335,7 +335,7 @@ describe('checkPromptTdd: cases and records', () => {
   });
 
   test('skips with a notice when there is no base', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-prompt-tdd-'));
+    const root = await testTempDir('prompt-tdd-');
     made.push(root);
     await git(root, 'init', '-q', '-b', 'trunk');
     const result = await checkPromptTdd(root, {});

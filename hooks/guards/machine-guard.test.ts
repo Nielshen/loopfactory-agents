@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../../src/machine/test-temp.ts';
 import { DEFAULT_THRESHOLDS } from '../../src/machine/verdict.ts';
 import type { Sample, Verdict } from '../../src/machine/verdict.ts';
 import { decide, guard, repoLimits } from './machine-guard.ts';
@@ -221,7 +221,7 @@ describe('fail open', () => {
 
 describe('repoLimits', () => {
   test('reads plain pairs of machine in harness.config.ts as text', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
+    const root = await testTempDir('machine-guard-');
     made.push(root);
     await writeFile(
       join(root, 'harness.config.ts'),
@@ -235,7 +235,7 @@ describe('repoLimits', () => {
   });
 
   test('only the top-level section counts; comments, strings and nested keys do not', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
+    const root = await testTempDir('machine-guard-');
     made.push(root);
     await writeFile(
       join(root, 'harness.config.ts'),
@@ -255,7 +255,7 @@ describe('repoLimits', () => {
   });
 
   test('a computed value or a nested object gives the defaults', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
+    const root = await testTempDir('machine-guard-');
     made.push(root);
     for (const section of [
       'machine: { stopFreeDiskGb: 10, block: isCi }',
@@ -271,7 +271,7 @@ describe('repoLimits', () => {
   });
 
   test('defaults when the file, the section or a value cannot be read', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
+    const root = await testTempDir('machine-guard-');
     made.push(root);
     expect(await repoLimits(root)).toEqual(DEFAULT_THRESHOLDS);
     await writeFile(

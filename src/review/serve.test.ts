@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import { reviewConfig } from './config.ts';
 import { reviewHandler } from './serve.ts';
 import { writeRound } from './store.ts';
 import type { ReviewQuestion } from './types.ts';
 
-const repo = mkdtempSync(join(tmpdir(), 'lf-test-review-serve-'));
+const repo = testTempDirSync('review-serve-');
 const config = reviewConfig({ root: 'review', port: 3199 }, repo);
 const handle = reviewHandler(config);
 const media = join(config.root, 'media');

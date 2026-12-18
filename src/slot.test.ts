@@ -1,14 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  realpath,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from './machine/test-temp.ts';
 import { BUSY, acquireSlot, holders, slot, slotDir } from './slot.ts';
 import type { SlotKind } from './slot.ts';
 import { tempRepo } from './stack/test-repo.ts';
@@ -26,9 +19,7 @@ async function setup(): Promise<{
   a: string;
   b: string;
 }> {
-  const state = await realpath(
-    await mkdtemp(join(tmpdir(), 'lf-test-slot-state-')),
-  );
+  const state = await realpath(await testTempDir('slot-state-'));
   const first = await tempRepo('lf-slot-a-');
   const second = await tempRepo('lf-slot-b-');
   made.push(state, first.root, second.root);

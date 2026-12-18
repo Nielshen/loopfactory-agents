@@ -1,17 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { checkPins } from './check/pins.ts';
 import { checkStubs } from './check/stubs.ts';
 import { harnessFacts } from './harness-facts.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { project, shape } from './shape.ts';
 import {
   firstDifference,
@@ -50,7 +43,7 @@ async function input(): Promise<StubInput> {
 
 /** A product repo rendered from the shape, with the harness installed as a link. */
 async function productRepo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-stubs-'));
+  const root = await testTempDir('stubs-');
   made.push(root);
   for (const [path, content] of await renderRepo(await input())) {
     await mkdir(dirname(join(root, path)), { recursive: true });

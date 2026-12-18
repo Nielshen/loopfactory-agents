@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_FILE_SIZE } from './check/file-size.ts';
 import { checkPrBody } from './check/pr-body.ts';
@@ -11,6 +10,7 @@ import {
   parseHarnessConfig,
   readHarnessConfig,
 } from './harness-config.ts';
+import { testTempDir } from './machine/test-temp.ts';
 
 const made: string[] = [];
 afterAll(async () => {
@@ -20,7 +20,7 @@ afterAll(async () => {
 });
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-config-'));
+  const dir = await testTempDir('config-');
   made.push(dir);
   return dir;
 }

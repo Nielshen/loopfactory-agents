@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   GhError,
   causes,
@@ -28,7 +29,7 @@ async function stubGh(
   stdout: string,
   code = 0,
 ): Promise<{ env: Record<string, string | undefined>; argsFile: string }> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-metrics-gh-'));
+  const dir = await testTempDir('metrics-gh-');
   made.push(dir);
   const output = join(dir, 'output.txt');
   const argsFile = join(dir, 'args.txt');

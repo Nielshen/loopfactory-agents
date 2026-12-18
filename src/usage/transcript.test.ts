@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   INVALID_NAME,
   lineEvents,
@@ -34,7 +34,7 @@ afterAll(async () => {
 });
 
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-transcripts-'));
+  const dir = await testTempDir('usage-transcripts-');
   made.push(dir);
   return dir;
 }

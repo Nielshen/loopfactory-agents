@@ -1,20 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import { codeKey, keptFiles, keptFixture, readKept } from './kept.ts';
 import type { KeptRequest } from './kept.ts';
 
-const base = realpathSync(
-  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-kept-')),
-);
+const base = realpathSync(testTempDirSync('acceptance-kept-'));
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

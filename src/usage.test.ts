@@ -1,14 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from './machine/test-temp.ts';
 import { parseUsageArgs, usage } from './usage.ts';
 
 const NOW = new Date('2026-12-02T12:00:00Z');
@@ -45,7 +38,7 @@ function skillLine(id: string, skill: string, cwd: string): string {
 }
 
 async function setup(): Promise<Setup> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-verb-'));
+  const dir = await testTempDir('usage-verb-');
   made.push(dir);
   const repo = join(dir, 'app');
   await mkdir(join(repo, '.git'), { recursive: true });

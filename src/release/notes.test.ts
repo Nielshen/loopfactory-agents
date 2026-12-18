@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { previousTag, releaseNotes } from './notes.ts';
 import { sha256 } from './tree.ts';
 
@@ -24,7 +24,7 @@ async function commit(root: string, path: string, subject: string) {
 
 describe('releaseNotes', () => {
   test('lists the commits per area since the previous v tag', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-release-notes-'));
+    const root = await testTempDir('release-notes-');
     await git(root, 'init', '-q', '-b', 'main');
     await commit(root, 'src/old.ts', 'feat(old): before the first tag');
     await git(root, 'tag', 'v0.1.0');

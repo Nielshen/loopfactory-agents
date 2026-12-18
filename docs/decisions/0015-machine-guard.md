@@ -126,5 +126,10 @@ asks GitHub, stays the tool for that.
 - Every test of the harness makes its temp dirs under `lf-test-`, so leaked plain test dirs are
   cleaned. A leaked test dir that holds a git repo is listed for a person, never removed, because
   the rule cannot tell it from a real clone.
+- A `bun test` run of the harness works in a temp root of its own, `lf-test-run-` (the preload in
+  `bunfig.toml`, `src/machine/test-preload.ts`), which its child processes inherit, and fails
+  when a test leaves a dir under one of these prefixes in it; tests make theirs with
+  `testTempDir`, which removes them after the test even when it fails. The root goes at the end
+  of the run, with whatever tools left in it.
 
 Up: [decisions](index.md).

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { INVALID_NAME } from '../usage/transcript.ts';
 import { lineTokens, safeBranch, scanTokens } from './tokens.ts';
 
@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-metrics-tokens-'));
+  const dir = await testTempDir('metrics-tokens-');
   made.push(dir);
   return dir;
 }

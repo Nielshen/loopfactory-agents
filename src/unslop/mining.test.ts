@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { collect, commandHead, mineTranscripts, patterns } from './mining.ts';
 import type { SessionSignals } from './mining.ts';
 
@@ -142,7 +142,7 @@ describe('mining', () => {
   });
 
   test('reads files and skips the ones it cannot read', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-unslop-mining-'));
+    const dir = await testTempDir('unslop-mining-');
     await writeFile(join(dir, 'a.jsonl'), session('s1').join('\n'));
     await writeFile(join(dir, 'b.jsonl'), session('s2').join('\n'));
     const mined = await mineTranscripts(

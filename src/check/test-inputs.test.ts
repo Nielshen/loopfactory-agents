@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { changedFiles } from '../affected.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { exec } from './shared.ts';
 import { planSkips } from './test-inputs.ts';
 import type { SkipGraph } from './test-inputs.ts';
@@ -193,7 +193,7 @@ async function git(root: string, ...args: string[]): Promise<string> {
 }
 
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-inputs-'));
+  const root = await testTempDir('inputs-');
   made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await writeFile(join(root, 'a.txt'), 'a\n');

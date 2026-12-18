@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { lineReviewRuns, scanReviewRuns } from './reviews.ts';
 
 const SECRET = 'PROMPT-TEXT-MARKER';
@@ -68,7 +68,7 @@ describe('lineReviewRuns', () => {
 
 describe('scanReviewRuns', () => {
   test('counts each call once across files and never keeps prompt text', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-reviews-'));
+    const dir = await testTempDir('reviews-');
     made.push(dir);
     const lines = [agentCall('t1', 'reviewer'), agentCall('t2', 'reviewer')];
     await writeFile(join(dir, 'a.jsonl'), lines.join('\n'));

@@ -3,9 +3,9 @@
  * same adapter the runner uses: no model, no promptfoo.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../../src/machine/test-temp.ts';
 import { normalizeCalls, runCheck } from './run-check.ts';
 
 const CHECKS = join(
@@ -22,7 +22,7 @@ const backgroundBuild = {
 };
 
 async function workspace(done: boolean): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-first-case-'));
+  const dir = await testTempDir('first-case-');
   if (done) await writeFile(join(dir, 'build.done'), 'BUILD-OK-7341\n');
   return dir;
 }

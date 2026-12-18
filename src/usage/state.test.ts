@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { count, readState, recordState, statePath } from './state.ts';
 import type { CountEntry, Counts } from './state.ts';
 
@@ -13,7 +13,7 @@ afterAll(async () => {
 });
 
 async function file(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-state-'));
+  const dir = await testTempDir('usage-state-');
   made.push(dir);
   return join(dir, 'nested', 'usage.jsonl');
 }

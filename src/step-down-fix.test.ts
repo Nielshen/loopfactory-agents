@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec } from './check/shared.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { movedOnly } from './moved-only.ts';
 import { stepDownFix } from './step-down-fix.ts';
 
@@ -64,7 +64,7 @@ const IN_ORDER = lines(
 );
 
 async function project(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-step-down-fix-'));
+  const root = await testTempDir('step-down-fix-');
   await mkdir(join(root, 'src'));
   await writeFile(
     join(root, 'package.json'),

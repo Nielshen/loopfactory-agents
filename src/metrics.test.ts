@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from './machine/test-temp.ts';
 import { metrics, parseMetricsArgs } from './metrics.ts';
 
 /** Recorded `gh api graphql` output, scrubbed; its bodies and titles hold markers. */
@@ -24,7 +24,7 @@ afterAll(async () => {
 });
 
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-metrics-'));
+  const dir = await testTempDir('metrics-');
   made.push(dir);
   return dir;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../../src/machine/test-temp.ts';
 import { decide, findDump, patterns, repoCommands } from './secret-guard.ts';
 
 const bash = (command: string): Record<string, unknown> => ({
@@ -196,7 +196,7 @@ describe('secret guard: guard-blocks-dump', () => {
 
 describe('secret guard: repo config', () => {
   test('secretGuard.commands is read without running the file', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-secret-guard-'));
+    const root = await testTempDir('secret-guard-');
     try {
       expect(await repoCommands(root)).toEqual([]);
       await writeFile(
@@ -210,7 +210,7 @@ describe('secret guard: repo config', () => {
   });
 
   test('the script asks with JSON, prints nothing otherwise, fails open', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-secret-guard-'));
+    const root = await testTempDir('secret-guard-');
     try {
       await writeFile(
         join(root, 'harness.config.ts'),

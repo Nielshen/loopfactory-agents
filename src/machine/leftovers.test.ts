@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   lstat,
   mkdir,
-  mkdtemp,
   readdir,
   realpath,
   rm,
@@ -10,7 +9,6 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Glob } from 'bun';
 import { capture, fixtureRepo, removeFixtures } from '../quality/test-repo.ts';
@@ -24,6 +22,7 @@ import type {
   WorktreeFacts,
 } from './leftovers.ts';
 import { HARNESS_TEMP_PREFIXES } from './temp-prefixes.ts';
+import { testTempDir } from './test-temp.ts';
 
 /** Git fixtures, `lsof` and `find` take seconds; more under load. */
 const SLOW = 90_000;
@@ -159,16 +158,16 @@ test('every temp dir the repo makes is under a known prefix, review-external kep
   const site =
     /mkdtemp(?:Sync)?\(\s*(?:path\.)?join\(\s*(?:deps\.tmpRoot \?\? )?tmpdir\(\),\s*(['"`])([^'"`$]*)/g;
   const unknown: string[] = [];
-  for (const dir of ['src', 'hooks', 'evals/lib'])
+  for (const dir of ['src', 'hooks', 'evals/lib', 'config'])
     for await (const path of new Glob('**/*.ts').scan(join(REPO, dir))) {
       const text = await Bun.file(join(REPO, dir, path)).text();
       if (join(dir, path) === 'src/machine/leftovers.test.ts') continue;
       const calls = text.match(/\bmkdtemp(?:Sync)?\(/g)?.length ?? 0;
       const known = [
         ...[...text.matchAll(site)].map((match) => match[2] ?? ''),
-        ...[...text.matchAll(/mkdtemp\(join\(tmpdir\(\), testPrefix\(/g)].map(
-          () => 'lf-test-',
-        ),
+        ...[
+          ...text.matchAll(/mkdtemp(?:Sync)?\(join\(tmpdir\(\), testPrefix\(/g),
+        ].map(() => 'lf-test-'),
       ];
       if (known.length !== calls)
         unknown.push(`${dir}/${path}: a mkdtemp without a literal prefix`);
@@ -204,9 +203,7 @@ describe('leftovers in a git repo', () => {
     await repo.commit('chore: an old base', { 'base.txt': 'base' });
     worktrees = `${repo.root}.worktrees`;
     made.push(worktrees);
-    const remote = await realpath(
-      await mkdtemp(join(tmpdir(), 'lf-test-machine-remote-')),
-    );
+    const remote = await realpath(await testTempDir('machine-remote-'));
     made.push(remote);
     await repo.git('init', '--quiet', '--bare', remote);
     await repo.git('remote', 'add', 'origin', remote);
@@ -360,9 +357,7 @@ describe('leftovers in a git repo', () => {
     );
     await writeFile(join(tree('skipped'), 'skipped.txt'), 'a local edit');
     await mkdir(join(worktrees, 'stray', 'node_modules'), { recursive: true });
-    temp = await realpath(
-      await mkdtemp(join(tmpdir(), 'lf-test-machine-tmp-')),
-    );
+    temp = await realpath(await testTempDir('machine-tmp-'));
     made.push(temp);
     await mkdir(join(temp, 'lf-test-old-leak'));
     await writeFile(join(temp, 'lf-test-old-leak', 'data'), 'x'.repeat(1000));
@@ -415,7 +410,7 @@ describe('leftovers in a git repo', () => {
     const fresh = new Date();
     await utimes(join(temp, 'lf-test-new-leak'), fresh, fresh);
     busy = Bun.spawn(['sleep', '300'], { cwd: join(temp, 'lf-test-busy') });
-    const links = await mkdtemp(join(tmpdir(), 'lf-test-machine-link-'));
+    const links = await testTempDir('machine-link-');
     made.push(links);
     link = join(links, 'tmp');
     await symlink(temp, link);

@@ -5,15 +5,15 @@
  * returns the sorted reports and the fixed files. Rules are so tested through
  * the same plugin API that runs them in use.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec, isRecord, toolBin } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { PLUGIN_PATH } from './plugin-path.ts';
 
 /** Lints `files` (paths relative to the project root) with one own rule. */
 export async function lintFixtures(fixture: Fixture): Promise<LintRun> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-rule-'));
+  const root = await testTempDir('rule-');
   try {
     await writeProject(root, fixture);
     const reports = await runOxlint(root, ['--format=json']);

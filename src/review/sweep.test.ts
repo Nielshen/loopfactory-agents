@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import { acceptanceRounds, judgeRounds, sweepRounds } from './sweep.ts';
 
-const base = mkdtempSync(join(tmpdir(), 'lf-test-review-sweep-'));
+const base = testTempDirSync('review-sweep-');
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

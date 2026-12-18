@@ -2,14 +2,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import {
   chmod,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   realpath,
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { issues } from './issues.ts';
 import {
@@ -18,6 +16,7 @@ import {
   parseFrontmatter,
   parseLabels,
 } from './issues/drafts.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { capture } from './quality/test-repo.ts';
 
 const made: string[] = [];
@@ -56,7 +55,7 @@ async function fixture(
   listed: readonly object[] = [],
   behavior = 'ok',
 ): Promise<Fixture> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'lf-test-issues-')));
+  const root = await realpath(await testTempDir('issues-'));
   made.push(root);
   await mkdir(join(root, 'bin'));
   for (const [path, text] of Object.entries(files)) {

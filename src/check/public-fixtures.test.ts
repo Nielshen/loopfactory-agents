@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { PRIVATE_ALLOWLIST, checkPrivate, privateFindings } from './private.ts';
 import { ipv6Groups, stringContents } from './public-fixtures.ts';
 import { exec } from './shared.ts';
@@ -188,7 +188,7 @@ describe('the public fixture allow-list', () => {
 
 describe('checkPrivate with publicFixtures', () => {
   async function repo(allowlist?: unknown): Promise<string> {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-fixtures-'));
+    const root = await testTempDir('fixtures-');
     await exec(['git', 'init', '-q'], { cwd: root });
     await mkdir(join(root, 'fixtures'));
     await writeFile(join(root, FIXTURE), '{ "host": "db.internal" }\n');
