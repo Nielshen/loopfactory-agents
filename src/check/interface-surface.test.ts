@@ -86,6 +86,7 @@ describe('versionLine', () => {
     expect(versionLine('v1')).toBe('1');
     expect(versionLine('01.0.0')).toBe('1');
     expect(versionLine('0.03')).toBe('0.3');
+    expect(versionLine('0.10')).toBe('0.10');
     expect(versionLine('1.4.0')).toBe('1');
     expect(versionLine('0.3.2')).toBe('0.3');
     expect(versionLine('0.4.0')).toBe('0.4');
@@ -119,11 +120,53 @@ describe('parseSnapshot: statements and shapes', () => {
     expect(surface).toEqual({
       version: '1.2.0',
       entries: new Map([
-        ['use wasi:http/types@0.3.{ request, response }', ''],
+        ['use wasi:http/types@0.3 request', ''],
+        ['use wasi:http/types@0.3 response', ''],
         ['import log', 'interface{ log: func(message: string); }'],
         ['export handle', 'func( request: request, ) -> response'],
       ]),
     });
+  });
+
+  test('wit: feature gates are dropped, each used name is its own entry, a pre-release keeps its line', () => {
+    const surface = parseSnapshot(
+      'wit',
+      [
+        'package a:b@0.10.0;',
+        'world w {',
+        '  @since(version = 0.2.0) import wasi:io/poll@0.2.6;',
+        '  @unstable(feature = x) export run: func();',
+        '  use wasi:io/streams@0.2.0-rc.1.{input-stream, output-stream};',
+        '}',
+      ].join('\n'),
+    );
+    expect(surface).toEqual({
+      version: '0.10.0',
+      entries: new Map([
+        ['import wasi:io/poll@0.2', ''],
+        ['export run', 'func()'],
+        ['use wasi:io/streams@0.2 input-stream', ''],
+        ['use wasi:io/streams@0.2 output-stream', ''],
+      ]),
+    });
+    expect(
+      parseSnapshot(
+        'wit',
+        'world w { use wasi:io/streams@0.2.0.{input-stream}; }',
+      ).entries,
+    ).toEqual(new Map([['use wasi:io/streams@0.2 input-stream', '']]));
+  });
+
+  test('json: a version is kept as written; a number with a fraction is refused', () => {
+    expect(
+      parseSnapshot('exports', '{"version":"0.10","exports":{}}').version,
+    ).toBe('0.10');
+    expect(parseSnapshot('exports', '{"version":2,"exports":{}}').version).toBe(
+      '2',
+    );
+    expect(() =>
+      parseSnapshot('exports', '{"version":0.10,"exports":{}}'),
+    ).toThrow('write the version as a string');
   });
 
   test('json: each field of an object field is an entry of its own', () => {

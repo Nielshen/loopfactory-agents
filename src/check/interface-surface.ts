@@ -12,8 +12,12 @@
  *   are entries too.
  * - `exports`: JSON, `{ version?, exports: { name: type } }`.
  * - `wit`: the WIT world text (`component.wit.snapshot`). Each `import`,
- *   `export`, `use` and `include` statement is an entry, also across lines;
- *   comments are dropped. A name's `@version` keys it by its version line
+ *   `export` and `include` statement, and each name a `use` brings in, is an
+ *   entry, also across lines; comments and feature gates (`@since(…)`,
+ *   `@unstable(…)`, `@deprecated(…)`) are dropped. A statement that cannot
+ *   be read (an inline interface with nested braces) is listed, never
+ *   dropped in silence. Known gaps: keys are not scoped by world, so two
+ *   worlds with the same item name share one entry. A name's `@version` keys it by its version line
  *   (`wasi:http/types@0.3.2` → `wasi:http/types@0.3`), so a bump within the
  *   line changes only the text and a move to another line is a removal and
  *   an addition. `package x:y@1.2.0;` gives the version. WIT is compared
@@ -34,7 +38,14 @@ export const INTERFACE_KINDS = ['routes', 'wit', 'ops', 'exports'] as const;
 /** Fields that document an entry and are not part of its type. */
 const PROSE = new Set(['summary', 'description', 'doc', 'docs', 'title']);
 /** A semantic version after `@` in a WIT name, and what follows it. */
-const WIT_VERSION = /^(.*?)@(\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?)(.*)$/;
+const WIT_VERSION =
+  /^(.*?)@(\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(.*)$/;
+/** A feature gate before a WIT item; the item is read without it. */
+const WIT_GATE = /@(?:since|unstable|deprecated)\s*\([^)]*\)/g;
+/** A keyword where a WIT statement starts: each must be read by `WIT_STATEMENT`. */
+const WIT_KEYWORD = /(?<=(?:^|[;{}])\s*)(?:import|export|use|include)\b/g;
+/** Characters of an unread statement a notice quotes. */
+const UNREAD_SHOWN = 60;
 /**
  * A WIT statement: keyword, then text up to its `;`, or up to a flat
  * `{ … }` block (an inline interface, the names of a `use`).
@@ -126,28 +137,53 @@ function addEntries(
   if (path === '') entries.set(key, JSON.stringify(own));
 }
 
-/** The statements of a WIT text, comments dropped; see the module comment. */
+/**
+ * The statements of a WIT text, comments and feature gates dropped; see
+ * the module comment. A statement that starts with a keyword but cannot be
+ * read (an inline interface with nested braces) is listed in `unread`.
+ */
 function witSurface(text: string): Surface {
   const code = text
     .replaceAll(/\/\*[\s\S]*?\*\//g, ' ')
     .replaceAll(/\/\/.*$/gm, '')
+    .replaceAll(WIT_GATE, ' ')
     .replaceAll(/\s+/g, ' ');
   const entries = new Map<string, string>();
+  const read = new Set<number>();
   let version: string | undefined;
-  for (const [, keyword = '', head = '', block = ''] of code.matchAll(
-    WIT_STATEMENT,
-  )) {
-    if (keyword === 'package') {
-      version ??= WIT_VERSION.exec(head)?.[2];
-      continue;
+  for (const match of code.matchAll(WIT_STATEMENT)) {
+    const [, keyword = '', head = '', block = ''] = match;
+    read.add(match.index);
+    if (keyword === 'package') version ??= WIT_VERSION.exec(head)?.[2];
+    else if (keyword === 'use') addUses(entries, head, block);
+    else {
+      const body = `${head}${block}`.trim();
+      const split = body.indexOf(': ');
+      const name = split === -1 ? body : body.slice(0, split);
+      const type = split === -1 ? '' : body.slice(split + 2).trim();
+      entries.set(`${keyword} ${witName(name.trim())}`, type);
     }
-    const body = `${head}${block}`.trim();
-    const split = body.indexOf(': ');
-    const name = split === -1 ? body : body.slice(0, split);
-    const type = split === -1 ? '' : body.slice(split + 2).trim();
-    entries.set(`${keyword} ${witName(name.trim())}`, type);
   }
-  return { version, entries };
+  const unread = [...code.matchAll(WIT_KEYWORD)]
+    .filter((match) => !read.has(match.index))
+    .map((match) => code.slice(match.index, match.index + UNREAD_SHOWN).trim());
+  return { version, entries, ...(unread.length === 0 ? {} : { unread }) };
+}
+
+/** One entry per name a `use` brings in: `use wasi:io/streams@0.2 input-stream`. */
+function addUses(
+  entries: Map<string, string>,
+  head: string,
+  block: string,
+): void {
+  const path = witName(head.trim().replace(/\.$/, ''));
+  const names = block
+    .slice(1, -1)
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '');
+  if (names.length === 0) entries.set(`use ${path}`, '');
+  for (const name of names) entries.set(`use ${path} ${name}`, '');
 }
 
 /** A WIT name with its `@version` cut to the version line. */
@@ -170,12 +206,20 @@ export function versionLine(version: string | undefined): string | undefined {
   return major === 0 ? `0.${Number(match[2] ?? '0')}` : String(major);
 }
 
+/**
+ * A version as written: a string, or a whole number. A number with a
+ * fraction is refused, since JSON reads `0.10` as `0.1`.
+ */
 function versionOf(json: unknown, key: string): string | undefined {
   if (!isRecord(json)) return undefined;
   const value = json[key];
-  return typeof value === 'string' || typeof value === 'number'
-    ? String(value)
-    : undefined;
+  if (typeof value === 'string') return value;
+  if (typeof value !== 'number') return undefined;
+  if (!Number.isInteger(value))
+    throw new Error(
+      `\`${key}\` ${value} is a number with a fraction: write the version as a string`,
+    );
+  return String(value);
 }
 
 function stringList(value: unknown, where: string): string[] {
@@ -200,4 +244,6 @@ export type InterfaceKind = (typeof INTERFACE_KINDS)[number];
 export interface Surface {
   readonly version: string | undefined;
   readonly entries: ReadonlyMap<string, string>;
+  /** Statements that could not be read, so are not compared (WIT only). */
+  readonly unread?: readonly string[];
 }

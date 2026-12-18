@@ -126,7 +126,7 @@ describe('interfaces', () => {
       `Interface: removes the health route for good\n${BODY}`,
     );
     expect(messages).toEqual([
-      'removed within version 1: GET /api/v1/health. Keep them; a breaking change moves to a new version, with an Interface: line that says "breaking" and names it',
+      'removed within version 1: GET /api/v1/health. Keep them; a breaking change moves to a new version and declares it with "Interface: breaking <version>: <what broke>"',
     ]);
   });
 
@@ -150,42 +150,97 @@ describe('interfaces', () => {
     ]);
   });
 
-  test('a new major version may remove only when the Interface line says breaking and names it', async () => {
+  test('a new major version may remove only when declared as "breaking <version>: …"', async () => {
     const made = await repo();
     await made.commit('v2', { [ROUTES]: routes('2', ALERTS) });
     const quiet = await run(made, `${LINE}${BODY}`);
     expect(quiet.messages).toEqual([
-      'moves to version 2 and removes or changes GET /api/v1/health: say so on the Interface: line with the word "breaking" and the version 2',
+      'moves to version 2 and removes or changes GET /api/v1/health: declare it on a line of its own, "Interface: breaking 2: <what broke and who must follow>"',
     ]);
     expect(quiet.notices).toEqual([
       `interface changed: ${ROUTES} (routes)`,
       `${ROUTES}: version 1 → 2`,
       `${ROUTES}: breaking in 2: GET /api/v1/health`,
     ]);
-    const said = await run(
-      made,
-      `Interface: breaking, v2 drops the health route; clients poll /alerts\n${BODY}`,
-    );
-    expect(said.messages).toEqual([]);
+    for (const line of [
+      'Interface: version 2 drops the health route, non-breaking for most clients',
+      'Interface: no breaking change in 2, only the health route goes',
+      'Interface: breaking, v2 drops the health route; clients poll /alerts',
+      'Interface: breaking 3: drops the health route for clients',
+      'Interface: breaking 2: health',
+    ])
+      expect((await run(made, `${line}\n${BODY}`)).messages).toContainEqual(
+        containing('"Interface: breaking 2: <what broke'),
+      );
+    for (const line of [
+      'Interface: breaking 2: drops the health route; clients poll /alerts',
+      '- **Interface:** Breaking v02: drops the health route for every client',
+    ])
+      expect((await run(made, `${line}\n${BODY}`)).messages).toEqual([]);
   });
 
-  test('a move back to a lower version, or a version added or dropped, fails', async () => {
+  test('a move back to a lower version, a version dropped, or one added with a removal fails', async () => {
     const made = await fixtureRepo('interfaces-', {
       [ROUTES]: routes('2', ALERTS, HEALTH),
-      'bare.json': `${JSON.stringify({ routes: [ALERTS] })}\n`,
+      'bare.json': `${JSON.stringify({ routes: [ALERTS, HEALTH] })}\n`,
+      'dropped.json': routes('1', ALERTS),
     });
     await made.git('switch', '--quiet', '-c', 'feat/x');
     await made.commit('versions', {
       [ROUTES]: routes('1', ALERTS, HEALTH, DEPLOYS),
       'bare.json': routes('1', ALERTS),
+      'dropped.json': `${JSON.stringify({ routes: [ALERTS] })}\n`,
     });
-    const { messages } = await run(made, `${LINE}${BODY}`, [
-      SNAPSHOT,
-      { snapshot: 'bare.json', kind: 'routes' },
-    ]);
+    const { messages } = await run(
+      made,
+      `Interface: breaking 1: drops the health route for all\n${LINE}${BODY}`,
+      [
+        SNAPSHOT,
+        { snapshot: 'bare.json', kind: 'routes' },
+        { snapshot: 'dropped.json', kind: 'routes' },
+      ],
+    );
     expect(messages).toEqual([
       'moves back from version 2 to 1: a version only goes up',
-      containing('adds the version 1 to a snapshot that had none'),
+      containing(
+        'adds the version 1 to a snapshot that had none and removes or changes entries',
+      ),
+      'drops its version 1: a snapshot keeps its version',
+    ]);
+  });
+
+  test('a version added to an unversioned snapshot passes with a plain Interface line when nothing breaks', async () => {
+    const made = await fixtureRepo('interfaces-', {
+      [ROUTES]: `${JSON.stringify({ routes: [ALERTS] })}\n`,
+    });
+    await made.git('switch', '--quiet', '-c', 'feat/x');
+    await made.commit('version', { [ROUTES]: routes('1', ALERTS, HEALTH) });
+    const body = `Interface: gives the routes version 1 and adds health\n${BODY}`;
+    expect(await run(made, body)).toEqual({
+      messages: [],
+      notices: [
+        `interface changed: ${ROUTES} (routes)`,
+        `${ROUTES}: adds GET /api/v1/health`,
+        `${ROUTES}: version (none) → 1`,
+      ],
+    });
+    expect((await run(made, BODY)).messages).toEqual([
+      containing('add an "Interface:" line'),
+    ]);
+  });
+
+  test('a WIT statement that cannot be read is named in a notice', async () => {
+    const file = 'component.wit.snapshot';
+    const made = await fixtureRepo('interfaces-', {
+      [file]:
+        'package a:b@1.0.0;\nworld w {\n  export api: interface { record r { a: u32 } get: func() -> r; }\n}\n',
+    });
+    await made.git('switch', '--quiet', '-c', 'feat/x');
+    const { notices } = await run(made, BODY, [
+      { snapshot: file, kind: 'wit' },
+    ]);
+    expect(notices).toEqual([
+      `${file}: not read, so not compared: export api: interface { record r { a: u32 } get: func() -> r`,
     ]);
   });
 
@@ -333,12 +388,13 @@ describe('the Interface line', () => {
       expect(interfaceProblems(`Interface: ${value}`, ['r'])).toEqual([
         containing('words of your own'),
       ]);
-    expect(
-      interfaceProblems(
-        'Interface: no breaking change; adds GET /api/v1/alerts with Page<Alert>',
-        ['r'],
-      ),
-    ).toEqual([]);
+    for (const value of [
+      'no breaking change; adds GET /api/v1/alerts with Page<Alert>',
+      'adds GET /api/v1/alerts, see [the alerts spec](docs/specs/alerts.md)',
+      'adds the [alerts route](docs/x.md) for the dashboard',
+      'adds `Vec<alert item>` to the list response',
+    ])
+      expect(interfaceProblems(`Interface: ${value}`, ['r'])).toEqual([]);
   });
 
   test('the planned interface a stacked draft names is no Interface line', () => {

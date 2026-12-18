@@ -9,11 +9,12 @@
  *   `Interface:` line saying what changed (`interfaceProblems`).
  * - Within one version line (the same major; `0.x` counts its minor), a
  *   removed entry or a changed type is red; an added entry passes.
- * - A move to a new version line may remove and change, but only in the
- *   open: the `Interface:` line must say "breaking" and name the new
- *   version, and the notice lists what broke. A move back to a lower
- *   version, and adding a version to a snapshot that had none or dropping
- *   one, are red.
+ * - A move to a new version line may remove and change, but only when
+ *   declared in a closed form, `Interface: breaking <new version>: <what
+ *   broke, in three words or more>`; the notice lists what broke. A move
+ *   back to a lower version and dropping a version are red. A version may
+ *   be added to a snapshot that had none, in a change that removes and
+ *   changes nothing.
  * - A missing or unreadable snapshot is red.
  *
  * Pure code: git and the files, and the body only when a snapshot changed
@@ -21,7 +22,11 @@
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { interfaceLinesOf, interfaceProblems } from '../handoff/body-check.ts';
+import {
+  interfaceLinesOf,
+  interfaceProblems,
+  isReason,
+} from '../handoff/body-check.ts';
 import { parseSnapshot, versionLine } from './interface-surface.ts';
 import type { InterfaceKind, Surface } from './interface-surface.ts';
 import { prBody } from './pr-body.ts';
@@ -31,8 +36,10 @@ import type { Finding, RuleResult } from './shared.ts';
 const RULE = 'interfaces';
 /** Entries a finding names before it says how many more there are. */
 const NAMED = 8;
+/** The declaration of a break: `breaking <version>: <what broke>`. */
+const BREAKING = /^breaking[ \t]+([^\s:]+)[ \t]*:[ \t]*(.*)$/i;
 const KEEP =
-  'Keep them; a breaking change moves to a new version, with an Interface: line that says "breaking" and names it';
+  'Keep them; a breaking change moves to a new version and declares it with "Interface: breaking <version>: <what broke>"';
 
 export async function checkInterfaces(
   root: string,
@@ -94,6 +101,31 @@ async function compareSnapshot(
   const after = parsed(file, kind, text);
   if ('finding' in after)
     return { changed: false, notices: [], findings: [after.finding] };
+  const unread = after.surface.unread ?? [];
+  const compared = await againstBase(root, entry, base, {
+    text,
+    surface: after.surface,
+  });
+  return unread.length === 0
+    ? compared
+    : {
+        ...compared,
+        notices: [
+          `${file}: not read, so not compared: ${unread.join('; ')}`,
+          ...compared.notices,
+        ],
+      };
+}
+
+/** The snapshot as it is now against its text at the base. */
+async function againstBase(
+  root: string,
+  entry: InterfaceSnapshot,
+  base: string | undefined,
+  now: { text: string; surface: Surface },
+): Promise<Compared> {
+  const { snapshot: file, kind } = entry;
+  const { text } = now;
   if (base === undefined) return { changed: false, notices: [], findings: [] };
   const before = await atBase(root, base, file);
   if (before === text) return { changed: false, notices: [], findings: [] };
@@ -104,7 +136,7 @@ async function compareSnapshot(
     notices.push(`${file} could not be read at the base: not compared`);
     return { changed: true, notices, findings: [] };
   }
-  return { changed: true, ...judge(entry, old.surface, after.surface) };
+  return { changed: true, ...judge(entry, old.surface, now.surface) };
 }
 
 /** What moved between two surfaces of a changed snapshot. */
@@ -128,15 +160,23 @@ function judge(
   notices.push(
     `${file}: version ${shown(before.version)} → ${shown(after.version)}`,
   );
-  const moved = versionMoveProblem(before.version, after.version);
-  const findings = moved === undefined ? [] : [{ file, message: moved }];
   const broken = [...removed, ...changed];
+  if (broken.length > 0)
+    notices.push(
+      `${file}: breaking in ${shown(after.version)}: ${named(broken)}`,
+    );
+  const moved = versionMoveProblem(
+    before.version,
+    after.version,
+    broken.length > 0,
+  );
+  if (moved !== undefined)
+    return { notices, findings: [{ file, message: moved }] };
   if (broken.length === 0 || after.version === undefined)
-    return { notices, findings };
-  notices.push(`${file}: breaking in ${after.version}: ${named(broken)}`);
+    return { notices, findings: [] };
   return {
     notices,
-    findings,
+    findings: [],
     breaking: { file, version: after.version, keys: broken },
   };
 }
@@ -213,9 +253,12 @@ function sameVersion(
 function versionMoveProblem(
   before: string | undefined,
   after: string | undefined,
+  breaks: boolean,
 ): string | undefined {
   if (before === undefined)
-    return `adds the version ${shown(after)} to a snapshot that had none: a version cannot open a way around the removal check; keep the snapshot unversioned or add the version without changing an entry`;
+    return breaks
+      ? `adds the version ${shown(after)} to a snapshot that had none and removes or changes entries in the same change: add the version first, in a pull request that removes and changes nothing`
+      : undefined;
   if (after === undefined)
     return `drops its version ${before}: a snapshot keeps its version`;
   const from = numbers(versionLine(before));
@@ -237,31 +280,39 @@ function numbers(line: string | undefined): number[] | undefined {
 }
 
 /**
- * A finding unless an `Interface:` line says "breaking" and names the new
- * version (as written, or as `v<line>`).
+ * A finding unless an `Interface:` line declares the break in the one form
+ * that authorises it: `breaking <version>: <what broke>`, at the start of
+ * the value, with the snapshot's new version (`normalVersion`) and a reason
+ * of at least three words. Any other wording is a plain `Interface:` line.
  */
 function breakingProblem(lines: readonly string[], move: Breaking): Finding[] {
-  const names = [move.version.trim(), `v${versionLine(move.version) ?? ''}`];
-  const said = lines.some(
-    (line) =>
-      /\bbreaking\b/i.test(line) &&
-      names.some((name) =>
-        new RegExp(`(?<![\\w.])${escapeRegExp(name)}(?!\\w|\\.\\w)`, 'i').test(
-          line,
-        ),
-      ),
-  );
-  if (said) return [];
+  const declared = lines.some((line) => {
+    const match = BREAKING.exec(line);
+    return (
+      match !== null &&
+      normalVersion(match[1] ?? '') === normalVersion(move.version) &&
+      isReason(match[2] ?? '')
+    );
+  });
+  if (declared) return [];
   return [
     {
       file: move.file,
-      message: `moves to version ${move.version} and removes or changes ${named(move.keys)}: say so on the Interface: line with the word "breaking" and the version ${move.version}`,
+      message: `moves to version ${move.version} and removes or changes ${named(move.keys)}: declare it on a line of its own, "Interface: breaking ${move.version}: <what broke and who must follow>"`,
     },
   ];
 }
 
-function escapeRegExp(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+/** `v01.2.0` → `1.2.0`: no `v`, no leading zeros; a pre-release kept as written. */
+function normalVersion(version: string): string {
+  const text = version.trim().replace(/^v/i, '');
+  const dash = text.indexOf('-');
+  const core = dash === -1 ? text : text.slice(0, dash);
+  const rest = dash === -1 ? '' : text.slice(dash);
+  const parts = core
+    .split('.')
+    .map((part) => (/^\d+$/.test(part) ? String(Number(part)) : part));
+  return `${parts.join('.')}${rest}`;
 }
 
 function shown(version: string | undefined): string {

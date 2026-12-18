@@ -294,11 +294,22 @@ export function interfaceProblems(
     return [
       `the body says "Interface: ${said}", but the interface snapshot ${snapshots} changed: say what changed (${INTERFACE_FILL})`,
     ];
-  return values.some((value) => isReason(value) && !SLOT.test(value))
+  return values.some((value) => isReason(value) && !hasSlot(value))
     ? []
     : [
         `the "Interface:" line "${values[0] ?? ''}" does not say what changed in ${snapshots}: give it in at least ${MIN_REASON_WORDS} words of your own (${INTERFACE_FILL})`,
       ];
+}
+
+/**
+ * Whether a value still holds a template slot (`<what changed>`,
+ * `[what changed]`) outside inline code and the text of a markdown link,
+ * where angle and square brackets are ordinary.
+ */
+function hasSlot(value: string): boolean {
+  return SLOT.test(
+    value.replaceAll(/`[^`]*`/g, ' ').replaceAll(/\[[^\]]*\]\([^)]*\)/g, ' '),
+  );
 }
 
 /**
