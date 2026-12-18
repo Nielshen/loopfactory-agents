@@ -319,3 +319,32 @@ describe('the pins of a fresh product', () => {
     ]);
   });
 });
+
+describe('the rust-wasm shape', () => {
+  test('a new repo gets the Cargo configs beside the base, and one .gitignore for both', async () => {
+    const files = await renderRepo({
+      ...(await input()),
+      projects: [project('status', shape('rust-wasm'))],
+    });
+    for (const path of [
+      'Cargo.toml',
+      'Cargo.lock',
+      'src/lib.rs',
+      'rust-toolchain.toml',
+      'rustfmt.toml',
+      'clippy.toml',
+      'deny.toml',
+      '.config/nextest.toml',
+      '.cargo/config.toml',
+      'docs/specs/first.md',
+      'harness.config.ts',
+    ])
+      expect(files.has(path)).toBe(true);
+    expect(files.get('Cargo.toml')).toContain('name = "status"');
+    expect(files.get('harness.config.ts')).toContain("shape('rust-wasm')");
+    const ignored = (files.get('.gitignore') ?? '').split('\n');
+    expect(ignored).toContain('node_modules/');
+    expect(ignored).toContain('/target');
+    expect(ignored.filter((line) => line === '/target')).toHaveLength(1);
+  });
+});

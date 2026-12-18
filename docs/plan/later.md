@@ -13,7 +13,7 @@ title: "Later, not now"
   wanted.
 - Platform and deploy: the `platform` and `service` shapes, the constructs, the security rule
   catalog and the capabilities (sections [16](platform.md) and [17](security-rules.md), steps [16](build/step-16-deploy-checks.md) to [21](build/step-21-capabilities.md)).
-- More shapes (`expo-android`, Rust), an npm release, the official marketplace.
+- More shapes (`expo-android`, a Rust library beside `rust-wasm`), an npm release, the official marketplace.
 - `placement extract` for splitting a project out of its host.
 - A task cache (for example Turborepo) inside a product, only if a product's `check --changed`
   time shows the need. A shared package repo, only at the second consumer.

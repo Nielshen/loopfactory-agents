@@ -17,6 +17,7 @@
  */
 import { join } from 'node:path';
 import { isRecord } from './check/shared.ts';
+import type { ToolchainId } from './toolchains/toolchain.ts';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
 /** `.` or a relative path of lowercase segments, never `..`. */
@@ -26,8 +27,10 @@ const SEPARATORS = new Set([0x20_28, 0x20_29]);
 const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9._-]+)?$/;
 
 /**
- * The shapes: CI input, TypeScript base, acceptance adapter and the files a
- * tool loads from outside (knip's entry points), per project.
+ * The shapes: toolchain, CI input, TypeScript base, acceptance adapter and
+ * the files a tool loads from outside (knip's entry points), per project. A
+ * shape's toolchain is a language module in `src/toolchains/` (proposed,
+ * ADR 0013); its config files are the shape's project pieces.
  */
 const SHAPES = {
   'bun-web': {
@@ -41,6 +44,11 @@ const SHAPES = {
       start: ['bun', join(path, 'src/server.ts')],
       ready: '#app[data-ready]',
     }),
+  },
+  'rust-wasm': {
+    toolchain: 'cargo',
+    ci: { rustToolchainFile: 'rust-toolchain.toml' },
+    entries: [],
   },
 } satisfies Record<string, ShapeDefinition>;
 
@@ -156,12 +164,10 @@ function withShapeAcceptance(
   const given = isRecord(acceptance) ? acceptance : {};
   const own = isRecord(given.projects) ? given.projects : {};
   const derived = Object.fromEntries(
-    projects
-      .filter(isShapedProject)
-      .map((entry) => [
-        entry.name,
-        shapeDefinition(entry.shape).acceptance(entry.path),
-      ]),
+    projects.filter(isShapedProject).flatMap((entry) => {
+      const { acceptance: adapter } = shapeDefinition(entry.shape);
+      return adapter === undefined ? [] : [[entry.name, adapter(entry.path)]];
+    }),
   );
   return { ...given, projects: { ...derived, ...own } };
 }
@@ -211,14 +217,16 @@ export interface ShapeRef {
 }
 
 export interface ShapeDefinition {
-  /** The package manager the shape installs with; a host must use the same. */
-  readonly toolchain: string;
-  readonly tsconfigLib: readonly string[];
-  readonly ci: { readonly bunVersionFile: string };
+  /** The toolchain the shape builds with; a host must use the same. */
+  readonly toolchain: ToolchainId;
+  /** The TypeScript `lib` of a Bun shape. */
+  readonly tsconfigLib?: readonly string[];
+  /** The CI inputs, such as the file that pins the toolchain's version. */
+  readonly ci: Readonly<Record<string, string>>;
   /** Project-relative files a tool loads from outside. */
   readonly entries: readonly string[];
-  /** The acceptance entry of a project at `path`. */
-  readonly acceptance: (path: string) => Record<string, unknown>;
+  /** The acceptance entry of a project at `path`; none for a shape without an adapter yet. */
+  readonly acceptance?: (path: string) => Record<string, unknown>;
 }
 
 export interface ProjectOptions {

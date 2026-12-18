@@ -1,0 +1,70 @@
+---
+type: plan
+title: "Step 22: check runs the toolchain modules (proposed)"
+---
+
+# Step 22: check runs the toolchain modules (proposed)
+
+Proposed with [ADR 0013](../../decisions/0013-language-quality-contract.md). Already in the repo:
+the interface (`src/toolchains/toolchain.ts`), the Rust module (`src/toolchains/cargo.ts`), the
+registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is built.
+
+## Part 1: Rust in `check`
+
+- **Spike first:** the Rust guide's [unverified](../../guides/rust.md#unverified) points, on a
+  copy of the kit's `wasm-app` template; the result goes to `docs/spikes/` and can reopen single
+  points of the ADR.
+- **Runner:** for each project (`projects` of `harness.config.ts`, else the root),
+  `toolchainsAt(path)` gives its toolchains; `check` runs their `steps()` with
+  `{ path, offline, ci, artifacts, diff }`. Gates map to the existing parts, so `--only` and the
+  CI jobs stay: `format`, `lint`, `build` to `types`, `test` and `docs` to `tests`; `unused`,
+  `advisories`, `licences` and `sources` run as rules; `artifact` is a new part; `coverage` and
+  `mutation` run only with `--ci` or on request. A project whose toolchain misses a required gate
+  (`missingGates`) is red.
+- **Lanes:** steps of one lane run one after another, lanes and lane-less steps side by side and
+  beside the other languages' tools.
+- **Snapshots and budgets:** a step's `stdoutEquals` is compared with the committed file;
+  `sizeBudget` is checked after a pass and the size printed with its change.
+- **Rules:** `toolchain-config` (each module's `configs` match what the project's shape renders,
+  outside the product's marked lists; a product may be stricter); the `loosened` rule lists every
+  Rust `#[expect(…, reason = …)]`.
+- **Tool pins:** each module's `tools` with their SHA-256 per platform, read from
+  `LOOPFACTORY_TOOLS` or `PATH`; another version is a finding, as for `gitleaks`.
+  `CONTRIBUTING.md` and `setup` say how to fetch them from the mirror.
+- **Cache:** a step with `cacheable` is keyed like a TypeScript tool (the files git sees and the
+  command); `deny` is not cacheable.
+- **`--changed`:** a changed file matching a project's `affects` runs that project's steps; the
+  whole Cargo workspace, as incremental builds make that cheap.
+- **`red` and `mutate`:** a runner per toolchain. Rust: nextest's JUnit report, assertion failures
+  only; `cargo mutants --in-diff` for the targets of `mutation.targets`, scored as for TypeScript.
+- **Done when:** a fixture repo rendered from `rust-wasm` is green; one finding per gate turns it
+  red (a format diff, an `unwrap`, a failing test, a doc warning, an unused crate, a git
+  dependency, a GPL crate, a changed import in the WIT snapshot, a component over budget); a
+  second `check` on unchanged files runs no cacheable step; offline with the crates fetched, it is
+  green.
+- **Test:** `bun test` with the fixture; the Rust toolchain and tools as pinned, in CI.
+
+## Part 2: Bun behind the same interface
+
+`src/toolchains/bun.ts` takes over what `check.ts`, `affected.ts` and `src/check/knip.ts` know
+about TypeScript, one move per PR, each behaviour-preserving with the existing tests green:
+
+1. **Data:** `markers` (`package.json`), `affects` (today's `MODULE_FILE` and `ROOT_CONFIG` of
+   `affected.ts`), `configs` (the oxlint, oxfmt and knip configs), `tools` (pinned in
+   `package.json`, hashes from `bun.lock`).
+2. **Steps:** oxfmt (`format`), Oxlint with tsgolint (`lint`), `tsc --noEmit` (`build`),
+   `bun test` (`test`), knip (`unused`). `runTools` in `check.ts` becomes the runner of Part 1.
+3. **Interface additions Bun needs:** test shards, parallel runs and the timings file
+   (`ProjectContext.shard`), the import-graph test selection of `check --changed` (an optional
+   `selectTests(changed)`), and the lint baseline of an existing repo (an optional
+   `baseline()`); each stays inside `bun.ts`.
+4. **The missing gates:** `advisories` (`bun audit`, against a mirrored advisory source),
+   `licences` and `sources` (the registry and resolved URLs in `bun.lock`) do not exist for
+   TypeScript today. Until they do, `bun.ts` declares them as known gaps, which `check` prints as
+   notices instead of failing; each gap closes with its own PR.
+5. **Last:** `check.ts` and `affected.ts` no longer import a TypeScript tool by name.
+
+- **Reads:** [section 4](../coding-standards.md), [section 5](../inheritance.md),
+  [step 2a](step-02a-check.md), [step 13](step-13-quality-tools.md).
+
+Up: [build plan](index.md).

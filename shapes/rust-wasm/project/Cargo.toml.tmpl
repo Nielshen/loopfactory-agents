@@ -1,0 +1,72 @@
+[package]
+name = "{{app}}"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The project is a Cargo workspace of its own.
+[workspace]
+
+# Crates only from the product's curated list, pinned exactly ("=x.y.z").
+[dependencies]
+
+[dev-dependencies]
+
+# Warnings here, errors in `check` (`-D warnings`): a red test still compiles
+# and cargo-mutants builds its mutants. Loosen only with
+# #[expect(lint, reason = "...")] (docs/guides/rust.md in the harness).
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+let_underscore_drop = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+indexing_slicing = "warn"
+string_slice = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+wildcard_enum_match_arm = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+invalid_html_tags = "warn"
+unescaped_backticks = "warn"
+redundant_explicit_links = "warn"
+missing_crate_level_docs = "warn"
+
+[lints]
+workspace = true
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+overflow-checks = true

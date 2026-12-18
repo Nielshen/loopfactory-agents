@@ -56,6 +56,18 @@ describe('defineConfig', () => {
     });
   });
 
+  test('a shape without an acceptance adapter adds no acceptance entry', () => {
+    const config = defineConfig({
+      product: PRODUCT,
+      projects: [project('core', shape('rust-wasm'))],
+    });
+    expect(config.acceptance).toEqual({ projects: {} });
+    expect(entryPoints(config)).toEqual([
+      '*.config.ts',
+      'acceptance/*.spec.ts',
+    ]);
+  });
+
   test('refuses a missing product block, a bad owner and a project listed twice', () => {
     expect(() =>
       defineConfig({ product: { ...PRODUCT, summary: ' ' } }),

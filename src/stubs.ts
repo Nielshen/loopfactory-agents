@@ -178,13 +178,16 @@ export async function renderRepo(
       files.set(path, content);
   for (const entry of input.projects)
     for (const [path, content] of await renderProject(input, entry))
-      files.set(
-        path,
-        path === 'package.json'
-          ? mergeJson(files.get(path) ?? '{}', content)
-          : content,
-      );
+      files.set(path, merged(path, files.get(path), content));
   return files;
+}
+
+/** A root `package.json` merges into the base one and a root `.gitignore` adds its lines; anything else replaces. */
+function merged(path: string, base: string | undefined, extra: string): string {
+  if (base === undefined) return extra;
+  if (path === 'package.json') return mergeJson(base, extra);
+  if (path === '.gitignore') return mergeLines(base, extra);
+  return extra;
 }
 
 /** The project pieces of one project, at its path. */
@@ -336,6 +339,15 @@ async function filesUnder(dir: string): Promise<string[]> {
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name))
     .toSorted();
+}
+
+/** The lines of `base`, then those of `extra` that `base` lacks. */
+function mergeLines(base: string, extra: string): string {
+  const have = new Set(base.split('\n'));
+  const added = extra
+    .split('\n')
+    .filter((line) => line !== '' && !have.has(line));
+  return `${base.replace(/\n*$/, '\n')}${added.map((line) => `${line}\n`).join('')}`;
 }
 
 /** `extra` merged into `base`, both JSON objects; nested objects merge, other values from `extra`. */

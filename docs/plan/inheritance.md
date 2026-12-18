@@ -33,6 +33,7 @@ composition per kind of project:
 | Shape | CI input | TypeScript base | Acceptance adapter | Extra pieces | When |
 |---|---|---|---|---|---|
 | `bun-web` | Bun, browser | bundler, DOM | `web` | none | [step 7](build/step-07-setup-placement.md) |
+| `rust-wasm` | Bun for the harness, `rust-toolchain.toml` | none | none yet; a smoke test under `wash dev` in the product | the Cargo configs and the mirror's `.cargo/config.toml`; toolchain module `cargo` ([ADR 0013](../decisions/0013-language-quality-contract.md)) | proposed, [step 22](build/step-22-toolchains.md) |
 | `expo-android` | Bun, emulator | Expo | `android` | two domain skills as recommended | later |
 | `service` | Bun, container build | server | none, or `web` against an API | an image workflow, the line that names its platform, and its registration in a platform repo ([section 16](platform.md)) | later |
 | `platform` | Bun, manifest render | node | none | a repo shape of its own: the config repo of [section 16](platform.md), with its Pulumi bootstrap, constructs and policies | later |
