@@ -1,11 +1,11 @@
 ---
 type: plan
-title: "Step 22: check runs the toolchain modules (proposed)"
+title: "Step 22: check runs the toolchain modules"
 ---
 
-# Step 22: check runs the toolchain modules (proposed)
+# Step 22: check runs the toolchain modules
 
-Proposed with [ADR 0013](../../decisions/0013-language-quality-contract.md). Already in the repo:
+Accepted with [ADR 0013](../../decisions/0013-language-quality-contract.md) (owner, 2026-12-18). Already in the repo:
 the interface (`src/toolchains/toolchain.ts`), the Rust module (`src/toolchains/cargo.ts`), the
 registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is built.
 
@@ -16,7 +16,9 @@ registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is
   points of the ADR.
 - **Runner:** for each project (`projects` of `harness.config.ts`, else the root),
   `toolchainsAt(path)` gives its toolchains; `check` runs their `steps()` with
-  `{ path, offline, ci, artifacts, diff }`. Gates map to the existing parts, so `--only` and the
+  `{ path, offline, ci, lint, artifacts, diff }`, where `lint` is
+  `effectiveLint(check.lint, env)`: the repo's level, `error` in an agent's session. A passing
+  step with `showOutput` prints its output, so a `warn` repo sees its findings. Gates map to the existing parts, so `--only` and the
   CI jobs stay: `format`, `lint`, `build` to `types`, `test` and `docs` to `tests`; `unused`,
   `advisories`, `licences` and `sources` run as rules; `artifact` is a new part; `coverage` and
   `mutation` run only with `--ci` or on request. A project whose toolchain misses a required gate
@@ -54,15 +56,18 @@ about TypeScript, one move per PR, each behaviour-preserving with the existing t
    `package.json`, hashes from `bun.lock`).
 2. **Steps:** oxfmt (`format`), Oxlint with tsgolint (`lint`), `tsc --noEmit` (`build`),
    `bun test` (`test`), knip (`unused`). `runTools` in `check.ts` becomes the runner of Part 1.
-3. **Interface additions Bun needs:** test shards, parallel runs and the timings file
+3. **Strictness for TypeScript:** at `warn`, `lintConfig` lowers every rule outside Oxlint's
+   `correctness` category to `warn` and `check` runs Oxlint without `--deny-warnings`; at
+   `error` nothing changes. The shape `bun-web` stays at `error`.
+4. **Interface additions Bun needs:** test shards, parallel runs and the timings file
    (`ProjectContext.shard`), the import-graph test selection of `check --changed` (an optional
    `selectTests(changed)`), and the lint baseline of an existing repo (an optional
    `baseline()`); each stays inside `bun.ts`.
-4. **The missing gates:** `advisories` (`bun audit`, against a mirrored advisory source),
+5. **The missing gates:** `advisories` (`bun audit`, against a mirrored advisory source),
    `licences` and `sources` (the registry and resolved URLs in `bun.lock`) do not exist for
    TypeScript today. Until they do, `bun.ts` declares them as known gaps, which `check` prints as
    notices instead of failing; each gap closes with its own PR.
-5. **Last:** `check.ts` and `affected.ts` no longer import a TypeScript tool by name.
+6. **Last:** `check.ts` and `affected.ts` no longer import a TypeScript tool by name.
 
 - **Reads:** [section 4](../coding-standards.md), [section 5](../inheritance.md),
   [step 2a](step-02a-check.md), [step 13](step-13-quality-tools.md).

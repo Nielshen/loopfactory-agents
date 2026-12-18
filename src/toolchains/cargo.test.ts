@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { SHAPES_DIR } from '../harness-facts.ts';
 import { shapeDefinition } from '../shape.ts';
 import { RUST_CHANNEL, WASM_TARGET, cargo, cargoSteps } from './cargo.ts';
-import { missingGates } from './toolchain.ts';
+import { effectiveLint, missingGates } from './toolchain.ts';
 import type { ProjectContext } from './toolchain.ts';
 import { toolchainById, toolchainsAt } from './index.ts';
 
@@ -13,6 +13,7 @@ const PROJECT: ProjectContext = {
   path: '.',
   offline: false,
   ci: false,
+  lint: 'error',
   artifacts: [],
 };
 const SHAPE_PROJECT = join(SHAPES_DIR, 'rust-wasm', 'project');
@@ -47,6 +48,23 @@ describe('the cargo toolchain', () => {
       'check',
     ]);
     expect(deny?.cacheable).toBe(false);
+  });
+
+  test('at warn, clippy and rustdoc report and pass; every other step is the same as at error', () => {
+    const strict = cargoSteps(PROJECT);
+    const lenient = cargoSteps({ ...PROJECT, lint: 'warn' });
+    const lintSteps = new Set(['clippy', `clippy:${WASM_TARGET}`, 'rustdoc']);
+    for (const step of lenient.filter((entry) => lintSteps.has(entry.name))) {
+      expect(step.command).not.toContain('-D');
+      expect(step.env?.RUSTDOCFLAGS).toBeUndefined();
+      expect(step.showOutput).toBe(true);
+    }
+    expect(
+      strict.find((step) => step.name === 'rustdoc')?.env?.RUSTDOCFLAGS,
+    ).toBe('-D warnings');
+    expect(lenient.filter((step) => !lintSteps.has(step.name))).toEqual(
+      strict.filter((step) => !lintSteps.has(step.name)),
+    );
   });
 
   test('clippy runs for the host and the component target with warnings as errors', () => {
@@ -118,6 +136,16 @@ describe('the cargo toolchain', () => {
     };
     expect(profile(false)).toBe('default');
     expect(profile(true)).toBe('ci');
+  });
+});
+
+describe('effectiveLint', () => {
+  test("the repo's level, except that an agent's run is always error", () => {
+    expect(effectiveLint('warn', {})).toBe('warn');
+    expect(effectiveLint('error', {})).toBe('error');
+    expect(effectiveLint('warn', { CLAUDECODE: '1' })).toBe('error');
+    expect(effectiveLint('warn', { LOOPFACTORY_AGENT: '1' })).toBe('error');
+    expect(effectiveLint('warn', { CLAUDECODE: '0' })).toBe('warn');
   });
 });
 

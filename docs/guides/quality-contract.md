@@ -1,13 +1,13 @@
 ---
 type: guide
-title: The quality contract every language fills (proposed)
+title: The quality contract every language fills
 description: The gates every language in a loopfactory product provides, how a language is added as a shape plus a toolchain module, and the rules for pinning, loosening, offline runs and the local loop that hold for all of them.
 ---
 
-# The quality contract every language fills (proposed)
+# The quality contract every language fills
 
-**Proposed** with [ADR 0013](../decisions/0013-language-quality-contract.md). The interface
-exists in `src/toolchains/toolchain.ts`; `check` does not run it yet
+Accepted with [ADR 0013](../decisions/0013-language-quality-contract.md) (owner,
+2026-12-18). The interface exists in `src/toolchains/toolchain.ts`; `check` does not run it yet
 ([step 22](../plan/build/step-22-toolchains.md)). The first language filled in is Rust, in the
 [Rust guide](rust.md); TypeScript on Bun moves behind the same interface in step 22.
 
@@ -16,14 +16,14 @@ exists in `src/toolchains/toolchain.ts`; `check` does not run it yet
 | Gate | Kind | What it proves | `check` part |
 |---|---|---|---|
 | `format` | required | the code is in the formatter's form | `format` |
-| `lint` | required | no linter finding, warnings included | `lint` |
+| `lint` | required | no linter finding at the repo's [lint level](#strictness) | `lint` |
 | `build` | required | the code type-checks or compiles | `types` |
 | `test` | required | every test passes, with a fixed time zone and `CI=true` | `tests` |
 | `unused` | required | no unused file, export or dependency | rules |
 | `advisories` | required | no dependency with a known advisory, against a database no older than its limit | rules |
 | `licences` | required | every dependency's licence is on the allowed list | rules |
 | `sources` | required | every dependency comes from an allowed registry, none from git | rules |
-| `docs` | optional | the API docs build without a warning | `tests` |
+| `docs` | optional | the API docs build, without a warning at `error` | `tests` |
 | `coverage` | optional | which lines no test reaches, as a report | CI |
 | `mutation` | optional | the tests catch changes to the code a change touched | CI |
 | `artifact` | optional | the built artifact is valid, within its size budget, and its interface is as committed | its own part |
@@ -57,10 +57,37 @@ A language is two things, and nothing else in the harness changes:
 steps. Steps in one lane run one after another (they share a lock, such as a build directory);
 lanes and steps without one run side by side, beside the other languages' tools.
 
+## Strictness
+
+`check.lint` in `harness.config.ts` sets how lint findings count, for every language of the repo:
+
+```ts
+export default defineConfig({
+  product: { … },
+  projects: [project('app', shape('rust-wasm'))],
+  check: { lint: 'warn' },
+});
+```
+
+| Setting | Lint findings | Who |
+|---|---|---|
+| `'error'` (default) | fail `check` and CI | the harness, the platform, the kit, every repo of ours |
+| `'warn'` | printed, `check` passes | the default of the shapes customers get (`rust-wasm`); the customer may switch to `'error'` |
+
+- **Only style, pedantic and restriction lints follow the switch.** Formatting, compile and type
+  errors, the linters' deny-by-default lints (rustc's, Clippy's `correctness` group), tests,
+  unused code and dependencies, advisories, licences and sources fail in both.
+- **Agents leave zero warnings in both.** A `check` run inside a coding agent's session
+  (`CLAUDECODE=1`, which Claude Code sets in its shells, or `LOOPFACTORY_AGENT=1` for another
+  agent) uses `'error'` whatever the repo says (`effectiveLint` in
+  `src/toolchains/toolchain.ts`). A `warn` repo's `AGENTS.md` states the duty until step 22
+  enforces it.
+- A new repo gets the line from its shape (`lint` in `SHAPES`); a shape at `'error'` writes none.
+
 ## Rules for every language
 
-- **Warnings are errors at the gate.** A linter may warn in the editor and the red phase; `check`
-  allows none.
+- **Warnings are errors for our code.** A linter may warn in the editor and the red phase; at
+  `'error'` `check` allows none, and an agent's run is always at `'error'`.
 - **Loosening is local and carries a reason,** in the language's own form, and `check` lists
   every loosening with its reason. A loosening that no longer suppresses anything is red, so the
   baseline only shrinks.

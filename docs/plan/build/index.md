@@ -32,7 +32,7 @@ else.
 - [Step 19](step-19-service-shape.md): the `service` shape.
 - [Step 20](step-20-foreign-contributors.md): foreign contributors.
 - [Step 21](step-21-capabilities.md): capabilities with the infra operator and in-cluster operators.
-- [Step 22](step-22-toolchains.md): proposed; `check` runs the toolchain modules, Rust first, then Bun.
+- [Step 22](step-22-toolchains.md): `check` runs the toolchain modules, Rust first, then Bun.
 - [Carried-over functions](carried-over.md): every function of the predecessor harness with its
   new place and step.
 

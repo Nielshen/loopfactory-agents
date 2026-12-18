@@ -1,9 +1,11 @@
 /**
- * The Rust toolchain (docs/guides/rust.md, proposed): Cargo with rustfmt,
+ * The Rust toolchain (docs/guides/rust.md): Cargo with rustfmt,
  * clippy, cargo-nextest, cargo-deny, cargo-machete, wasm-tools,
  * cargo-llvm-cov and cargo-mutants, for the shape `rust-wasm`. Every cargo
- * call is `--locked`, and `--frozen` offline; every lint is a warning in
- * `Cargo.toml` and red here through `-D warnings`.
+ * call is `--locked`, and `--frozen` offline. Lints are warnings in
+ * `Cargo.toml`; at the `error` level clippy and rustdoc run with
+ * `-D warnings`, at `warn` they report and pass. rustc's and Clippy's
+ * deny-by-default lints (Clippy's `correctness` group) fail in both.
  *
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.
@@ -21,7 +23,6 @@ export const RUST_CHANNEL = '1.100.1';
 /** The component target. */
 export const WASM_TARGET = 'wasm32-wasip2';
 const TARGET_LANE = 'cargo-target';
-const DENY_WARNINGS = ['--', '-D', 'warnings'];
 
 export const cargo: Toolchain = {
   id: 'cargo',
@@ -68,6 +69,8 @@ export const cargo: Toolchain = {
 /** Every gate's steps for one Cargo project. */
 export function cargoSteps(project: ProjectContext): Step[] {
   const lock = project.offline ? '--frozen' : '--locked';
+  const strict = project.lint === 'error';
+  const denyWarnings = strict ? ['--', '-D', 'warnings'] : [];
   return [
     {
       name: 'rustfmt',
@@ -79,10 +82,11 @@ export function cargoSteps(project: ProjectContext): Step[] {
     {
       name: 'clippy',
       gates: ['lint', 'build'],
-      command: ['cargo', 'clippy', lock, '--all-targets', ...DENY_WARNINGS],
+      command: ['cargo', 'clippy', lock, '--all-targets', ...denyWarnings],
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
+      showOutput: !strict,
     },
     {
       name: `clippy:${WASM_TARGET}`,
@@ -93,21 +97,23 @@ export function cargoSteps(project: ProjectContext): Step[] {
         lock,
         '--target',
         WASM_TARGET,
-        ...DENY_WARNINGS,
+        ...denyWarnings,
       ],
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
+      showOutput: !strict,
     },
     ...testSteps(project, lock),
     {
       name: 'rustdoc',
       gates: ['docs'],
       command: ['cargo', 'doc', lock, '--no-deps'],
-      env: { RUSTDOCFLAGS: '-D warnings' },
+      ...(strict ? { env: { RUSTDOCFLAGS: '-D warnings' } } : {}),
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
+      showOutput: !strict,
     },
     {
       name: 'machete',

@@ -342,6 +342,14 @@ describe('the rust-wasm shape', () => {
       expect(files.has(path)).toBe(true);
     expect(files.get('Cargo.toml')).toContain('name = "status"');
     expect(files.get('harness.config.ts')).toContain("shape('rust-wasm')");
+    expect(files.get('harness.config.ts')).toContain(
+      "  check: { lint: 'warn' },\n});",
+    );
+    expect(files.get('AGENTS.md')).toContain('Agents leave zero lint warnings');
+    const ours = await renderRepo(await input());
+    expect(ours.get('harness.config.ts')).not.toContain('check:');
+    expect(ours.get('AGENTS.md')).not.toContain('lint warnings');
+    expect(ours.get('harness.config.ts')).toContain("shape('bun-web'))],\n});");
     const ignored = (files.get('.gitignore') ?? '').split('\n');
     expect(ignored).toContain('node_modules/');
     expect(ignored).toContain('/target');

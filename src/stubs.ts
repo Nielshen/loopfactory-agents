@@ -33,8 +33,8 @@ import {
 } from './harness-facts.ts';
 import type { HarnessFacts } from './harness-facts.ts';
 import { staticConfig } from './placement/static-config.ts';
-import { parseProduct, shapedProjects } from './shape.ts';
-import type { Product, ShapedProject } from './shape.ts';
+import { parseProduct, shapeDefinition, shapedProjects } from './shape.ts';
+import type { Product, ShapeName, ShapedProject } from './shape.ts';
 
 const USAGE = 'usage: loopfactory stubs [--write] [--sha <sha>]';
 const APP_START = 'loopfactory:app-start';
@@ -262,6 +262,11 @@ function values(input: StubInput): Record<string, string> {
   return {
     app: input.app,
     shape: input.projects[0]?.shape ?? 'bun-web',
+    checkLint: checkLintLine(input.projects[0]?.shape),
+    agentLintDuty:
+      checkLintLine(input.projects[0]?.shape) === ''
+        ? ''
+        : "- Agents leave zero lint warnings: `check.lint: 'warn'` is for people's edits.",
     summary: input.product.summary,
     domain: input.product.domain,
     dataBoundary: input.product.dataBoundary,
@@ -283,6 +288,12 @@ function values(input: StubInput): Record<string, string> {
       .map((entry) => `/${entry.path}/ @${input.product.owner}`)
       .join('\n'),
   };
+}
+
+/** The `check.lint` line of a new repo's `harness.config.ts`; none at the default `error`. */
+function checkLintLine(name: ShapeName | undefined): string {
+  if (name === undefined || shapeDefinition(name).lint === 'error') return '';
+  return `  check: { lint: '${shapeDefinition(name).lint}' },`;
 }
 
 /** A TypeScript string literal in the formatter's quotes: single, unless the text holds more of them. */

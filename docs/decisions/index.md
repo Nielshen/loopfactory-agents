@@ -25,7 +25,7 @@
   opt-in second plugin, guidance and never a gate.
 - [0012-secrets-identity-first.md](0012-secrets-identity-first.md): secrets are identity first
   and rotated automatically; manual rotation is a registered exception.
-- [0013-language-quality-contract.md](0013-language-quality-contract.md): proposed; a quality
+- [0013-language-quality-contract.md](0013-language-quality-contract.md): a quality
   contract every language fills through a shape and a toolchain module, filled first by Rust for
   wasm components.
 

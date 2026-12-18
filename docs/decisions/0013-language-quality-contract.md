@@ -1,14 +1,17 @@
 ---
 type: decision
 title: A quality contract per language, filled first by Rust for wasm components
-status: proposed
+status: accepted
 date: 2026-12-18
 ---
 
 # 0013. A quality contract per language, filled first by Rust for wasm components
 
-Proposed, not accepted. The shape `rust-wasm` and the toolchain interface with its Rust module
-are in the repo; `check` does not run them yet ([step 22](../plan/build/step-22-toolchains.md)).
+Accepted, owner 2026-12-18: the Rust stack as proposed, and strictness per repo: our repos use
+`error`, customer apps default to `warn` and can be switched, the deny-by-default groups always
+fail, and agents always leave zero warnings ([owner decisions](#owner-decisions-2026-12-18)).
+The shape `rust-wasm` and the toolchain interface with its Rust module are in the repo; `check`
+does not run them yet ([step 22](../plan/build/step-22-toolchains.md)).
 The general rules are in the [quality contract](../guides/quality-contract.md), the Rust
 configs and their reasons in the [Rust guide](../guides/rust.md).
 
@@ -30,14 +33,14 @@ arbitrary code at build time; every tool binary must come the same way, pinned b
 
 The owner wants a third language later to need nothing but its own files.
 
-## Decision (proposed)
+## Decision
 
 ### 1. The contract every language fills
 
 | Gate | Kind | Proves |
 |---|---|---|
 | `format` | required | the code is in the formatter's form |
-| `lint` | required | no linter finding, warnings included |
+| `lint` | required | no linter finding at the repo's lint level (section 2) |
 | `build` | required | the code type-checks or compiles |
 | `test` | required | every test passes |
 | `unused` | required | no unused file, export or dependency |
@@ -46,13 +49,29 @@ The owner wants a third language later to need nothing but its own files.
 | `sources` | required | every dependency comes from an allowed registry |
 | `docs`, `coverage`, `mutation`, `artifact` | optional | API docs, a coverage report, mutation on the diff, a valid artifact within budget |
 
-The rules that hold for every language: warnings are errors at the gate; a loosening is local,
+The rules that hold for every language: a loosening is local,
 carries a reason and is red once it suppresses nothing; configs a language cannot extend are
 copies from the shape with a drift rule; toolchain, tools and dependencies are pinned exactly
 (tools by SHA-256) and run offline from a mirror; tests are red first; mutation runs on the diff
 with a minimum per file; coverage is a report.
 
-### 2. A language is a shape plus a toolchain module
+### 2. Strictness is a setting of the repo
+
+`check.lint` in `harness.config.ts` is `'error'` or `'warn'` and applies to every language.
+
+- **`error`** (the default; the harness, the platform, the kit and every repo of ours): a lint
+  finding fails `check`, in Rust through `-D warnings`.
+- **`warn`** (what the shapes customers get write into a new repo): `check` and CI print the
+  findings and pass. The customer can switch to `error`.
+- **Always errors, in both:** formatting, compile and type errors, the linters' deny-by-default
+  lints (rustc's, and Clippy's `correctness` group), tests, unused code and dependencies,
+  advisories, licences and sources. Only style, pedantic and restriction lints follow the switch.
+- **Agents leave zero warnings in both.** A run of `check` inside a coding agent's session
+  (`CLAUDECODE=1`, or `LOOPFACTORY_AGENT=1`) uses `error` whatever the repo says
+  (`effectiveLint`), so the duty does not depend on CI or on prose; the new repo's `AGENTS.md`
+  says it until step 22 enforces it.
+
+### 3. A language is a shape plus a toolchain module
 
 - **The shape** (`shapes/<name>/project` and `repo`, an entry in `SHAPES` with its `toolchain`)
   holds the language's config files and a minimal project that passes every gate.
@@ -65,22 +84,23 @@ with a minimum per file; coverage is a report.
   language knowledge. Bun moves behind the same interface in step 22; its missing gates
   (advisories, licences, sources) become visible there.
 
-### 3. Rust fills it
+### 4. Rust fills it
 
 | Gate | Rust |
 |---|---|
 | `format` | `rustfmt`, stable options only |
-| `lint`, `build` | `clippy` with `-D warnings`, for the host and `wasm32-wasip2`: `all` and `pedantic` as groups, fourteen restriction picks, `unsafe_code` denied |
+| `lint`, `build` | `clippy` for the host and `wasm32-wasip2`, with `-D warnings` at `error`: the default groups, `pedantic` as a group, fourteen restriction picks, `unsafe_code` denied |
 | `test` | `cargo-nextest` and doc tests; `insta` and `proptest` as dev-dependencies |
-| `docs` | rustdoc lints with `-D warnings` |
+| `docs` | rustdoc lints, with `-D warnings` at `error` |
 | `unused` | `cargo-machete` |
 | `advisories`, `licences`, `sources` | `cargo-deny` with a mirrored RustSec database, permissive licences, bans with a build-script allow list, sources limited to crates.io served by the mirror |
 | `artifact` | release build, `wasm-tools validate`, a committed `component wit` snapshot, a size budget |
 | `coverage`, `mutation` | `cargo-llvm-cov`; `cargo-mutants --in-diff` |
 
-- **Levels.** Lints are `warn` in `Cargo.toml` and red at the gate through `-D warnings`, so the
-  red phase of a test still compiles and `cargo-mutants` can build its mutants; only the two
-  `unsafe` lints are `deny` in every build.
+- **Levels.** Lints are `warn` in `Cargo.toml`, so the red phase of a test still compiles and
+  `cargo-mutants` can build its mutants; `check` adds `-D warnings` at `error`. The file does not
+  name `clippy::all`, whose `warn` would lower the deny-by-default `correctness` group; only the
+  two `unsafe` lints are set to `deny`.
 - **Loosening** is `#[expect(lint, reason = "…")]`; `allow_attributes` refuses `#[allow]`, and an
   expectation that stops firing is a warning, so the ratchet comes from the compiler.
 - **`unsafe_code` is `deny`, not `forbid`,** because the WIT bindings that `wit-bindgen`
@@ -91,6 +111,15 @@ with a minimum per file; coverage is a report.
 - **Components** are tested natively against fakes in every `check`, and as a component under
   `wash dev` in the product's CI smoke test.
 
+## Owner decisions (2026-12-18)
+
+- The Rust stack of section 4 is accepted.
+- Accepted as recommended: Clippy's `pedantic` as a whole group; lints at `warn` in
+  `Cargo.toml`; config copies with a drift rule; `cargo-vet` only where a crate is admitted to the
+  mirror.
+- Strictness is the per-repo setting of section 2, `error` for our repos and `warn` for the
+  shapes customers get, with the listed gates errors in both, and agents always at `error`.
+
 ## Options considered
 
 - **Keep the checks in each product's CI workflow** (the template's state): a second gate beside
@@ -100,6 +129,8 @@ with a minimum per file; coverage is a report.
   interface.
 - **A language as a plugin package outside the harness:** looser still, but a second release and
   pin per language for no current need. Rejected; a module in the harness is enough.
+- **One strictness for every repo:** `error` everywhere would make a customer's first lint a
+  red build; `warn` everywhere would let our own repos drift. Rejected for the per-repo setting.
 - **Clippy groups.** Large projects pick single lints on top of the default groups: Bevy about
   twenty pedantic and restriction lints, Embark's shared list a longer one. That suits a large
   existing codebase. A new repo has nothing to fix, so `pedantic` as a whole group with its two

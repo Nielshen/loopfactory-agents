@@ -1,6 +1,6 @@
 /**
  * The language-agnostic quality contract (docs/decisions/0013-language-quality-contract.md,
- * proposed): the gates every language provides, and the one interface a
+ * accepted): the gates every language provides, and the one interface a
  * language module implements. A language is a shape (`shapes/<name>/`, its
  * config files) plus one module here; `check`, `affected` and the CLI stay
  * free of language knowledge.
@@ -10,9 +10,14 @@
  * tool binaries it needs, and the steps of each gate for one project. The
  * caller runs the steps, caches them and reports them.
  *
+ * Strictness is the repo's `check.lint` (`error` or `warn`): only a
+ * linter's style, pedantic and restriction findings follow it; everything
+ * else fails in both. An agent's run is always `error` (`effectiveLint`).
+ *
  * Not wired into `check` yet (docs/plan/build/step-22-toolchains.md); the
  * Bun toolchain moves behind this interface in the same step.
  */
+import type { LintLevel } from '../harness-config.ts';
 
 /** Gates every language must provide; `check` is red for a project without one. */
 const REQUIRED_GATES = [
@@ -28,6 +33,20 @@ const REQUIRED_GATES = [
 
 /** Gates a language provides where its tools allow; CI runs them, a local check may not. */
 const OPTIONAL_GATES = ['docs', 'coverage', 'mutation', 'artifact'] as const;
+
+/**
+ * The lint level a run uses: the repo's, except that a coding agent's run is
+ * always `error`, so agents leave no warning behind in a `warn` repo either.
+ * Claude Code sets `CLAUDECODE=1` in the shells it starts; `LOOPFACTORY_AGENT=1`
+ * does the same for another agent.
+ */
+export function effectiveLint(
+  configured: LintLevel,
+  env: Readonly<Record<string, string | undefined>>,
+): LintLevel {
+  const agent = env.CLAUDECODE === '1' || env.LOOPFACTORY_AGENT === '1';
+  return agent ? 'error' : configured;
+}
 
 /** The required gates no step of `toolchain` covers for `project`. */
 export function missingGates(
@@ -64,6 +83,8 @@ export interface ProjectContext {
   readonly offline: boolean;
   /** The run is CI's: CI-only gates run and reports are written. */
   readonly ci: boolean;
+  /** The effective lint level of this run (`effectiveLint`). */
+  readonly lint: LintLevel;
   /** Built artifacts to check, from `harness.config.ts`. */
   readonly artifacts: readonly ArtifactBudget[];
   /** A diff file of the change, for gates that look only at changed code. */
@@ -95,6 +116,8 @@ export interface Step {
   readonly cacheable: boolean;
   /** `check`: every run; `ci`: CI and on request only. */
   readonly when: 'check' | 'ci';
+  /** Print the output of a pass too: the findings a `warn` run reports without failing. */
+  readonly showOutput?: boolean;
   /** The step's stdout must equal this project-relative file (an interface snapshot). */
   readonly stdoutEquals?: string;
   /** After a pass, this project-relative file must exist and be at most this many bytes. */

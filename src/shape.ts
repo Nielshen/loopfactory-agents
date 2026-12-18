@@ -17,6 +17,7 @@
  */
 import { join } from 'node:path';
 import { isRecord } from './check/shared.ts';
+import type { LintLevel } from './harness-config.ts';
 import type { ToolchainId } from './toolchains/toolchain.ts';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
@@ -29,12 +30,14 @@ const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9._-]+)?$/;
 /**
  * The shapes: toolchain, CI input, TypeScript base, acceptance adapter and
  * the files a tool loads from outside (knip's entry points), per project. A
- * shape's toolchain is a language module in `src/toolchains/` (proposed,
- * ADR 0013); its config files are the shape's project pieces.
+ * shape's toolchain is a language module in `src/toolchains/` (ADR 0013);
+ * its config files are the shape's project pieces, and `lint` is the
+ * `check.lint` a new repo of it starts with.
  */
 const SHAPES = {
   'bun-web': {
     toolchain: 'bun',
+    lint: 'error',
     tsconfigLib: ['esnext', 'dom'],
     ci: { bunVersionFile: 'package.json' },
     entries: ['src/server.ts', 'src/main.ts'],
@@ -47,6 +50,7 @@ const SHAPES = {
   },
   'rust-wasm': {
     toolchain: 'cargo',
+    lint: 'warn',
     ci: { rustToolchainFile: 'rust-toolchain.toml' },
     entries: [],
   },
@@ -219,6 +223,11 @@ export interface ShapeRef {
 export interface ShapeDefinition {
   /** The toolchain the shape builds with; a host must use the same. */
   readonly toolchain: ToolchainId;
+  /**
+   * The `check.lint` a new repo of the shape starts with: `warn` for the
+   * shapes customers get, `error` for ours; the repo may change it.
+   */
+  readonly lint: LintLevel;
   /** The TypeScript `lib` of a Bun shape. */
   readonly tsconfigLib?: readonly string[];
   /** The CI inputs, such as the file that pins the toolchain's version. */
