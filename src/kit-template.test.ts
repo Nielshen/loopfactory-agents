@@ -2,8 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { exec } from './check/shared.ts';
 import { harnessFacts } from './harness-facts.ts';
 import {
+  KIT_REPOSITORY,
+  fetchCommit,
+  fetchKitTemplate,
   kitPin,
   parseKitPin,
   readTree,
@@ -199,4 +203,87 @@ describe('the kit template over the shape', () => {
     expect(pin({ name: 'Wasm App' })).toBeUndefined();
     expect(pin({ commit: 'abc' })).toBeUndefined();
   });
+});
+
+const NETWORK = process.env.LOOPFACTORY_NETWORK === '1';
+
+describe('fetching the kit template', () => {
+  test('only from the kit repository, and from a test only with LOOPFACTORY_NETWORK=1; neither touches the network', async () => {
+    expect(await fetchKitTemplate(PIN, {})).toBe(
+      `octo/kit is not the kit's repository (${KIT_REPOSITORY}); the template is fetched from there only`,
+    );
+    if (NETWORK) return;
+    const pin = await kitPin('rust-wasm');
+    if (pin === undefined) throw new Error('rust-wasm has no kit pin');
+    expect(pin.repository).toBe(KIT_REPOSITORY);
+    expect(await fetchKitTemplate(pin, {})).toBe(
+      'a test fetches from the network only with LOOPFACTORY_NETWORK=1',
+    );
+  });
+
+  test('at a full commit only, and the checked-out commit must be the pin: a branch name, a tag object or another protocol is refused', async () => {
+    const dir = await testTempDir('kit-fetch');
+    const repo = join(dir, 'kit');
+    await mkdir(join(repo, 'templates', 'wasm-app'), { recursive: true });
+    await writeFile(
+      join(repo, 'templates', 'wasm-app', 'README.md'),
+      'wasm-app\n',
+    );
+    await writeFile(join(repo, 'other.md'), 'not copied\n');
+    const git = async (...args: string[]): Promise<string> => {
+      const result = await exec(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+        { cwd: repo, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } },
+      );
+      if (result.code !== 0) throw new Error(result.stderr);
+      return result.stdout.trim();
+    };
+    await git('init', '-q', '-b', 'main');
+    await git('add', '-A');
+    await git('commit', '-q', '-m', 'kit');
+    await git('tag', '-a', 'v1', '-m', 'v1');
+    const commit = await git('rev-parse', 'HEAD');
+    const tag = await git('rev-parse', 'v1');
+    const fetch = async (
+      at: string,
+      protocol: 'https' | 'file' = 'file',
+    ): Promise<unknown> => {
+      const got = await fetchCommit({
+        url: `file://${repo}`,
+        protocol,
+        commit: at,
+        path: 'templates/wasm-app',
+        env: process.env,
+      });
+      return typeof got === 'string' ? got : Object.fromEntries(got.files);
+    };
+    expect(await fetch(commit)).toEqual({ 'README.md': 'wasm-app\n' });
+    expect(await fetch('main')).toBe(
+      'main is not a full commit; the template is fetched at a pinned commit only',
+    );
+    expect(await fetch(tag)).toBe(
+      `the fetched commit ${commit} is not the pin ${tag}`,
+    );
+    expect(await fetch(commit, 'https')).toStartWith('git fetch failed:');
+  });
+
+  test.skipIf(!NETWORK)(
+    'the real pin fetches, and its template is refused for its workspace dependency (LOOPFACTORY_NETWORK=1)',
+    async () => {
+      const pin = await kitPin('rust-wasm');
+      if (pin === undefined) throw new Error('rust-wasm has no kit pin');
+      const template = await fetchKitTemplate(pin, process.env);
+      if (typeof template === 'string') throw new Error(template);
+      expect(template.files.has('Cargo.toml')).toBe(true);
+      const copy = withKitTemplate({
+        shape: 'rust-wasm',
+        app: 'greeter',
+        pin,
+        shaped: await shaped('greeter'),
+        template,
+      });
+      expect(copy).toContain('@loopfactory/tokens@workspace:*');
+    },
+    60_000,
+  );
 });

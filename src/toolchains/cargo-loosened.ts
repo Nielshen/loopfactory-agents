@@ -178,45 +178,6 @@ export function ancestors(dir: string): string[] {
   return dirs;
 }
 
-/** One `allow`, `expect` or `warn` call in an attribute of a Rust file. */
-interface LintCall {
-  readonly line: number;
-  readonly inner: boolean;
-  readonly kind: string;
-  readonly lints: readonly string[];
-  readonly reason: string | undefined;
-}
-
-/** The lint calls of a Rust file's attributes, and the lines of those a macro builds. */
-function lintCalls(text: string): { calls: LintCall[]; built: string[] } {
-  const calls: LintCall[] = [];
-  const built: string[] = [];
-  const { code, quoted } = withoutComments(text);
-  for (const match of code.matchAll(ATTRIBUTE_START)) {
-    const start = match.index;
-    if (quoted[start] === true) continue;
-    const body = balanced(code, start + match[0].length - 1, '[', ']');
-    if (body === undefined) continue;
-    const line = code.slice(0, start).split('\n').length;
-    if (MACRO_ATTRIBUTE.test(body)) built.push(`${line}: #[${body.trim()}]`);
-    for (const call of body.matchAll(LINT_CALL)) {
-      const args = balanced(body, call.index + call[0].length - 1, '(', ')');
-      if (args === undefined) continue;
-      const parts = topLevel(args);
-      calls.push({
-        line,
-        inner: match[1] === '!',
-        kind: call[1] ?? '',
-        lints: parts.filter((part) => !/^reason\s*=/u.test(part)),
-        reason: parts
-          .map((part) => /^reason\s*=\s*"((?:[^"\\]|\\.)*)"$/su.exec(part))
-          .find((found) => found !== null)?.[1],
-      });
-    }
-  }
-  return { calls, built };
-}
-
 /** The `allow`, `expect` and `warn` attributes of a Rust file, listed with what they weaken. */
 export function attributes(
   path: string,
@@ -265,6 +226,45 @@ export function forbiddenClippy(
         message: `${kind}(${name.replace('.', '::')}): the shape does not let the source lower it${LINT_GROUPS.has(name) ? ' (a group that holds a forbidden lint)' : ''}; fix the code instead`,
       })),
   );
+}
+
+/** The lint calls of a Rust file's attributes, and the lines of those a macro builds. */
+function lintCalls(text: string): { calls: LintCall[]; built: string[] } {
+  const calls: LintCall[] = [];
+  const built: string[] = [];
+  const { code, quoted } = withoutComments(text);
+  for (const match of code.matchAll(ATTRIBUTE_START)) {
+    const start = match.index;
+    if (quoted[start] === true) continue;
+    const body = balanced(code, start + match[0].length - 1, '[', ']');
+    if (body === undefined) continue;
+    const line = code.slice(0, start).split('\n').length;
+    if (MACRO_ATTRIBUTE.test(body)) built.push(`${line}: #[${body.trim()}]`);
+    for (const call of body.matchAll(LINT_CALL)) {
+      const args = balanced(body, call.index + call[0].length - 1, '(', ')');
+      if (args === undefined) continue;
+      const parts = topLevel(args);
+      calls.push({
+        line,
+        inner: match[1] === '!',
+        kind: call[1] ?? '',
+        lints: parts.filter((part) => !/^reason\s*=/u.test(part)),
+        reason: parts
+          .map((part) => /^reason\s*=\s*"((?:[^"\\]|\\.)*)"$/su.exec(part))
+          .find((found) => found !== null)?.[1],
+      });
+    }
+  }
+  return { calls, built };
+}
+
+/** One `allow`, `expect` or `warn` call in an attribute of a Rust file. */
+interface LintCall {
+  readonly line: number;
+  readonly inner: boolean;
+  readonly kind: string;
+  readonly lints: readonly string[];
+  readonly reason: string | undefined;
 }
 
 /**

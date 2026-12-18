@@ -96,17 +96,56 @@ export function parseKitPin(text: string): KitPin | undefined {
   };
 }
 
+/** The one repository a kit template is fetched from (`kit.json` must name it). */
+export const KIT_REPOSITORY = 'Nielshen/loopfactory-kit';
+/** Set to `1` to let a test fetch from the network. */
+const NETWORK_GATE = 'LOOPFACTORY_NETWORK';
+
 /**
  * The template's files at the pinned commit, by template-relative path,
  * fetched with git into a temporary directory; a string says why not.
+ * The only network access of the copy, and it is closed:
+ *
+ * - the repository must be `KIT_REPOSITORY`, fetched over https from GitHub;
+ * - the pin must be a full 40-hex commit: git fetches that object, never a
+ *   branch or a tag name, and the checked-out commit must equal the pin;
+ * - under `bun test` (NODE_ENV=test) nothing is fetched unless
+ *   `LOOPFACTORY_NETWORK=1`.
  */
 export async function fetchKitTemplate(
   pin: KitPin,
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<KitTemplate | string> {
+  if (pin.repository !== KIT_REPOSITORY)
+    return `${pin.repository} is not the kit's repository (${KIT_REPOSITORY}); the template is fetched from there only`;
+  if (process.env.NODE_ENV === 'test' && process.env[NETWORK_GATE] !== '1')
+    return `a test fetches from the network only with ${NETWORK_GATE}=1`;
+  return fetchCommit({
+    url: `https://github.com/${pin.repository}.git`,
+    protocol: 'https',
+    commit: pin.commit,
+    path: pin.path,
+    env,
+  });
+}
+
+/**
+ * The files under `path` at `commit` of the repository at `url`. Git runs
+ * without the user's and the system's config (no `url.*.insteadOf` can
+ * point it elsewhere), with only `protocol` allowed and no prompt.
+ */
+export async function fetchCommit(request: {
+  readonly url: string;
+  readonly protocol: 'https' | 'file';
+  readonly commit: string;
+  readonly path: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Promise<KitTemplate | string> {
+  if (!/^[0-9a-f]{40}$/u.test(request.commit))
+    return `${request.commit} is not a full commit; the template is fetched at a pinned commit only`;
   const dir = await mkdtemp(join(tmpdir(), 'loopfactory-kit-'));
   try {
-    return await fetchInto(dir, pin, env);
+    return await fetchInto(dir, request);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -114,28 +153,39 @@ export async function fetchKitTemplate(
 
 async function fetchInto(
   dir: string,
-  pin: KitPin,
-  env: Readonly<Record<string, string | undefined>>,
+  request: Parameters<typeof fetchCommit>[0],
 ): Promise<KitTemplate | string> {
+  const env = {
+    ...request.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ALLOW_PROTOCOL: request.protocol,
+  };
+  const git = ['git', '-c', 'protocol.allow=never'];
   const steps = [
-    ['git', 'init', '-q'],
+    [...git, 'init', '-q'],
     [
-      'git',
+      ...git,
       'fetch',
       '-q',
+      '--no-tags',
       '--depth',
       '1',
-      `https://github.com/${pin.repository}.git`,
-      pin.commit,
+      request.url,
+      request.commit,
     ],
-    ['git', 'checkout', '-q', 'FETCH_HEAD', '--', pin.path],
+    [...git, 'checkout', '-q', '--detach', 'FETCH_HEAD'],
   ];
   for (const command of steps) {
     const result = await exec(command, { cwd: dir, env });
     if (result.code !== 0)
-      return `${command.slice(0, 2).join(' ')} failed: ${result.stderr.trim()}`;
+      return `git ${command[3] ?? ''} failed: ${result.stderr.trim()}`;
   }
-  return readTree(join(dir, pin.path));
+  const head = await exec([...git, 'rev-parse', 'HEAD'], { cwd: dir, env });
+  if (head.stdout.trim() !== request.commit)
+    return `the fetched commit ${head.stdout.trim() || '(none)'} is not the pin ${request.commit}`;
+  return readTree(join(dir, request.path));
 }
 
 /**
@@ -388,4 +438,19 @@ export interface KitPin {
 
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
+}
+
+/** What a `package.json` holds that `new-app --into` does not carry over: its scripts and dependencies, by name. */
+export function manifestHoldings(text: string | undefined): string | undefined {
+  const manifest: unknown = text === undefined ? undefined : JSON.parse(text);
+  if (!isRecord(manifest)) return undefined;
+  const held = ['scripts', 'dependencies', 'devDependencies'].flatMap(
+    (field) => {
+      const value = manifest[field];
+      return isRecord(value) && Object.keys(value).length > 0
+        ? [`${field} ${Object.keys(value).join(', ')}`]
+        : [];
+    },
+  );
+  return held.length === 0 ? undefined : held.join('; ');
 }

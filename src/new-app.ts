@@ -44,6 +44,7 @@ import type { HarnessFacts } from './harness-facts.ts';
 import {
   fetchKitTemplate,
   kitPin,
+  manifestHoldings,
   relockKit,
   withKitTemplate,
 } from './kit-template.ts';
@@ -426,7 +427,7 @@ async function intoRepo(request: IntoRequest): Promise<number> {
     ),
   );
   if (web !== undefined) {
-    const dropped = droppedManifest(files.get(`${entry.path}/package.json`));
+    const dropped = manifestHoldings(files.get(`${entry.path}/package.json`));
     if (dropped !== undefined)
       io.log(
         `new-app: ${entry.path}/package.json is not copied, the host's workspace takes ${entry.path}/${web}; move by hand: ${dropped}`,
@@ -472,21 +473,6 @@ async function intoRepo(request: IntoRequest): Promise<number> {
   if (failed) return 1;
   io.log(`new-app: ${entry.path} in ${root} on ${branch}`);
   return openDraft(request, root, branch);
-}
-
-/** What a project's `package.json` holds beyond the shape's: its scripts and dependencies, by name. */
-function droppedManifest(text: string | undefined): string | undefined {
-  const manifest: unknown = text === undefined ? undefined : JSON.parse(text);
-  if (!isRecord(manifest)) return undefined;
-  const held = ['scripts', 'dependencies', 'devDependencies'].flatMap(
-    (field) => {
-      const value = manifest[field];
-      return isRecord(value) && Object.keys(value).length > 0
-        ? [`${field} ${Object.keys(value).join(', ')}`]
-        : [];
-    },
-  );
-  return held.length === 0 ? undefined : held.join('; ');
 }
 
 /**

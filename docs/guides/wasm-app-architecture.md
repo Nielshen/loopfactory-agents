@@ -183,6 +183,10 @@ How the harness carries it (`src/shape.ts`, `shapes/rust-wasm/`):
   - The copy takes regular UTF-8 files and keeps their executable bit (`kit.lock` lists the
     executable ones). It refuses a symbolic link and a dependency on a package of the kit's own
     workspace (`workspace:*`), which does not install outside the kit, and writes nothing then.
+  - The fetch is the copy's only network access. It takes the kit repository only
+    (`KIT_REPOSITORY` in `src/kit-template.ts`), over https, at the pinned 40-hex commit (never a
+    branch or tag), checks that the checked-out commit is the pin, and runs git without the
+    user's or the system's config. Under `bun test` it fetches only with `LOOPFACTORY_NETWORK=1`.
 
 The kit has no release yet, so the pin is a commit and `version` says `unreleased`. The pinned
 template does not install on its own yet: its `web/package.json` takes `@loopfactory/tokens`

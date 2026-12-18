@@ -46,6 +46,11 @@ export default lintConfig({
         'the rust-wasm fixture runs only where the pinned Rust toolchain and the cargo tools are installed (CI installs no Rust yet), or when LOOPFACTORY_RUST=1 demands it',
     }),
     loosen('loopfactory/restricted-syntax', 'off', {
+      files: ['src/kit-template.test.ts'],
+      reason:
+        'the fetch of the real kit pin reaches GitHub, so it runs only when LOOPFACTORY_NETWORK=1 asks for it; the local-repo cases always run',
+    }),
+    loosen('loopfactory/restricted-syntax', 'off', {
       files: ['src/check/crate-layers.test.ts'],
       reason:
         'the fixture workspaces need cargo metadata, so they run only where cargo works (CI installs no Rust yet), or when LOOPFACTORY_RUST=1 demands it',
