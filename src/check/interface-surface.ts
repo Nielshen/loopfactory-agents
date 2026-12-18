@@ -43,7 +43,8 @@ const WIT_VERSION =
 /** A feature gate before a WIT item; the item is read without it. */
 const WIT_GATE = /@(?:since|unstable|deprecated)\s*\([^)]*\)/g;
 /** A keyword where a WIT statement starts: each must be read by `WIT_STATEMENT`. */
-const WIT_KEYWORD = /(?<=(?:^|[;{}])\s*)(?:import|export|use|include)\b/g;
+const WIT_KEYWORD =
+  /(?<=(?:^|[;{}])\s*)(?:import|export|use|include)(?![\w-])/g;
 /** Characters of an unread statement a notice quotes. */
 const UNREAD_SHOWN = 60;
 /**

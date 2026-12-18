@@ -217,11 +217,18 @@ describe('harness config', () => {
       { snapshot: 'packages/ui/exports.json', kind: 'exports' },
     ] as const;
     expect(parseHarnessConfig({ interfaces }).interfaces).toEqual(interfaces);
+    expect(
+      parseHarnessConfig({
+        interfaces: [{ snapshot: 'a.wit', kind: 'wit', version: '1' }],
+      }).interfaces,
+    ).toEqual([{ snapshot: 'a.wit', kind: 'wit', version: '1' }]);
     for (const bad of [
       'x',
       [{ snapshot: 'a.json' }],
       [{ snapshot: 'a.json', kind: 'graphql' }],
       [{ snapshot: '../a.json', kind: 'routes' }],
+      [{ snapshot: 'a.wit', kind: 'wit', version: 1 }],
+      [{ snapshot: 'a.wit', kind: 'wit', version: ' ' }],
     ])
       expect(() => parseHarnessConfig({ interfaces: bad })).toThrow(
         'interfaces',

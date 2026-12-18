@@ -15,6 +15,12 @@
  *   back to a lower version and dropping a version are red. A version may
  *   be added to a snapshot that had none, in a change that removes and
  *   changes nothing.
+ * - In a `wit` snapshot, imports (and `use`) are what the component needs
+ *   from the host: one removed or changed is listed in a notice, never
+ *   red, and an added one is an addition. Exports keep the rules above.
+ * - A snapshot that cannot carry a version (generated text compared byte
+ *   for byte) gets one from its entry's `version`; it moves in the same
+ *   way, and a snapshot with its own version may not have one.
  * - A missing or unreadable snapshot is red.
  *
  * Pure code: git and the files, and the body only when a snapshot changed
@@ -23,6 +29,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  hasSlot,
   interfaceLinesOf,
   interfaceProblems,
   isReason,
@@ -34,6 +41,7 @@ import { baseCommit, exec, passed } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'interfaces';
+const CONFIG_FILE = 'harness.config.ts';
 /** Entries a finding names before it says how many more there are. */
 const NAMED = 8;
 /** The declaration of a break: `breaking <version>: <what broke>`. */
@@ -101,11 +109,23 @@ async function compareSnapshot(
   const after = parsed(file, kind, text);
   if ('finding' in after)
     return { changed: false, notices: [], findings: [after.finding] };
-  const unread = after.surface.unread ?? [];
-  const compared = await againstBase(root, entry, base, {
-    text,
-    surface: after.surface,
-  });
+  if (entry.version !== undefined && after.surface.version !== undefined)
+    return {
+      changed: false,
+      notices: [],
+      findings: [
+        {
+          file,
+          message: `${file} has its own version ${after.surface.version}: drop \`version\` from its \`interfaces\` entry`,
+        },
+      ],
+    };
+  const surface = {
+    ...after.surface,
+    version: entry.version ?? after.surface.version,
+  };
+  const unread = surface.unread ?? [];
+  const compared = await againstBase(root, entry, base, { text, surface });
   return unread.length === 0
     ? compared
     : {
@@ -136,7 +156,26 @@ async function againstBase(
     notices.push(`${file} could not be read at the base: not compared`);
     return { changed: true, notices, findings: [] };
   }
-  return { changed: true, ...judge(entry, old.surface, now.surface) };
+  const unread = old.surface.unread ?? [];
+  const versioned = await baseVersion(root, base, entry);
+  const judged = judge(
+    entry,
+    { ...old.surface, version: old.surface.version ?? versioned.version },
+    now.surface,
+  );
+  return {
+    changed: true,
+    ...judged,
+    notices: [
+      ...(unread.length === 0
+        ? []
+        : [
+            `${file}: not read at the base, so not compared: ${unread.join('; ')}`,
+          ]),
+      ...versioned.notices,
+      ...judged.notices,
+    ],
+  };
 }
 
 /** What moved between two surfaces of a changed snapshot. */
@@ -145,10 +184,18 @@ function judge(
   before: Surface,
   after: Surface,
 ): Omit<Compared, 'changed'> {
-  const { removed, changed, added } = difference(before, after);
+  const all = difference(before, after);
+  const { added } = all;
+  const removed = all.removed.filter((key) => !isNeed(kind, key));
+  const changed = all.changed.filter((key) => !isNeed(kind, key));
   const notices = [
     `interface changed: ${file} (${kind})`,
     ...(added.length === 0 ? [] : [`${file}: adds ${named(added)}`]),
+    ...needNotices(
+      file,
+      all.removed.filter((key) => isNeed(kind, key)),
+      all.changed.filter((key) => isNeed(kind, key)),
+    ),
   ];
   const from = versionLine(before.version);
   const to = versionLine(after.version);
@@ -179,6 +226,79 @@ function judge(
     findings: [],
     breaking: { file, version: after.version, keys: broken },
   };
+}
+
+/**
+ * In a WIT world, an import is what the component needs from the host: one
+ * removed or changed asks less of the host, or something the host must
+ * now satisfy, but breaks no caller. Exports keep the normal rules.
+ */
+function isNeed(kind: InterfaceKind, key: string): boolean {
+  return (
+    kind === 'wit' && (key.startsWith('import ') || key.startsWith('use '))
+  );
+}
+
+function needNotices(
+  file: string,
+  removed: readonly string[],
+  changed: readonly string[],
+): string[] {
+  return [
+    ...(removed.length === 0
+      ? []
+      : [`${file}: no longer needs from the host: ${named(removed)}`]),
+    ...(changed.length === 0
+      ? []
+      : [`${file}: needs from the host in another form: ${named(changed)}`]),
+  ];
+}
+
+/**
+ * The version an entry's `version` in `harness.config.ts` had at the base,
+ * for a snapshot that cannot carry one. The file is read as text, not
+ * run: the `version` in the object that names the snapshot. When that
+ * object cannot be found, the version counts as unchanged, so a removal
+ * stays red.
+ */
+async function baseVersion(
+  root: string,
+  base: string,
+  entry: InterfaceSnapshot,
+): Promise<{ version: string | undefined; notices: string[] }> {
+  if (entry.version === undefined) return { version: undefined, notices: [] };
+  const config = await atBase(root, base, CONFIG_FILE);
+  if (config === undefined) return { version: undefined, notices: [] };
+  const found = configVersion(config, entry.snapshot);
+  if (found !== undefined) return { version: found.version, notices: [] };
+  return {
+    version: entry.version,
+    notices: [
+      `${entry.snapshot}: its \`version\` at the base could not be read from ${CONFIG_FILE}: taken as unchanged`,
+    ],
+  };
+}
+
+/**
+ * The `version` of the object literal in a config text that names
+ * `snapshot` (undefined inside when it has none); undefined when no object
+ * names it as a plain string.
+ */
+export function configVersion(
+  config: string,
+  snapshot: string,
+): { version: string | undefined } | undefined {
+  const quoted = ["'", '"', '`']
+    .map((quote) => config.indexOf(`${quote}${snapshot}${quote}`))
+    .find((at) => at !== -1);
+  if (quoted === undefined) return undefined;
+  const start = config.lastIndexOf('{', quoted);
+  const end = config.indexOf('}', quoted);
+  if (start === -1 || end === -1) return undefined;
+  const match = /\bversion\s*:\s*(['"`])([^'"`]*)\1/.exec(
+    config.slice(start, end),
+  );
+  return { version: match?.[2] };
 }
 
 /** The file at the base; undefined when it did not exist there. */
@@ -287,11 +407,13 @@ function numbers(line: string | undefined): number[] | undefined {
  */
 function breakingProblem(lines: readonly string[], move: Breaking): Finding[] {
   const declared = lines.some((line) => {
-    const match = BREAKING.exec(line);
+    const match = BREAKING.exec(line.replaceAll(/\*\*|__|`/g, ''));
+    const reason = match?.[2] ?? '';
     return (
       match !== null &&
-      normalVersion(match[1] ?? '') === normalVersion(move.version) &&
-      isReason(match[2] ?? '')
+      versionLine(match[1]) === versionLine(move.version) &&
+      isReason(reason) &&
+      !hasSlot(reason)
     );
   });
   if (declared) return [];
@@ -301,18 +423,6 @@ function breakingProblem(lines: readonly string[], move: Breaking): Finding[] {
       message: `moves to version ${move.version} and removes or changes ${named(move.keys)}: declare it on a line of its own, "Interface: breaking ${move.version}: <what broke and who must follow>"`,
     },
   ];
-}
-
-/** `v01.2.0` → `1.2.0`: no `v`, no leading zeros; a pre-release kept as written. */
-function normalVersion(version: string): string {
-  const text = version.trim().replace(/^v/i, '');
-  const dash = text.indexOf('-');
-  const core = dash === -1 ? text : text.slice(0, dash);
-  const rest = dash === -1 ? '' : text.slice(dash);
-  const parts = core
-    .split('.')
-    .map((part) => (/^\d+$/.test(part) ? String(Number(part)) : part));
-  return `${parts.join('.')}${rest}`;
 }
 
 function shown(version: string | undefined): string {
@@ -330,6 +440,11 @@ export interface InterfaceSnapshot {
   /** The snapshot file, repo-relative. */
   readonly snapshot: string;
   readonly kind: InterfaceKind;
+  /**
+   * The version of a snapshot that cannot carry one (generated text
+   * compared byte for byte); it moves like a version in the file.
+   */
+  readonly version?: string;
 }
 
 interface Compared {

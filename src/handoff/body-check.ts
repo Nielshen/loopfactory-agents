@@ -306,7 +306,7 @@ export function interfaceProblems(
  * `[what changed]`) outside inline code and the text of a markdown link,
  * where angle and square brackets are ordinary.
  */
-function hasSlot(value: string): boolean {
+export function hasSlot(value: string): boolean {
   return SLOT.test(
     value.replaceAll(/`[^`]*`/g, ' ').replaceAll(/\[[^\]]*\]\([^)]*\)/g, ' '),
   );

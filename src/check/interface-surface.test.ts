@@ -157,6 +157,15 @@ describe('parseSnapshot: statements and shapes', () => {
     ).toEqual(new Map([['use wasi:io/streams@0.2 input-stream', '']]));
   });
 
+  test('wit: a keyword is a whole word, so import-error is no statement', () => {
+    expect(
+      parseSnapshot(
+        'wit',
+        'interface api { enum kind { import-error, export-ok } f: func(); export-thing: func(); }',
+      ).unread,
+    ).toBeUndefined();
+  });
+
   test('json: a version is kept as written; a number with a fraction is refused', () => {
     expect(
       parseSnapshot('exports', '{"version":"0.10","exports":{}}').version,

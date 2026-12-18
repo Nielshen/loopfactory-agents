@@ -5,7 +5,7 @@ import { interfaceLinesOf, interfaceProblems } from '../handoff/body-check.ts';
 import { fixtureRepo, removeFixtures } from '../quality/test-repo.ts';
 import type { FixtureRepo } from '../quality/test-repo.ts';
 import { prBody as stackBody } from '../stack.ts';
-import { checkInterfaces } from './interfaces.ts';
+import { checkInterfaces, configVersion } from './interfaces.ts';
 import type { InterfaceSnapshot } from './interfaces.ts';
 
 afterAll(removeFixtures);
@@ -253,15 +253,15 @@ describe('interfaces', () => {
     ]);
   });
 
-  test('a WASI patch bump passes with the Interface line; a move to another line is a removal', async () => {
-    const wit = (http: string): string =>
-      `package root:component;\n\nworld root {\n  import wasi:http/types@${http};\n  export wasi:http/handler@0.3.2;\n}\n`;
+  test('WIT imports: a patch bump, a line move and a dropped import pass with the Interface line', async () => {
+    const wit = (http: string, p2 = '  import wasi:io/poll@0.2.6;\n'): string =>
+      `package root:component;\n\nworld root {\n${p2}  import wasi:http/types@${http};\n  export wasi:http/handler@0.3.2;\n}\n`;
     const file = 'test/component.wit.snapshot';
     const snapshot: InterfaceSnapshot = { snapshot: file, kind: 'wit' };
     const made = await fixtureRepo('interfaces-', { [file]: wit('0.3.2') });
     await made.git('switch', '--quiet', '-c', 'feat/x');
     await made.commit('patch', { [file]: wit('0.3.3') });
-    const body = `Interface: wasi:http/types moves to 0.3.3, a patch\n${BODY}`;
+    const body = `Interface: wasi:http/types moves on, wasi p2 goes\n${BODY}`;
     expect(await run(made, body, [snapshot])).toEqual({
       messages: [],
       notices: [`interface changed: ${file} (wit)`],
@@ -269,10 +269,91 @@ describe('interfaces', () => {
     expect((await run(made, BODY, [snapshot])).messages).toEqual([
       containing('add an "Interface:" line'),
     ]);
-    await made.commit('line', { [file]: wit('0.4.0') });
-    expect((await run(made, body, [snapshot])).messages).toEqual([
-      containing('removed within version (none): import wasi:http/types@0.3.'),
+    await made.commit('line', { [file]: wit('0.4.0', '') });
+    expect(await run(made, body, [snapshot])).toEqual({
+      messages: [],
+      notices: [
+        `interface changed: ${file} (wit)`,
+        `${file}: adds import wasi:http/types@0.4`,
+        `${file}: no longer needs from the host: import wasi:io/poll@0.2; import wasi:http/types@0.3`,
+      ],
+    });
+  });
+
+  test('WIT exports: a removal within a version fails; a config version lets it move as breaking', async () => {
+    const wit = (handler: string): string =>
+      `package root:component;\n\nworld root {\n  export wasi:http/handler@${handler};\n}\n`;
+    const file = 'test/component.wit.snapshot';
+    const config = (version: string): string =>
+      `export default {\n  interfaces: [\n    { snapshot: '${file}', kind: 'wit', version: '${version}' },\n  ],\n};\n`;
+    const made = await fixtureRepo('interfaces-', {
+      [file]: wit('0.3.2'),
+      'harness.config.ts': config('1'),
+    });
+    await made.git('switch', '--quiet', '-c', 'feat/x');
+    await made.commit('move', { [file]: wit('0.4.0') });
+    const one: InterfaceSnapshot = {
+      snapshot: file,
+      kind: 'wit',
+      version: '1',
+    };
+    const body = `Interface: wasi:http/handler moves to 0.4\n${BODY}`;
+    expect((await run(made, body, [one])).messages).toEqual([
+      containing('removed within version 1: export wasi:http/handler@0.3.'),
     ]);
+    await made.commit('version', { 'harness.config.ts': config('2.0.0') });
+    const two: InterfaceSnapshot = { ...one, version: '2.0.0' };
+    expect((await run(made, body, [two])).messages).toEqual([
+      containing('"Interface: breaking 2.0.0: <what broke'),
+    ]);
+    const declared = `Interface: **breaking** \`2\`: the handler moves to wasi 0.4\n${BODY}`;
+    expect(await run(made, declared, [two])).toEqual({
+      messages: [],
+      notices: [
+        `interface changed: ${file} (wit)`,
+        `${file}: adds export wasi:http/handler@0.4`,
+        `${file}: version 1 → 2.0.0`,
+        `${file}: breaking in 2.0.0: export wasi:http/handler@0.3`,
+      ],
+    });
+    const slot = `Interface: breaking 2: <what broke and who must follow>\n${LINE}${BODY}`;
+    expect((await run(made, slot, [two])).messages).toEqual([
+      containing('"Interface: breaking 2.0.0: <what broke'),
+    ]);
+  });
+
+  test('a config version on a snapshot with its own version fails', async () => {
+    const made = await repo();
+    const { messages } = await run(made, BODY, [{ ...SNAPSHOT, version: '1' }]);
+    expect(messages).toEqual([
+      `${ROUTES} has its own version 1: drop \`version\` from its \`interfaces\` entry`,
+    ]);
+  });
+
+  test('configVersion reads the version of the object that names the snapshot', () => {
+    const config =
+      "export default { interfaces: [{ snapshot: 'a.wit', kind: 'wit', version: '3' }, { snapshot: \"b.wit\", kind: 'wit' }] };";
+    expect(configVersion(config, 'a.wit')).toEqual({ version: '3' });
+    expect(configVersion(config, 'b.wit')).toEqual({ version: undefined });
+    expect(configVersion(config, 'c.wit')).toBeUndefined();
+  });
+
+  test('a statement unread at the base is named in a notice', async () => {
+    const file = 'component.wit.snapshot';
+    const made = await fixtureRepo('interfaces-', {
+      [file]:
+        'world w {\n  export api: interface { record r { a: u32 } get: func() -> r; }\n  export run: func();\n}\n',
+    });
+    await made.git('switch', '--quiet', '-c', 'feat/x');
+    await made.commit('drop', {
+      [file]: 'world w {\n  export run: func();\n}\n',
+    });
+    const { notices } = await run(made, `${LINE}${BODY}`, [
+      { snapshot: file, kind: 'wit' },
+    ]);
+    expect(notices).toContainEqual(
+      containing(`${file}: not read at the base, so not compared: export api:`),
+    );
   });
 
   test('a field added to a spelled-out response passes; a removed one fails', async () => {

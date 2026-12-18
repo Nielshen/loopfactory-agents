@@ -228,7 +228,11 @@ function parseInterfaces(value: unknown): readonly InterfaceSnapshot[] {
         `interfaces[${index}]`,
         `an object with a \`snapshot\` (a repo-relative file) and a \`kind\` (${INTERFACE_KINDS.join(', ')})`,
       );
-    return { snapshot: entry.snapshot, kind };
+    const { version } = entry;
+    if (version === undefined) return { snapshot: entry.snapshot, kind };
+    if (typeof version !== 'string' || version.trim() === '')
+      throw configError(`interfaces[${index}].version`, 'a version string');
+    return { snapshot: entry.snapshot, kind, version };
   });
 }
 
