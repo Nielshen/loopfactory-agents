@@ -7,6 +7,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Io } from '../check.ts';
 import { exec } from '../check/shared.ts';
+import { withoutGitMaintenance } from '../machine/test-git.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 
 /** A git repo with `files` committed on `main`. */
@@ -15,7 +16,7 @@ export async function fixtureRepo(
   files: Readonly<Record<string, string>> = {},
 ): Promise<FixtureRepo> {
   const root = await realpath(await testTempDir(prefix));
-  const env: Record<string, string | undefined> = {
+  const env = withoutGitMaintenance({
     PATH: process.env.PATH,
     HOME: root,
     TMPDIR: process.env.TMPDIR,
@@ -25,7 +26,7 @@ export async function fixtureRepo(
     GIT_AUTHOR_EMAIL: 'test@example.invalid',
     GIT_COMMITTER_NAME: 'test',
     GIT_COMMITTER_EMAIL: 'test@example.invalid',
-  };
+  });
   const git = async (...args: string[]): Promise<string> => {
     const result = await exec(
       ['git', '-c', 'core.hooksPath=/dev/null', ...args],

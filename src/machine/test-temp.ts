@@ -9,10 +9,18 @@
  * must run one after another (no `test.concurrent`), and a test body that
  * outlives its timeout loses its dirs when Bun moves on.
  *
+ * Removal goes through `removeTree`, not a bare `rm`: Bun's `rm` with
+ * `force` (1.4) stops without an error when an entry vanishes while it walks
+ * the tree, and leaves the rest. Git does that to a test's repo: `git
+ * commit` starts a detached `git maintenance run --auto`, which deletes its
+ * `.git/objects/maintenance.lock` just after the commit returned
+ * (`./test-git.ts` turns that maintenance off for tests).
+ *
  * Also the run roots the preload makes: `lf-test-run-…`, with the pid of the
  * process that owns it in `OWNER_FILE`.
  */
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -30,6 +38,9 @@ const RUN_ROOT_PREFIX = testPrefix('run-');
 export const OWNER_FILE = '.owner-pid';
 /** A run root whose owner is gone is removed once its marker is this old. */
 const STALE_MS = 3_600_000;
+/** Walks of a tree `removeTree` tries before it gives up, and the pause between. */
+const REMOVE_ATTEMPTS = 5;
+const REMOVE_PAUSE_MS = 20;
 
 const madeInTest: string[] = [];
 const madeInRun: string[] = [];
@@ -68,9 +79,21 @@ export async function leaveRun(): Promise<void> {
 
 async function removeAll(paths: string[]): Promise<void> {
   const taken = paths.splice(0);
-  await Promise.all(
-    taken.map((path) => rm(path, { recursive: true, force: true })),
-  );
+  await Promise.all(taken.map(removeTree));
+}
+
+/**
+ * Removes `path` and all in it, walking the tree again while it is still
+ * there (see the head of this file). Throws when it outlasts every attempt:
+ * something keeps writing to it.
+ */
+export async function removeTree(path: string): Promise<void> {
+  for (let attempt = 1; attempt <= REMOVE_ATTEMPTS; attempt++) {
+    if (attempt > 1) await Bun.sleep(REMOVE_PAUSE_MS);
+    await rm(path, { recursive: true, force: true });
+    if (!existsSync(path)) return;
+  }
+  throw new Error(stillThere(path));
 }
 
 /** A new run root in `dir`, owned by this process. */
@@ -106,7 +129,7 @@ export function sweepRunRoots(
       const pid = Number(readFileSync(marker, 'utf8').trim());
       if (!Number.isInteger(pid) || pid <= 0) continue;
       if (now - statSync(marker).mtimeMs < STALE_MS || alive(pid)) continue;
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
       removed.push(root);
     } catch {
       // no marker, or not ours to remove: leave it
@@ -128,4 +151,18 @@ function isAlive(pid: number): boolean {
   } catch (error) {
     return (error as { code?: string }).code === 'EPERM';
   }
+}
+
+/** `removeTree` for a synchronous caller. */
+export function removeTreeSync(path: string): void {
+  for (let attempt = 1; attempt <= REMOVE_ATTEMPTS; attempt++) {
+    if (attempt > 1) Bun.sleepSync(REMOVE_PAUSE_MS);
+    rmSync(path, { recursive: true, force: true });
+    if (!existsSync(path)) return;
+  }
+  throw new Error(stillThere(path));
+}
+
+function stillThere(path: string): string {
+  return `${path} is still there after ${REMOVE_ATTEMPTS} removals: something keeps writing to it`;
 }

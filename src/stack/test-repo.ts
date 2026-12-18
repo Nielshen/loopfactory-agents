@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { withoutGitMaintenance } from '../machine/test-git.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 
 /** A repo `<root>/app` on `main` with one commit, pushed to `<root>/origin.git`. */
@@ -37,7 +38,7 @@ export async function tempRepo(prefix: string): Promise<TempRepo> {
     ].join('\n'),
   );
   await chmod(join(bin, 'gh'), 0o755);
-  const env: Record<string, string | undefined> = {
+  const env = withoutGitMaintenance({
     PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
     HOME: root,
     GIT_CONFIG_GLOBAL: '/dev/null',
@@ -47,7 +48,7 @@ export async function tempRepo(prefix: string): Promise<TempRepo> {
     GIT_COMMITTER_NAME: 'test',
     GIT_COMMITTER_EMAIL: 'test@example.invalid',
     GH_STUB_LOG: ghLog,
-  };
+  });
   const run = async (args: readonly string[], cwd = repo): Promise<string> => {
     const result = await exec(['git', ...args], { cwd, env });
     if (result.code !== 0)
