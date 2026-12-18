@@ -16,7 +16,9 @@ hand.
 three places: `loopfactory check` (red locally and in CI), GitHub rulesets, and the sandbox. One
 local hook remains: a pre-commit secret scan of the staged files, because a secret pushed to a
 public repo is leaked at the push, before any CI can be red. The plugin adds one agent hook, the report
-cap on `SubagentStop` (the [2026-12-04 amendment](../decisions/0005-enforcement-check-and-rulesets.md#amendment-2026-12-04-one-plugin-hook-the-report-cap)).
+cap on `SubagentStop` (the [2026-12-04 amendment](../decisions/0005-enforcement-check-and-rulesets.md#amendment-2026-12-04-one-plugin-hook-the-report-cap)),
+and the secret guard on `Bash`, which asks a person before a command prints a secret value (the
+[2026-12-14 amendment](../decisions/0005-enforcement-check-and-rulesets.md#amendment-2026-12-14-a-third-plugin-hook-the-secret-guard)).
 
 | Threat | Control | Enforced by |
 |---|---|---|

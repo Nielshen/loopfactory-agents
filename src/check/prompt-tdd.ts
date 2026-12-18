@@ -3,7 +3,8 @@ import { join } from 'node:path';
  * Prompt-TDD rule (docs/plan/evals.md, section 9.1; ADR 0002): skill and agent text changes
  * test first. Prompt text is every file inside the plugin's skill and agent
  * locations (`src/eval/targets.ts`, read from `.claude-plugin/plugin.json`),
- * and the plugin's hooks, which count as text of every agent. A changed file
+ * and the plugin's hooks, which count as text of every agent; the tool
+ * guards in `hooks/guards/` are unit-tested and need no case. A changed file
  * there that belongs to no skill or agent is a finding: the rule fails
  * closed.
  *
@@ -54,6 +55,7 @@ import {
   caseNames,
   hashCase,
   hashTargets,
+  isGuardFile,
   isHookFile,
   isPromptText,
   layoutPaths,
@@ -71,6 +73,9 @@ import { baseCommit, exec, isRecord, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'prompt-tdd';
+const EVALS_LIB = 'evals/lib';
+/** A file directly in `evals/cases/`, shared by the cases. */
+const SHARED_CASE_FILE = /^evals\/cases\/[^/]+$/;
 const RUNS = 3;
 
 export async function checkPromptTdd(
@@ -203,7 +208,8 @@ async function bodyNarrowings(
 
 /**
  * Why a change named as a narrowing is not covered as one, `undefined`
- * when every changed file is a same-behaviour change, no tagged case
+ * when every changed file is a same-behaviour change, neither a tagged case
+ * nor shared eval code (`evals/lib/`, files directly in `evals/cases/`)
  * changed in this diff, and every tagged case has a green record of 3 of 3
  * on the new text (`./narrowing.ts`).
  */
@@ -226,6 +232,9 @@ async function narrowingProblem(
     if (reason !== undefined) return reason;
   }
   if (tagged.length === 0) return 'no case is tagged with it';
+  const shared = await changedSharedEvalCode(root, base);
+  if (shared !== undefined)
+    return `${shared} changed in this PR: shared eval code can make a case easier, which needs red and green`;
   const changed = tagged.find((entry) => changedCases.has(entry.name));
   if (changed !== undefined)
     return `its case ${changed.name} changed in this PR, which needs red and green`;
@@ -237,6 +246,27 @@ async function narrowingProblem(
     if (reason !== undefined) return reason;
   }
   return undefined;
+}
+
+/** The first changed file of shared eval code, untracked ones included. */
+async function changedSharedEvalCode(
+  root: string,
+  base: string,
+): Promise<string | undefined> {
+  const dirs = [EVALS_LIB, CASES_DIR];
+  const diff = await exec(
+    ['git', 'diff', '--name-only', '--no-renames', base, '--', ...dirs],
+    { cwd: root },
+  );
+  const untracked = await exec(
+    ['git', 'ls-files', '--others', '--exclude-standard', '--', ...dirs],
+    { cwd: root },
+  );
+  return `${diff.stdout}\n${untracked.stdout}`
+    .split('\n')
+    .find(
+      (path) => path.startsWith(`${EVALS_LIB}/`) || SHARED_CASE_FILE.test(path),
+    );
 }
 
 async function deletionProblem(
@@ -450,7 +480,7 @@ async function changedPromptFiles(
   return [...new Set([...changed, ...added])]
     .filter(
       (path) =>
-        isHookFile(path) ||
+        (isHookFile(path) && !isGuardFile(path)) ||
         layouts.some((layout) => isPromptText(path, layout)),
     )
     .toSorted();

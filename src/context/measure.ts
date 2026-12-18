@@ -14,10 +14,11 @@
  * `- <name>: <description>` (a skill's `when_to_use` appended): close to
  * what Claude Code shows, not byte for byte. A skill without a description
  * is listed with the first non-empty line of its body, as Claude Code does.
- * A frontmatter that is not valid YAML is counted the way Claude Code reads
- * it (`../frontmatter.ts`: values quoted on a retry) and carries a
- * `problem`, which the `context-budget` rule reports: Claude Code may misread
- * it, and other tools may not repair it at all.
+ * A frontmatter is read as Claude Code reads it (`../frontmatter.ts`: values
+ * quoted on a parse retry), so a repaired description counts in full. One
+ * that does not parse even then carries a `problem`, which the
+ * `context-budget` rule reports: Claude Code drops it, description and hooks
+ * included.
  *
  * Tokens are an estimate: characters divided by `CHARS_PER_TOKEN`. Claude's
  * tokenizer is not published, and an exact count needs the `count_tokens`
@@ -222,13 +223,10 @@ function item(
  */
 function frontmatter(source: string): Frontmatter {
   const read = readFrontmatter(source);
+  if (read.meta !== undefined) return { meta: read.meta };
   return {
-    meta: read.meta ?? {},
-    ...(read.error === undefined
-      ? {}
-      : {
-          problem: `frontmatter is not valid YAML (${read.error}); Claude Code may misread it: quote a value that holds ": "`,
-        }),
+    meta: {},
+    problem: `frontmatter does not parse, even after the repair Claude Code tries (${read.error ?? 'unknown'}): Claude Code drops it; quote a value that holds ": " or " #"`,
   };
 }
 

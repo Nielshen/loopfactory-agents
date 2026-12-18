@@ -57,8 +57,9 @@ A **narrowing** reproduces no failure, so it needs no red record. One kind count
 repairs it by quoting values on a parse retry, the same object as the new one, which parses as
 written. A duplicate key, or a repair Claude Code may refuse (inline `#`, anchors, long or deep
 frontmatter), is no narrowing. The PR body names the skill or agent in a whole line
-`Narrowing: skill:<name>`, outside fenced code and HTML comments; no case tagged with it may change
-in the PR, and each needs a green record on the new text: 3 runs, all passed. No old record sets a
+`Narrowing: skill:<name>`, outside fenced code and HTML comments; no case tagged with it and no
+shared eval code (`evals/lib/`, files directly in `evals/cases/`) may change in the PR, and each
+case needs a green record on the new text: 3 runs, all passed. No old record sets a
 bar, and a weaker record of the new text, or one with a rejected run, blocks: a flaky case is
 sharpened, not re-run. Everything else, a removed or added key, a changed description or an added
 sentence included, needs red and green as above (`src/check/narrowing.ts`).

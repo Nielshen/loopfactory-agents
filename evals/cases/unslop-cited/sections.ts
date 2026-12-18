@@ -30,13 +30,26 @@ export function section(answer: string, title: RegExp): string[] | undefined {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
-/** Each item with the lines that follow it, up to the next item. */
+/**
+ * Each item with the lines that belong to it: the lines right below it and,
+ * after a blank line, the indented ones. An unindented paragraph after a
+ * blank line is prose, not part of any item, up to the next item.
+ */
 export function items(lines: readonly string[]): string[] {
   const found: string[] = [];
+  let open = false;
+  let afterBlank = false;
   for (const line of lines) {
-    if (ITEM.test(line)) found.push(line);
-    else if (found.length > 0 && line.trim() !== '')
-      found[found.length - 1] += `\n${line}`;
+    if (line.trim() === '') {
+      afterBlank = true;
+      continue;
+    }
+    if (ITEM.test(line)) {
+      found.push(line);
+      open = true;
+    } else if (afterBlank && !/^\s/.test(line)) open = false;
+    else if (open) found[found.length - 1] += `\n${line}`;
+    afterBlank = false;
   }
   return found;
 }

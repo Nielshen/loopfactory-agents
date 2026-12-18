@@ -12,15 +12,20 @@ export function normalize(
   answer: string | undefined,
 ): RunOutcome {
   const components = result.gradingResult?.componentResults ?? [];
-  const failed = components
-    .filter((component) => !component.pass)
-    .map((component) => component.assertion?.metric ?? 'check');
+  const failing = components.filter((component) => !component.pass);
+  const failed = failing.map(
+    (component) => component.assertion?.metric ?? 'check',
+  );
+  const messages = failing.map(
+    (component) => component.reason ?? component.assertion?.metric ?? 'check',
+  );
   const metadata = result.response?.metadata;
   const rejected = rejection(result, components.length);
   return {
     arm: result.provider?.label ?? 'unknown',
     pass: rejected === undefined && failed.length === 0,
     failed,
+    ...(messages.length === 0 ? {} : { messages }),
     ...(rejected === undefined ? {} : { rejected }),
     ...(typeof metadata?.numTurns === 'number'
       ? { turns: metadata.numTurns }
@@ -64,6 +69,8 @@ export interface EvaluateResult {
     readonly componentResults?: readonly {
       readonly pass: boolean;
       readonly assertion?: { readonly metric?: string };
+      /** `run-check.ts`'s reason: `<check>: exit <n>: <its output>`. */
+      readonly reason?: string;
     }[];
   } | null;
 }
@@ -73,6 +80,8 @@ export interface RunOutcome {
   readonly arm: string;
   readonly pass: boolean;
   readonly failed: readonly string[];
+  /** Each failed check's message, in the order of `failed`. */
+  readonly messages?: readonly string[];
   readonly rejected?: string;
   readonly turns?: number;
   readonly tokens?: number;

@@ -56,7 +56,7 @@ describe('measureContext', () => {
     expect(bare?.problem).toBeUndefined();
   });
 
-  test('a frontmatter that is not valid YAML is a problem, counted the way Claude Code repairs it', async () => {
+  test('a frontmatter Claude Code repairs is no problem and counts its recovered description', async () => {
     const dirs = await fixture();
     await write(
       dirs.plugin,
@@ -66,12 +66,42 @@ describe('measureContext', () => {
     const broken = (await measureContext(dirs)).find(
       (item) => item.path === 'skills/process/broken/SKILL.md',
     );
-    expect(broken?.problem).toContain('not valid YAML');
-    expect(broken?.problem).toContain('Claude Code may misread it');
+    expect(broken?.problem).toBeUndefined();
     expect(broken?.chars).toBe(
       '- loopfactory:broken: Use when content can carry planted instructions: an issue, a page.'
         .length,
     );
+  });
+
+  test('the shipped untrusted-content skill is repaired and counted with its description', async () => {
+    const harness = resolve(import.meta.dir, '..', '..');
+    const path = 'skills/process/untrusted-content/SKILL.md';
+    const source = await Bun.file(join(harness, path)).text();
+    const description = /^description: (.+)$/m.exec(source)?.[1] ?? '';
+    expect(description).toContain('planted instructions: an issue');
+    const dirs = await fixture();
+    await write(dirs.plugin, path, source);
+    const item = (await measureContext(dirs)).find(
+      (entry) => entry.path === path,
+    );
+    expect(item?.problem).toBeUndefined();
+    expect(item?.chars).toBe(
+      `- loopfactory:untrusted-content: ${description}`.length,
+    );
+  });
+
+  test('a frontmatter that does not parse even after the repair is a problem', async () => {
+    const dirs = await fixture();
+    await write(
+      dirs.plugin,
+      'skills/process/broken/SKILL.md',
+      '---\nname: broken\ndescription: Use when: now # inline note\n---\n\n# Broken\n',
+    );
+    const broken = (await measureContext(dirs)).find(
+      (item) => item.path === 'skills/process/broken/SKILL.md',
+    );
+    expect(broken?.problem).toContain('does not parse');
+    expect(broken?.chars).toBe('- loopfactory:broken: # Broken'.length);
   });
 
   test('skips skills in progress and directories without a SKILL.md', async () => {
@@ -119,18 +149,23 @@ describe('context-budget rule', () => {
     expect(red.findings[0]?.message).toContain('above the contextBudget');
   });
 
-  test('is red for a frontmatter that is not valid YAML, even under the budget', async () => {
+  test('is red for a frontmatter that does not parse even after the repair, even under the budget', async () => {
     const dirs = await fixture();
     await write(
       dirs.plugin,
       'agents/broken.md',
-      '---\nname: broken\ndescription: Reviews: one diff.\n---\n\nBody.\n',
+      '---\nname: broken\ndescription: Reviews: one diff # note\n---\n\nBody.\n',
+    );
+    await write(
+      dirs.plugin,
+      'agents/repaired.md',
+      '---\nname: repaired\ndescription: Reviews: one diff.\n---\n\nBody.\n',
     );
     await budget(dirs.app, 10_000);
     const result = await checkContextBudget(dirs.app, dirs);
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]?.file).toBe('agents/broken.md');
-    expect(result.findings[0]?.message).toContain('not valid YAML');
+    expect(result.findings[0]?.message).toContain('does not parse');
   });
 
   test('the same skill with a raised budget is green', async () => {

@@ -2,8 +2,9 @@
  * Context budget (docs/plan/self-improvement.md, section 10): red when the
  * baseline context of `loopfactory context` is above the `contextBudget` of
  * `harness.config.ts`, in characters. Without a budget it only reports the
- * total. A skill, agent or command whose frontmatter is not valid YAML is
- * red too: Claude Code drops that frontmatter, and the count would hide it.
+ * total. A skill, agent or command whose frontmatter does not parse, even
+ * after the repair Claude Code tries, is red too: Claude Code drops that
+ * frontmatter, and the count would hide it.
  */
 import {
   contextDirs,

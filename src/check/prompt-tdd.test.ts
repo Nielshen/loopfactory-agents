@@ -164,6 +164,19 @@ describe('checkPromptTdd: what is guarded', () => {
     expect(messages).not.toContain('skill:');
   });
 
+  test('a tool guard under hooks/guards/ is no agent text', async () => {
+    const { root } = await repo();
+    await git(root, 'switch', '-q', 'main');
+    await put(root, 'agents/reviewer.md', 'review\n');
+    await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'agents');
+    await git(root, 'switch', '-q', 'feat/x');
+    await git(root, 'merge', '-q', '--ff-only', 'main');
+    await put(root, 'hooks/guards/secret-guard.ts', 'guard\n');
+    await put(root, 'hooks/guards/hooks.json', '{}\n');
+    expect(await findings(root)).toEqual([]);
+  });
+
   test('follows a skill directory the manifest declares', async () => {
     const { root } = await repo();
     await put(
@@ -459,6 +472,16 @@ describe('checkPromptTdd: narrowing', () => {
     expect(await findings(root, { LOOPFACTORY_PR_BODY_FILE: body })).toEqual(
       [],
     );
+  });
+
+  test('changed shared eval code sends it the normal way', async () => {
+    for (const shared of ['evals/lib/calls.ts', 'evals/cases/sections.ts']) {
+      const { root, body } = await narrowed(QUOTED);
+      await put(root, shared, 'export const easy = true;\n');
+      expect(
+        (await findings(root, { LOOPFACTORY_PR_BODY_FILE: body }))[0],
+      ).toContain('shared eval code');
+    }
   });
 
   test('a case changed in the same PR sends it the normal way', async () => {
