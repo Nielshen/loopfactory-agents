@@ -63,6 +63,7 @@ import { checkCausedBy } from './check/caused-by.ts';
 import { checkContextBudget } from './check/context-budget.ts';
 import { checkCopies } from './check/copies.ts';
 import { checkCrateLayers } from './check/crate-layers.ts';
+import { checkCuratedDeps } from './check/curated-deps.ts';
 import { checkDocs } from './check/docs.ts';
 import { checkFileSize } from './check/file-size.ts';
 import { checkFixedTests } from './check/fixed-tests.ts';
@@ -414,6 +415,9 @@ async function runRules(
     ),
     safely('host-seam', async () => checkHostSeam(root)),
     safely('manifest-names', async () => checkManifestNames(root)),
+    safely('curated-deps', async () =>
+      checkCuratedDeps(root, config.curated, env),
+    ),
   ]);
 }
 
