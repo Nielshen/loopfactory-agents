@@ -5,6 +5,7 @@
  *
  *   loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]]
  *                     [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache]
+ *                     [--ci] [--offline]
  *   loopfactory check --ci-plan             the CI test shards as JSON, nothing else
  *   loopfactory check --staged-secrets      the pre-commit scan, nothing else
  *   loopfactory check --baseline [--prune]  record the lint baseline (docs/plan/coding-standards.md, 4.3)
@@ -29,11 +30,27 @@
  * With a `lint-baseline.json`, lint and knip findings are compared with the
  * recorded counts instead of failing on any finding.
  *
+ * Projects in another language run their toolchain module's steps beside
+ * these tools (`src/toolchains/runner.ts`, ADR 0013): every project of
+ * `harness.config.ts` (else the root) with a toolchain's marker file. Their
+ * lint level is `check.lint`, `error` in an agent's session or for a pull
+ * request an agent wrote (`effectiveLint`). Their gates go to the parts
+ * above, plus the part `artifact` (a built component, validated, within
+ * budget); a test shard runs them in shard 1 only. `--ci` adds the CI-only
+ * steps (coverage, mutation on the change), `--offline` runs them without
+ * network on what is already fetched. With `--changed` a project runs when a
+ * changed file matches its toolchain's `affects`; `--fix` runs each
+ * toolchain's fixes too (rustfmt).
+ *
  * Exit codes: 0 green; 1 a rule or tool failed; 2 usage error.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { runChangedTools } from './affected.ts';
+import {
+  changedPaths,
+  runChangedTools,
+  toolchainProjects,
+} from './affected.ts';
 import {
   BASELINE_FILE,
   checkBaseline,
@@ -73,13 +90,29 @@ import type { RuleResult } from './check/shared.ts';
 import { checkStubs } from './check/stubs.ts';
 import { bunfigTest, unaffectedTests } from './check/test-inputs.ts';
 import { testFailures } from './check/test-output.ts';
+import { checkToolchainConfig } from './check/toolchain-config.ts';
 import { checkWorkflows } from './check/workflows.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import type { CheckConfig, HarnessConfig } from './harness-config.ts';
+import { toolchainsAt } from './toolchains/index.ts';
+import {
+  agentPullRequest,
+  changeDiffs,
+  fixToolchains,
+  runToolchains,
+} from './toolchains/runner.ts';
+import { effectiveLint } from './toolchains/toolchain.ts';
 
 const USAGE =
-  'usage: loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]] [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache] | --ci-plan | --staged-secrets | --baseline [--prune]';
-const PARTS = ['rules', 'lint', 'format', 'types', 'tests'] as const;
+  'usage: loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]] [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache] [--ci] [--offline] | --ci-plan | --staged-secrets | --baseline [--prune]';
+const PARTS = [
+  'rules',
+  'lint',
+  'format',
+  'types',
+  'tests',
+  'artifact',
+] as const;
 const STATIC_PARTS: readonly Part[] = ['lint', 'format', 'types'];
 const MAX_TOOL_OUTPUT_LINES = 60;
 
@@ -112,11 +145,18 @@ export async function check(
     io.log(JSON.stringify({ shards: shardList(testShards) }));
     return 0;
   }
-  if (options.fix) await fix(root);
-  const baseline = await readBaseline(root);
   const config = await readHarnessConfig(root);
+  if (options.fix) {
+    await fix(root);
+    await fixToolchains(root, {
+      projects: config.projects ?? [{ name: 'root', path: '.', stages: {} }],
+      lint: effectiveLint(config.check.lint, env),
+      env,
+    });
+  }
+  const baseline = await readBaseline(root);
   const parts = new Set<Part>(options.only ?? PARTS);
-  const [rules, tools] = await Promise.all([
+  const [rules, tools, steps] = await Promise.all([
     parts.has('rules')
       ? runRules(root, options, env, baseline, config)
       : Promise.resolve([]),
@@ -139,8 +179,52 @@ export async function check(
           skipUnaffected: options.skipUnaffected === true,
           cache: options.noCache !== true,
         }),
+    toolchainSteps(root, options, env, config, parts),
   ]);
-  return report(rules, tools, io);
+  return report(rules, [...tools, ...steps], io);
+}
+
+/**
+ * The toolchain modules' steps for the repo's projects (else the root); a
+ * test shard other than the first leaves them to shard 1.
+ */
+async function toolchainSteps(
+  root: string,
+  options: CheckOptions,
+  env: Env,
+  config: HarnessConfig,
+  parts: ReadonlySet<Part>,
+): Promise<ToolResult[]> {
+  if (options.shard !== undefined && !options.shard.startsWith('1/')) return [];
+  const all = config.projects ?? [{ name: 'root', path: '.', stages: {} }];
+  let projects = all;
+  if (options.changed) {
+    const changed = await changedPaths(root, options.base, env);
+    projects =
+      changed === undefined ? [] : toolchainProjects(root, all, changed);
+  }
+  if (
+    projects.every(
+      (project) => toolchainsAt(join(root, project.path)).length === 0,
+    )
+  )
+    return [];
+  const agent =
+    config.check.lint === 'warn' && (await agentPullRequest(root, env));
+  const ci = options.ci === true;
+  return runToolchains(root, {
+    projects,
+    lint: effectiveLint(
+      config.check.lint,
+      agent ? { ...env, LOOPFACTORY_AGENT: '1' } : env,
+    ),
+    include: (part) => parts.has(part),
+    cache: options.noCache !== true,
+    ci,
+    offline: options.offline === true,
+    ...(ci ? { diffs: await changeDiffs(root, projects, env) } : {}),
+    env,
+  });
 }
 
 /** The part a tool of `check --changed` belongs to; a project's own stages go with the tests. */
@@ -172,6 +256,8 @@ export function parseCheckArgs(
     skipUnaffected?: boolean;
     noCache?: boolean;
     ciPlan?: boolean;
+    ci?: boolean;
+    offline?: boolean;
   } = {
     fix: false,
     stagedSecrets: false,
@@ -189,6 +275,8 @@ export function parseCheckArgs(
     else if (arg === '--skip-unaffected') options.skipUnaffected = true;
     else if (arg === '--no-cache') options.noCache = true;
     else if (arg === '--ci-plan') options.ciPlan = true;
+    else if (arg === '--ci') options.ci = true;
+    else if (arg === '--offline') options.offline = true;
     else if (arg === '--only' && index + 1 < args.length) {
       const only = parseParts(args[index + 1] ?? '');
       if (only === undefined) return undefined;
@@ -226,7 +314,9 @@ export function parseCheckArgs(
     options.only !== undefined ||
     options.shard !== undefined ||
     options.skipUnaffected === true ||
-    options.noCache === true;
+    options.noCache === true ||
+    options.ci === true ||
+    options.offline === true;
   if (special && (partFlags || options.ciPlan === true)) return undefined;
   if (options.ciPlan === true && args.length > 1) return undefined;
   const tests = options.only === undefined || options.only.includes('tests');
@@ -296,7 +386,8 @@ async function runRules(
     baseline === undefined
       ? safely('knip', async () => checkKnip(root))
       : safely('baseline', async () => checkBaseline(root, baseline, env)),
-    safely('loosened', async () => checkLoosened(root)),
+    safely('loosened', async () => checkLoosened(root, config.projects)),
+    safely('toolchain-config', async () => checkToolchainConfig(root)),
     safely('stubs', async () => checkStubs(root)),
     safely('pins', async () => checkPins(root)),
     safely('lessons', async () => checkLessons(root, config.check.lint, env)),
@@ -527,19 +618,26 @@ export function report(
       `${tool.code === 0 ? 'ok  ' : 'FAIL'}  ${tool.name}${tool.code === 0 ? '' : ` (exit ${tool.code})`}`,
     );
     for (const note of tool.notes ?? []) io.log(`        note: ${note}`);
+    if (
+      tool.code === 0 &&
+      tool.showOutput === true &&
+      tool.output.trim() !== ''
+    )
+      for (const line of lastLines(tool.output)) io.log(`        ${line}`);
     if (tool.code === 0) continue;
     failed.push(tool.name);
     const output =
       tool.name === 'tests' ? testFailures(tool.output) : tool.output;
-    for (const line of output
-      .trimEnd()
-      .split('\n')
-      .slice(-MAX_TOOL_OUTPUT_LINES))
-      io.log(`        ${line}`);
+    for (const line of lastLines(output)) io.log(`        ${line}`);
   }
   if (failed.length === 0) return 0;
   io.error(`check failed: ${failed.join(', ')}`);
   return 1;
+}
+
+/** The last lines of a tool's output that `report` prints. */
+function lastLines(output: string): string[] {
+  return output.trimEnd().split('\n').slice(-MAX_TOOL_OUTPUT_LINES);
 }
 
 export interface Io {
@@ -560,6 +658,10 @@ interface CheckOptions {
   readonly skipUnaffected?: boolean;
   readonly noCache?: boolean;
   readonly ciPlan?: boolean;
+  /** CI's run: the CI-only toolchain steps run too. */
+  readonly ci?: boolean;
+  /** No network: toolchains use what is already fetched. */
+  readonly offline?: boolean;
 }
 
 export interface ToolResult {
@@ -567,6 +669,8 @@ export interface ToolResult {
   readonly code: number;
   readonly output: string;
   readonly notes?: readonly string[];
+  /** Print the output of a pass too: the findings a `warn` run reports without failing. */
+  readonly showOutput?: boolean;
 }
 
 interface ToolRequest {

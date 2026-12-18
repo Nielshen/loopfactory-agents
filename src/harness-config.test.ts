@@ -264,6 +264,17 @@ describe('harness config', () => {
       expect(() => parseHarnessConfig({ fileSize })).toThrow('fileSize');
   });
 
+  test("a project's artifacts carry their budget and an optional snapshot", () => {
+    const artifacts = [
+      { path: 'a.wasm', maxBytes: 10, interfaceSnapshot: 'wit/a.wit' },
+      { path: 'b.wasm', maxBytes: 20 },
+    ];
+    expect(
+      parseHarnessConfig({ projects: [{ name: 'x', path: '.', artifacts }] })
+        .projects,
+    ).toEqual([{ name: 'x', path: '.', stages: {}, artifacts }]);
+  });
+
   test('a key of the wrong shape is an error', () => {
     expect(() => parseHarnessConfig({ prBody: { handoff: 'yes' } })).toThrow(
       'prBody.handoff must be true or false',
@@ -276,6 +287,17 @@ describe('harness config', () => {
         projects: [{ name: 'x', path: '.', stages: { a: [] } }],
       }),
     ).toThrow('projects[0].stages.a');
+    for (const artifacts of [
+      'x',
+      [{ path: 'a.wasm' }],
+      [{ path: 'a.wasm', maxBytes: 0 }],
+      [{ path: 'a.wasm', maxBytes: 10, interfaceSnapshot: 3 }],
+    ])
+      expect(() =>
+        parseHarnessConfig({
+          projects: [{ name: 'x', path: '.', artifacts }],
+        }),
+      ).toThrow('projects[0].artifacts');
     for (const trustedAccounts of ['octo', [''], ['octo'], [0], [1.5], [-3]])
       expect(() => parseHarnessConfig({ trustedAccounts })).toThrow(
         'trustedAccounts must be a list of GitHub user IDs',

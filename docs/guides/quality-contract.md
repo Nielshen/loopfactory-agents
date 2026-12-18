@@ -7,9 +7,10 @@ description: The gates every language in a loopfactory product provides, how a l
 # The quality contract every language fills
 
 Accepted with [ADR 0013](../decisions/0013-language-quality-contract.md) (owner,
-2026-12-18). The interface exists in `src/toolchains/toolchain.ts`; `check` does not run it yet
-([step 22](../plan/build/step-22-toolchains.md)). The first language filled in is Rust, in the
-[Rust guide](rust.md); TypeScript on Bun moves behind the same interface in step 22.
+2026-12-18). The interface is `src/toolchains/toolchain.ts`; `check` runs the modules through
+`src/toolchains/runner.ts` ([step 22](../plan/build/step-22-toolchains.md), part 1). The first
+language filled in is Rust, in the [Rust guide](rust.md); TypeScript on Bun moves behind the same
+interface in step 22, part 2.
 
 ## The gates
 
@@ -28,7 +29,7 @@ Accepted with [ADR 0013](../decisions/0013-language-quality-contract.md) (owner,
 | `mutation` | optional | the tests catch changes to the code a change touched | CI |
 | `artifact` | optional | the built artifact is valid, within its size budget, and its interface is as committed | its own part |
 
-Once step 22 wires it, a project whose toolchain lacks a required gate fails `check`
+A project whose toolchain lacks a required gate fails `check`
 (`missingGates` in `src/toolchains/toolchain.ts`). One step may
 satisfy several gates: a compiler-backed linter is also the build gate, one supply-chain tool can
 cover advisories, licences and sources.
@@ -64,10 +65,25 @@ lanes and steps without one run side by side, beside the other languages' tools.
 ```ts
 export default defineConfig({
   product: { … },
-  projects: [project('app', shape('rust-wasm'))],
+  projects: [
+    project('app', shape('rust-wasm'), {
+      artifacts: [
+        {
+          path: 'target/wasm32-wasip2/release/app.wasm',
+          maxBytes: 2_000_000,
+          interfaceSnapshot: 'wit/app.snapshot.wit',
+        },
+      ],
+    }),
+  ],
   check: { lint: 'warn' },
 });
 ```
+
+A project's `artifacts` are what the `artifact` gate builds and checks: each file within its
+`maxBytes`, its size printed with the change since the last run, and its printed interface equal
+to the committed `interfaceSnapshot`. `check --only artifact` runs that part alone; `--ci` adds
+the CI-only steps (coverage, mutation on the change), `--offline` runs on what is already fetched.
 
 | Setting | Lint findings | Who |
 |---|---|---|
@@ -82,8 +98,8 @@ export default defineConfig({
 - **Agents leave zero warnings in both.** A `check` run inside a coding agent's session
   (`CLAUDECODE=1`, which Claude Code sets in its shells, or `LOOPFACTORY_AGENT=1` for another
   agent) uses `'error'` whatever the repo says (`effectiveLint` in
-  `src/toolchains/toolchain.ts`), once step 22 wires it into `check`. CI runs at the repo's
-  level, so in a `warn` repo it does not catch an agent's warnings; an agent other than Claude
+  `src/toolchains/toolchain.ts`). CI runs at the repo's level, except on a pull request whose
+  commits carry a `Claude-Session` trailer, which it runs at `'error'`; an agent other than Claude
   Code is covered only where its runs set `LOOPFACTORY_AGENT=1`, which the harness's agent runs
   and runner images must do. A `warn` repo's `AGENTS.md` states the duty meanwhile.
 - A new repo gets the line from its shapes (`lint` in `SHAPES`). The level is the repo's, so the

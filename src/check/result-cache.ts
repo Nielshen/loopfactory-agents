@@ -148,11 +148,26 @@ export async function passedBefore(dir: string, key: string): Promise<boolean> {
   );
 }
 
-/** Records a passing run; keeps the newest `KEEP` keys. */
-export async function recordPass(dir: string, key: string): Promise<void> {
+/**
+ * The output a run with `key` passed with, kept for a step that shows its
+ * output on a pass (a `warn` run's lint findings); undefined when it did not pass.
+ */
+export async function passedOutput(
+  dir: string,
+  key: string,
+): Promise<string | undefined> {
+  return readFile(join(dir, 'check-cache', key), 'utf8').catch(() => undefined);
+}
+
+/** Records a passing run with the output to show again; keeps the newest `KEEP` keys. */
+export async function recordPass(
+  dir: string,
+  key: string,
+  output = '',
+): Promise<void> {
   const cache = join(dir, 'check-cache');
   await mkdir(cache, { recursive: true });
-  await writeFile(join(cache, key), '');
+  await writeFile(join(cache, key), output);
   const names = await readdir(cache);
   if (names.length <= KEEP) return;
   const dated = await Promise.all(

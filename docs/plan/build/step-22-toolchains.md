@@ -7,11 +7,19 @@ title: "Step 22: check runs the toolchain modules"
 
 Accepted with [ADR 0013](../../decisions/0013-language-quality-contract.md) (owner, 2026-12-18). Already in the repo:
 the interface (`src/toolchains/toolchain.ts`), the Rust module (`src/toolchains/cargo.ts`), the
-registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is built.
+registry (`src/toolchains/index.ts`) and the shape `rust-wasm`.
+
+**Part 1 is built** (2026-12-18), except where marked *open* below: the runner
+(`src/toolchains/runner.ts`), the rules `toolchain-config` and `loosened` for Rust, `--ci`,
+`--offline` and the part `artifact`, and a project's `artifacts` in `harness.config.ts`
+(`project(name, shape, { artifacts })`). The fixture (`src/toolchains/rust-wasm.test.ts`) renders
+the shape, adds `src/toolchains/fixtures/rust-wasm/`, and covers the done-when list below except
+the tool pins. Measured on an Apple M-series laptop under load, Rust 1.100.1: the rendered project
+checks in 1.7 s cold (empty `target/`), 0.8 s warm, of which `cargo deny` (never cached) is most.
 
 ## Part 1: Rust in `check`
 
-- **Spike first:** the Rust guide's [unverified](../../guides/rust.md#unverified) points, on a
+- **Spike first** (*open*): the Rust guide's [unverified](../../guides/rust.md#unverified) points, on a
   copy of the kit's `wasm-app` template; the result goes to `docs/spikes/` and can reopen single
   points of the ADR.
 - **Runner:** for each project (`projects` of `harness.config.ts`, else the root),
@@ -19,7 +27,7 @@ registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is
   `{ path, offline, ci, lint, artifacts, diff }`, where `lint` is
   `effectiveLint(check.lint, env)`: the repo's level, `error` in an agent's session. The
   harness's own agent runs and the runner images set `LOOPFACTORY_AGENT=1`; CI uses `error` for
-  a pull request an agent wrote (its `Claude-Session` trailer or an agent label), so CI in a
+  a pull request an agent wrote (its `Claude-Session` trailer; the agent label is *open*), so CI in a
   `warn` repo catches an agent's warnings too. A passing
   step with `showOutput` prints its output, so a `warn` repo sees its findings. Gates map to the existing parts, so `--only` and the
   CI jobs stay: `format`, `lint`, `build` to `types`, `test` and `docs` to `tests`; `unused`,
@@ -34,7 +42,7 @@ registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is
   outside the product's marked lists; a product may be stricter); the `loosened` rule lists every
   Rust `#[expect(…, reason = …)]` and every inner `#![allow(…)]`, which Clippy's
   `allow_attributes` does not check; a lint lowered in `Cargo.toml`'s `[lints]` is a finding.
-- **Tool pins:** each module's `tools` with their SHA-256 per platform, read from
+- **Tool pins** (*open*): each module's `tools` with their SHA-256 per platform, read from
   `LOOPFACTORY_TOOLS` or `PATH`; another version is a finding, as for `gitleaks`.
   `CONTRIBUTING.md` and `setup` say how to fetch them from the mirror.
 - **Cache:** a step with `cacheable` is keyed on the files git sees plus `stepKey` (its command
@@ -42,14 +50,16 @@ registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is
   levels apart; `deny` is not cacheable.
 - **`--changed`:** a changed file matching a project's `affects` runs that project's steps; the
   whole Cargo workspace, as incremental builds make that cheap.
-- **`red` and `mutate`:** a runner per toolchain. Rust: nextest's JUnit report, assertion failures
+- **`red` and `mutate`** (*open*): a runner per toolchain. Rust: nextest's JUnit report, assertion failures
   only; `cargo mutants --in-diff` for the targets of `mutation.targets`, scored as for TypeScript.
 - **Done when:** a fixture repo rendered from `rust-wasm` is green; one finding per gate turns it
   red (a format diff, an `unwrap`, a failing test, a doc warning, a bare `#[allow]` over a `correctness` lint at `warn`, an unused crate, a git
   dependency, a GPL crate, a changed import in the WIT snapshot, a component over budget); a
   second `check` on unchanged files runs no cacheable step; offline with the crates fetched, it is
   green.
-- **Test:** `bun test` with the fixture; the Rust toolchain and tools as pinned, in CI.
+- **Test:** `bun test` with the fixture; the Rust toolchain and tools as pinned, in CI (*open*:
+  CI installs no Rust yet, so the fixture runs where they are installed and is skipped
+  elsewhere, unless `LOOPFACTORY_RUST=1` demands it).
 
 ## Part 2: Bun behind the same interface
 

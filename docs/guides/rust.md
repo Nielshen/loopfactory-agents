@@ -9,7 +9,7 @@ description: How Rust fills the quality contract, first for wasm32-wasip2 compon
 Accepted with [ADR 0013](../decisions/0013-language-quality-contract.md) (owner, 2026-12-18).
 This guide fills the language-agnostic [quality contract](quality-contract.md) for Rust. The configs are the project
 pieces of the shape `rust-wasm` (`shapes/rust-wasm/project/`); the steps are the toolchain module
-`src/toolchains/cargo.ts`. Neither runs in `check` yet ([step 22](../plan/build/step-22-toolchains.md)).
+`src/toolchains/cargo.ts`, which `check` runs ([step 22](../plan/build/step-22-toolchains.md)).
 Versions were read from each project's releases on 2026-12-18.
 
 The first target is an app written in Rust and compiled to a `wasm32-wasip2` component for
@@ -99,7 +99,8 @@ expectation rule below behaves as described.
   fixed finding forces the expectation out in the same PR: the shrinking baseline of
   [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file. `allow_attributes`
   checks outer attributes only: an inner `#![allow(lint, reason = "…")]` passes Clippy, so
-  step 22's `loosened` rule lists it beside every `#[expect]`.
+  the `loosened` rule lists it beside every `#[expect]`, and a lint lowered in `Cargo.toml`'s
+  `[workspace.lints]` is a finding there.
 - **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
   bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
   pure library crate may still add `#![forbid(unsafe_code)]`.
@@ -291,9 +292,10 @@ To settle in step 22's spike, before anything is wired:
   `--features`;
 - that `Cargo.lock` keeps the crates.io source id under source replacement to a sparse mirror,
   so the `[sources]` section passes;
-- that `cargo deny` takes `--locked`, `--frozen` and `--offline` before `check`;
 - `insta`'s and `proptest`'s feature names at the pinned versions, and that `insta` reads `CI`;
-- the lints and configs on Rust 1.100.1 (checked on 1.96 only);
+- the lints and configs on Rust 1.100.1 beyond the shape's one-file project, which passes every
+  gate there (settled for that project in step 22: `cargo deny` 0.22.3 also takes `--locked`,
+  `--frozen` and `--offline` before `check`);
 - that Claude Code sets `CLAUDECODE=1` in every shell an agent runs `check` from;
 - that aarch64 Linux still links with the system linker on Rust 1.100.1, and the gain of mold
   and of `opt-level = 2` for dependencies on the template (no figure is measured);

@@ -32,6 +32,11 @@ export default lintConfig({
       reason:
         "the first acceptance suite of a new app runs only where Playwright's Chromium is installed (acceptance runs locally; CI has no browser), or when LOOPFACTORY_BROWSER=1 demands it",
     }),
+    loosen('loopfactory/restricted-syntax', 'off', {
+      files: ['src/toolchains/rust-wasm.test.ts'],
+      reason:
+        'the rust-wasm fixture runs only where the pinned Rust toolchain and the cargo tools are installed (CI installs no Rust yet), or when LOOPFACTORY_RUST=1 demands it',
+    }),
     loosen('import/no-default-export', 'off', {
       files: ['src/lint-rules/index.ts'],
       reason: 'Oxlint loads a JS plugin through its default export',

@@ -318,6 +318,38 @@ function parseProjects(value: unknown): readonly ProjectConfig[] | undefined {
       name: entry.name,
       path: entry.path.replace(/\/+$/, '') || '.',
       stages: parseStages(entry.stages ?? {}, `${where}.stages`),
+      ...(entry.artifacts === undefined
+        ? {}
+        : { artifacts: parseArtifacts(entry.artifacts, `${where}.artifacts`) }),
+    };
+  });
+}
+
+/** A project's built artifacts and their budgets (`check`'s `artifact` part). */
+function parseArtifacts(value: unknown, where: string): ArtifactConfig[] {
+  if (!Array.isArray(value)) throw configError(where, 'a list');
+  return value.map((entry: unknown, index) => {
+    const at = `${where}[${index}]`;
+    if (
+      !isRecord(entry) ||
+      typeof entry.path !== 'string' ||
+      entry.path === '' ||
+      typeof entry.maxBytes !== 'number' ||
+      !Number.isSafeInteger(entry.maxBytes) ||
+      entry.maxBytes < 1 ||
+      (entry.interfaceSnapshot !== undefined &&
+        typeof entry.interfaceSnapshot !== 'string')
+    )
+      throw configError(
+        at,
+        'an object with a path, maxBytes (a positive whole number) and an optional interfaceSnapshot',
+      );
+    return {
+      path: entry.path,
+      maxBytes: entry.maxBytes,
+      ...(typeof entry.interfaceSnapshot === 'string'
+        ? { interfaceSnapshot: entry.interfaceSnapshot }
+        : {}),
     };
   });
 }
@@ -454,6 +486,17 @@ export interface ProjectConfig {
   readonly path: string;
   /** Extra stages run in the project directory when the project changed. */
   readonly stages: Readonly<Record<string, readonly string[]>>;
+  /** Built artifacts `check` validates and keeps within budget (a toolchain's `artifact` gate). */
+  readonly artifacts?: readonly ArtifactConfig[];
+}
+
+export interface ArtifactConfig {
+  /** Project-relative path of the built file. */
+  readonly path: string;
+  /** Largest allowed size in bytes. */
+  readonly maxBytes: number;
+  /** Project-relative file the artifact's printed interface must equal. */
+  readonly interfaceSnapshot?: string;
 }
 
 export interface AgentIdentity {

@@ -13,6 +13,7 @@
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.
  */
+import { cargoLoosenings } from './cargo-loosened.ts';
 import type {
   ArtifactBudget,
   PinnedTool,
@@ -49,6 +50,11 @@ export const cargo: Toolchain = {
     'deny.toml',
     '.config/nextest.toml',
   ],
+  narrowable: {
+    'deny.toml': ['licenses.allow', 'sources.allow-registry'],
+    'clippy.toml': ['doc-valid-idents'],
+  },
+  loosenings: cargoLoosenings,
   tools: [
     tool('cargo-nextest', '0.9.154', ['cargo', 'nextest', '--version']),
     tool('cargo-deny', '0.22.3', ['cargo', 'deny', '--version']),

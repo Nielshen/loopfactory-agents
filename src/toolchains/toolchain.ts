@@ -81,12 +81,45 @@ export interface Toolchain {
   readonly affects: readonly string[];
   /** Project-relative config files the shape writes and a drift rule compares. */
   readonly configs: readonly string[];
+  /**
+   * Per config file, the dotted keys of lists a product may shorten, which
+   * is stricter (fewer allowed licences); the `toolchain-config` rule takes
+   * a subset of the shape's list there.
+   */
+  readonly narrowable?: Readonly<Record<string, readonly string[]>>;
+  /** How the `loosened` rule finds this language's loosenings in a project. */
+  readonly loosenings?: LooseningScan;
   /** The tool binaries beside the toolchain itself, each at an exact version. */
   readonly tools: readonly PinnedTool[];
   /** Every step of every gate for one project, in the order they run within a lane. */
   readonly steps: (project: ProjectContext) => readonly Step[];
   /** The steps of `check --fix`: formatting and lint fixes. */
   readonly fixes: (project: ProjectContext) => readonly Step[];
+}
+
+export interface LooseningScan {
+  /** Project-relative globs of the files the scan reads. */
+  readonly files: readonly string[];
+  /**
+   * Pure: the project's files and the shape's rendered files of the same
+   * globs (empty for a project without a shape), by project-relative path.
+   * Notices list a loosening with its reason; findings are loosenings the
+   * language does not allow.
+   */
+  readonly scan: (
+    files: ReadonlyMap<string, string>,
+    shape: ReadonlyMap<string, string>,
+  ) => {
+    readonly notices: readonly string[];
+    readonly findings: readonly LooseningFinding[];
+  };
+}
+
+export interface LooseningFinding {
+  /** Project-relative. */
+  readonly file: string;
+  readonly line?: number;
+  readonly message: string;
 }
 
 export interface ProjectContext {
@@ -156,7 +189,7 @@ export interface PinnedTool {
 /** The toolchains a shape can name; `bun` is described by `check` itself until step 22 moves it here. */
 export type ToolchainId = 'bun' | 'cargo';
 
-type Gate = RequiredGate | OptionalGate;
+export type Gate = RequiredGate | OptionalGate;
 
 type RequiredGate = (typeof REQUIRED_GATES)[number];
 

@@ -4,14 +4,125 @@
  * from the `settings.loopfactory.loosened` that `base()` writes, in the root
  * config only. It reports; detecting a loosening without `loosen()` comes
  * with build step 7.
+ *
+ * Projects in another language add their toolchain module's loosenings
+ * (`loosenings` in `src/toolchains/toolchain.ts`; for Rust every `allow` and
+ * `expect` with its reason, and a lint lowered in `Cargo.toml` as a
+ * finding), compared with the files of the project's shape.
  */
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { configSection } from '../harness-config.ts';
+import type { ProjectConfig } from '../harness-config.ts';
+import { SHAPES_DIR } from '../harness-facts.ts';
+import { shapedProjects } from '../shape.ts';
+import type { ShapeName } from '../shape.ts';
+import { toolchainsAt } from '../toolchains/index.ts';
+import type { LooseningScan } from '../toolchains/toolchain.ts';
 import { loadLintConfig } from './lint-config.ts';
-import { isRecord, passed } from './shared.ts';
-import type { RuleResult } from './shared.ts';
+import { isRecord, repoFiles } from './shared.ts';
+import type { Finding, RuleResult } from './shared.ts';
+import { shapeFile } from './toolchain-config.ts';
 
 const RULE = 'loosened';
-export async function checkLoosened(root: string): Promise<RuleResult> {
-  return passed(RULE, loosenings(await loadLintConfig(root)));
+export async function checkLoosened(
+  root: string,
+  projects?: readonly ProjectConfig[],
+): Promise<RuleResult> {
+  const own = loosenings(await loadLintConfig(root));
+  const languages = await toolchainLoosenings(root, projects);
+  return {
+    rule: RULE,
+    findings: languages.findings,
+    notices: [...own, ...languages.notices],
+  };
+}
+
+/** The loosenings the toolchain modules find in the projects (else the root). */
+async function toolchainLoosenings(
+  root: string,
+  projects: readonly ProjectConfig[] = [
+    { name: 'root', path: '.', stages: {} },
+  ],
+): Promise<{ notices: string[]; findings: Finding[] }> {
+  const scans = projects.flatMap((project) =>
+    toolchainsAt(join(root, project.path)).flatMap((toolchain) =>
+      toolchain.loosenings === undefined
+        ? []
+        : [{ project, scan: toolchain.loosenings }],
+    ),
+  );
+  if (scans.length === 0) return { notices: [], findings: [] };
+  const shapes = new Map(
+    shapedProjects({ projects: await configSection(root, 'projects') }).map(
+      (entry) => [entry.path, entry.shape] as const,
+    ),
+  );
+  const files = await repoFiles(root);
+  const notices: string[] = [];
+  const findings: Finding[] = [];
+  for (const { project, scan } of scans) {
+    const prefix = project.path === '.' ? '' : `${project.path}/`;
+    const own = await readMatching(
+      root,
+      prefix,
+      files
+        .filter((file) => file.startsWith(prefix))
+        .map((file) => file.slice(prefix.length)),
+      scan,
+    );
+    const shape = shapes.get(project.path);
+    const shaped =
+      shape === undefined
+        ? new Map<string, string>()
+        : await shapeFiles(shape, project.name, scan);
+    const result = scan.scan(own, shaped);
+    notices.push(...result.notices.map((notice) => `${prefix}${notice}`));
+    findings.push(
+      ...result.findings.map((finding) => ({
+        ...finding,
+        file: `${prefix}${finding.file}`,
+      })),
+    );
+  }
+  return { notices, findings };
+}
+
+/** The project's files that the scan reads, by project-relative path. */
+async function readMatching(
+  root: string,
+  prefix: string,
+  paths: readonly string[],
+  scan: LooseningScan,
+): Promise<Map<string, string>> {
+  const globs = scan.files.map((pattern) => new Bun.Glob(pattern));
+  const wanted = paths.filter((path) => globs.some((glob) => glob.match(path)));
+  return new Map(
+    await Promise.all(
+      wanted.map(
+        async (path) =>
+          [path, await readFile(join(root, prefix, path), 'utf8')] as const,
+      ),
+    ),
+  );
+}
+
+/** The shape's rendered project files that the scan reads. */
+async function shapeFiles(
+  shape: ShapeName,
+  app: string,
+  scan: LooseningScan,
+): Promise<Map<string, string>> {
+  const globs = scan.files.map((pattern) => new Bun.Glob(pattern));
+  const files = new Map<string, string>();
+  const dir = join(SHAPES_DIR, shape, 'project');
+  for await (const path of new Bun.Glob('**/*').scan({ cwd: dir, dot: true })) {
+    const name = path.replace(/\.tmpl$/u, '');
+    if (!globs.some((glob) => glob.match(name))) continue;
+    const text = await shapeFile(shape, name, app);
+    if (text !== undefined) files.set(name, text);
+  }
+  return files;
 }
 
 /** One line per loosening, through `extends`. */

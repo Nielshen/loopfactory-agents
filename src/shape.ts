@@ -17,7 +17,7 @@
  */
 import { join } from 'node:path';
 import { isRecord } from './check/shared.ts';
-import type { LintLevel } from './harness-config.ts';
+import type { ArtifactConfig, LintLevel } from './harness-config.ts';
 import type { ToolchainId } from './toolchains/toolchain.ts';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
@@ -91,6 +91,9 @@ export function project(
     shape: shaped.name,
     path: projectPath(options.path ?? '.'),
     stages: { ...options.stages },
+    ...(options.artifacts === undefined
+      ? {}
+      : { artifacts: [...options.artifacts] }),
   };
 }
 
@@ -243,6 +246,8 @@ export interface ProjectOptions {
   readonly path?: string;
   /** Extra stages run in the project directory when it changed. */
   readonly stages?: Readonly<Record<string, readonly string[]>>;
+  /** Built artifacts `check` validates and keeps within budget, e.g. a wasm component. */
+  readonly artifacts?: readonly ArtifactConfig[];
 }
 
 export interface ShapedProject extends ProjectInput {
@@ -278,6 +283,7 @@ interface ProjectInput {
   readonly shape?: ShapeName;
   readonly path: string;
   readonly stages: Readonly<Record<string, readonly string[]>>;
+  readonly artifacts?: readonly ArtifactConfig[];
 }
 
 export type ShapeName = keyof typeof SHAPES;
