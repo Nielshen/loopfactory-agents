@@ -31,7 +31,7 @@ import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'generated';
 /** The header must sit in this many first lines of a file. */
-export const HEADER_LINES = 5;
+const HEADER_LINES = 5;
 /** Bytes read of each file for its header. */
 const HEADER_BYTES = 2048;
 const GLOB_CHARS = /[*?[{]/;
@@ -121,12 +121,18 @@ export function headerProblem(head: string): string | undefined {
     : 'its @generated header names no source: write what it is generated from after @generated';
 }
 
-/** The files of the change under the tree's path and among its sources. */
+/**
+ * The files of the change under the tree's path, and among its sources
+ * outside that path: a `from` glob that also covers the tree does not
+ * excuse a hand edit.
+ */
 function touches(tree: GeneratedTree, changed: readonly string[]): Touched {
   return {
     output: changed.filter((file) => isUnder(file, tree.path)),
-    sources: changed.filter((file) =>
-      tree.from.some((pattern) => matches(pattern, file)),
+    sources: changed.filter(
+      (file) =>
+        !isUnder(file, tree.path) &&
+        tree.from.some((pattern) => matches(pattern, file)),
     ),
   };
 }
@@ -231,7 +237,7 @@ function matches(pattern: string, file: string): boolean {
 }
 
 /** The file is the path, or lies below it. */
-export function isUnder(file: string, path: string): boolean {
+function isUnder(file: string, path: string): boolean {
   return file === path || file.startsWith(`${path}/`);
 }
 

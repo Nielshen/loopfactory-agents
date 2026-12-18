@@ -86,6 +86,15 @@ describe('generated', () => {
     );
   });
 
+  test('a from glob that covers the tree itself does not excuse a hand edit', async () => {
+    const made = await repo();
+    await made.commit('edit', { 'web/src/api/gen/Alert.ts': `${ALERT}// x\n` });
+    const { messages } = await run(made, [
+      { ...tree(), from: ['web/**', 'crates/api/**'] },
+    ]);
+    expect(messages).toEqual([containing('changed with no change to web/**')]);
+  });
+
   test('a change under gen with its source changed passes', async () => {
     const made = await repo();
     await made.commit('regenerate', {

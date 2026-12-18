@@ -157,11 +157,7 @@ function versionNotice(
  * The removals and type changes between two surfaces of the same version;
  * none when the version moved.
  */
-export function breaks(
-  file: string,
-  before: Surface,
-  after: Surface,
-): Finding[] {
+function breaks(file: string, before: Surface, after: Surface): Finding[] {
   if (versionLine(before.version) !== versionLine(after.version)) return [];
   const removed: string[] = [];
   const changed: string[] = [];
