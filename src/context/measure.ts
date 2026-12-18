@@ -12,7 +12,13 @@
  * `.claude/skills`, `.claude/agents` and `.claude/commands`, listed by bare
  * name, and its root `AGENTS.md` and `CLAUDE.md` in full. A listing line is
  * `- <name>: <description>` (a skill's `when_to_use` appended): close to
- * what Claude Code shows, not byte for byte.
+ * what Claude Code shows, not byte for byte. A skill without a description
+ * is listed with the first non-empty line of its body, as Claude Code does.
+ * A frontmatter is read as Claude Code reads it (`../frontmatter.ts`: values
+ * quoted on a parse retry), so a repaired description counts in full. One
+ * that does not parse even then carries a `problem`, which the
+ * `context-budget` rule reports: Claude Code drops it, description and hooks
+ * included.
  *
  * Tokens are an estimate: characters divided by `CHARS_PER_TOKEN`. Claude's
  * tokenizer is not published, and an exact count needs the `count_tokens`
@@ -25,6 +31,7 @@
 import { readdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isRecord } from '../check/shared.ts';
+import { readFrontmatter } from '../frontmatter.ts';
 import { configSection } from '../harness-config.ts';
 
 const CHARS_PER_TOKEN = 3;
@@ -130,13 +137,20 @@ async function skills(
       const path = join(dir, name, 'SKILL.md');
       const file = Bun.file(join(root, path));
       if (!(await file.exists())) continue;
-      const meta = frontmatter(await file.text());
+      const source = await file.text();
+      const { meta, problem } = frontmatter(source);
       const extra = text(meta.when_to_use);
-      const description = [text(meta.description), extra]
+      const description = [text(meta.description) || firstLine(source), extra]
         .filter((part) => part !== '')
         .join(' ');
       items.push(
-        item('skill', `${prefix}${text(meta.name) || name}`, description, path),
+        item(
+          'skill',
+          `${prefix}${text(meta.name) || name}`,
+          description,
+          path,
+          problem,
+        ),
       );
     }
   }
@@ -160,10 +174,12 @@ async function listed(
     for (const path of paths) {
       const file = Bun.file(join(root, path));
       if (!(await file.exists())) continue;
-      const meta = frontmatter(await file.text());
+      const { meta, problem } = frontmatter(await file.text());
       const fileName = (path.split('/').at(-1) ?? path).slice(0, -3);
       const name = kind === 'agent' ? text(meta.name) || fileName : fileName;
-      items.push(item(kind, `${prefix}${name}`, text(meta.description), path));
+      items.push(
+        item(kind, `${prefix}${name}`, text(meta.description), path, problem),
+      );
     }
   }
   return items;
@@ -189,21 +205,44 @@ function item(
   name: string,
   description: string,
   path: string,
+  problem: string | undefined,
 ): ContextItem {
   const line = description === '' ? `- ${name}` : `- ${name}: ${description}`;
-  return { kind, name, path, chars: line.length };
+  return {
+    kind,
+    name,
+    path,
+    chars: line.length,
+    ...(problem === undefined ? {} : { problem }),
+  };
 }
 
-/** The YAML frontmatter of a markdown file; empty when there is none. */
-function frontmatter(source: string): Record<string, unknown> {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
-  if (match?.[1] === undefined) return {};
-  try {
-    const parsed: unknown = Bun.YAML.parse(match[1]);
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+/**
+ * The frontmatter as Claude Code reads it, empty when even its repair fails,
+ * with a `problem` when the YAML as written does not parse.
+ */
+function frontmatter(source: string): Frontmatter {
+  const read = readFrontmatter(source);
+  if (read.meta !== undefined) return { meta: read.meta };
+  return {
+    meta: {},
+    problem: `frontmatter does not parse, even after the repair Claude Code tries (${read.error ?? 'unknown'}): Claude Code drops it; quote a value that holds ": " or " #"`,
+  };
+}
+
+/** The first non-empty line after the frontmatter. */
+function firstLine(source: string): string {
+  return (
+    readFrontmatter(source)
+      .body.split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line !== '') ?? ''
+  );
+}
+
+interface Frontmatter {
+  readonly meta: Record<string, unknown>;
+  readonly problem?: string;
 }
 
 function text(value: unknown): string {
@@ -232,4 +271,6 @@ export interface ContextItem {
   /** The file it comes from, relative to the plugin or the app. */
   readonly path: string;
   readonly chars: number;
+  /** Why its frontmatter was left out, when it was. */
+  readonly problem?: string;
 }
