@@ -12,19 +12,20 @@
  *
  * Either is covered when the pull request body names the skill or agent in
  * a whole line `Narrowing: skill:<name>` (several: comma-separated; not in
- * fenced code or an HTML comment) and every case tagged with it has green
- * records on the new text, on its current case, that each pass at least as
- * many runs as the last record of the base text on that same case (a green
- * one, or a red one by its runs with the plugin), with the same number of
- * runs, on the pinned model, none rejected. Every other change keeps the red and green records
+ * fenced code or an HTML comment) and every case tagged with it has a green
+ * record on the new text and its current case: 3 runs, all passed, on the
+ * pinned model. No record of the old text sets a bar, and any weaker record
+ * of the new text blocks, as in `prompt-tdd`: a flaky case is sharpened. Every other change keeps the red and green records
  * of `prompt-tdd`.
  */
 import { DEFAULT_MODEL } from '../eval/config.ts';
+import { greenVerdict } from '../eval/records.ts';
 import type { EvalRecord } from '../eval/records.ts';
 import { readFrontmatter } from '../frontmatter.ts';
 import { commentRanges } from '../handoff/body-check.ts';
 import { fencedRanges, inRanges } from '../handoff/sections.ts';
 
+const RUNS = 3;
 const NAMED = /^Narrowing:[ \t]*(\S.*)$/gm;
 const OWNER_INVOKED_LINE = 'disable-model-invocation: true';
 
@@ -66,37 +67,23 @@ export function narrowingRecordProblem(
   name: string,
   hashes: NarrowingHashes,
 ): string | undefined {
-  const counted = records.filter(
+  const own = records.filter(
     (record) =>
       record.case === name &&
+      record.phase === 'green' &&
+      record.text_hash === hashes.head &&
       record.case_hash === hashes.caseHash &&
       record.model === DEFAULT_MODEL &&
       record.runs.every((run) => run.rejected === undefined),
   );
-  const before = counted.findLast(
-    (record) =>
-      record.text_hash === hashes.base &&
-      (record.phase === 'green' || record.phase === 'red'),
-  );
-  if (before === undefined)
-    return `${name}: no record on the base text and the current case to compare with (eval red runs it)`;
-  const after = counted.filter(
-    (record) => record.phase === 'green' && record.text_hash === hashes.head,
-  );
-  if (after.length === 0)
-    return `${name}: green record on the new text missing`;
-  const floor = passes(before);
-  for (const record of after) {
-    if (record.runs.length !== before.runs.length)
-      return `${name}: a green record on the new text has ${record.runs.length} runs, the last one on the base text ${before.runs.length}`;
-    if (passes(record) < floor)
-      return `${name}: a green record on the new text passed ${passes(record)} of ${record.runs.length}, the last one on the base text ${floor} of ${before.runs.length}`;
+  if (own.length === 0) return `${name}: green record on the new text missing`;
+  for (const record of own) {
+    if (record.runs.length !== RUNS)
+      return `${name}: a green record on the new text has ${record.runs.length} runs, needs ${RUNS}`;
+    if (greenVerdict(record.runs) !== 'green')
+      return `${name}: a green record on the new text passed ${record.runs.filter((run) => run.pass).length} of ${record.runs.length}; sharpen the case instead of running again`;
   }
   return undefined;
-}
-
-function passes(record: EvalRecord): number {
-  return record.runs.filter((run) => run.pass).length;
 }
 
 function sameBehaviour(before: string, after: string): boolean {
@@ -136,9 +123,7 @@ function ownerInvoked(before: string, after: string): boolean {
 }
 
 export interface NarrowingHashes {
-  /** The skill's or agent's text at the base. */
-  readonly base: string;
-  /** Its text now. */
+  /** The skill's or agent's text now. */
   readonly head: string;
   /** The case as it is now. */
   readonly caseHash: string;

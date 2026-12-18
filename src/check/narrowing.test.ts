@@ -216,78 +216,61 @@ function green(
 }
 
 describe('narrowingRecordProblem', () => {
-  const hashes = { base: 'old', head: 'new', caseHash: 'case-now' };
+  const hashes = { head: 'new', caseHash: 'case-now' };
 
-  test('passes when the new text does as well as the last green on the old text', () => {
+  test('passes with a green record of 3 of 3 on the new text and the current case', () => {
+    expect(
+      narrowingRecordProblem([green('new', [pass, pass, pass])], 'c', hashes),
+    ).toBeUndefined();
+  });
+
+  test('is red without one: old-text records, other cases and other models do not count', () => {
     const records = [
-      green('old', [pass, pass, fail]),
       green('old', [pass, pass, pass]),
-      green('new', [pass, pass, pass]),
+      green('new', [pass, pass, pass], 'case-old'),
+      { ...green('new', [pass, pass, pass]), model: 'claude-other' },
     ];
-    expect(narrowingRecordProblem(records, 'c', hashes)).toBeUndefined();
+    expect(narrowingRecordProblem(records, 'c', hashes)).toContain('missing');
   });
 
-  test('compares only with records of the old text on the case as it is now', () => {
-    const records = [
-      green('old', [pass, pass, pass], 'case-old'),
-      green('new', [pass, pass, pass]),
-    ];
-    expect(narrowingRecordProblem(records, 'c', hashes)).toContain(
-      'no record on the base text',
-    );
-  });
-
-  test('a red record of the old text on the current case is a baseline too, by its runs with the plugin', () => {
+  test('abuse: a red record of the old text sets no bar, also not a weak one', () => {
     const red: EvalRecord = {
-      ...green('old', [pass, pass, pass]),
+      ...green('new', [fail, fail, pass]),
       phase: 'red',
-      verdict: 'counter-check',
+      verdict: 'red',
       without: [fail, fail, fail],
     };
     expect(
       narrowingRecordProblem(
-        [red, green('new', [pass, pass, pass])],
+        [red, green('new', [fail, fail, pass])],
         'c',
         hashes,
       ),
-    ).toBeUndefined();
+    ).toContain('passed 1 of 3');
+    expect(narrowingRecordProblem([red], 'c', hashes)).toContain('missing');
+  });
+
+  test('abuse: a weak record blocks, before or after a 3 of 3 (no re-run until good)', () => {
     expect(
       narrowingRecordProblem(
-        [red, green('new', [pass, pass, fail])],
+        [green('new', [pass, pass, fail]), green('new', [pass, pass, pass])],
         'c',
         hashes,
       ),
     ).toContain('passed 2 of 3');
-  });
-
-  test('is red when the new text passes fewer runs', () => {
-    const records = [
-      green('old', [pass, pass, pass]),
-      green('new', [pass, pass, fail]),
-    ];
-    expect(narrowingRecordProblem(records, 'c', hashes)).toContain(
-      'passed 2 of 3',
-    );
-  });
-
-  test('a weaker run blocks even with a later better one', () => {
-    const records = [
-      green('old', [pass, pass, pass]),
-      green('new', [fail, fail, fail]),
-      green('new', [pass, pass, pass]),
-    ];
-    expect(narrowingRecordProblem(records, 'c', hashes)).toContain(
-      'passed 0 of 3',
-    );
-  });
-
-  test('needs the same number of runs, the pinned model and no rejected run', () => {
     expect(
       narrowingRecordProblem(
-        [
-          green('old', [pass, pass, pass]),
-          green('new', [pass, pass, pass, pass]),
-        ],
+        [green('new', [pass, pass, pass]), green('new', [fail, fail, fail])],
+        'c',
+        hashes,
+      ),
+    ).toContain('passed 0 of 3');
+  });
+
+  test('needs exactly 3 runs; a record with a rejected run does not count', () => {
+    expect(
+      narrowingRecordProblem(
+        [green('new', [pass, pass, pass, pass])],
         'c',
         hashes,
       ),
@@ -297,32 +280,8 @@ describe('narrowingRecordProblem', () => {
       pass,
       pass,
     ]);
-    expect(
-      narrowingRecordProblem(
-        [green('old', [pass, pass, pass]), rejected],
-        'c',
-        hashes,
-      ),
-    ).toContain('missing');
-    const other = {
-      ...green('new', [pass, pass, pass]),
-      model: 'claude-other',
-    };
-    expect(
-      narrowingRecordProblem(
-        [green('old', [pass, pass, pass]), other],
-        'c',
-        hashes,
-      ),
-    ).toContain('missing');
-  });
-
-  test('is red without a green record on the old text or on the new text', () => {
-    expect(
-      narrowingRecordProblem([green('new', [pass, pass, pass])], 'c', hashes),
-    ).toContain('no record on the base text');
-    expect(
-      narrowingRecordProblem([green('old', [pass, pass, pass])], 'c', hashes),
-    ).toContain('missing');
+    expect(narrowingRecordProblem([rejected], 'c', hashes)).toContain(
+      'missing',
+    );
   });
 });

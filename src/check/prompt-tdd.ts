@@ -224,7 +224,6 @@ async function narrowingProblem(
   if (tagged.length === 0) return 'no case is tagged with it';
   for (const entry of tagged) {
     const reason = narrowingRecordProblem(records, entry.name, {
-      base: await hashTargets(root, entry.targets, atCommit(base)),
       head: await hashTargets(root, entry.targets, WORKTREE),
       caseHash: await hashCase(root, entry.name, WORKTREE),
     });

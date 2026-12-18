@@ -59,9 +59,9 @@ repairs it by quoting values on a parse retry, the same object as the new one) a
 and the new frontmatter, parsed as written, the old object plus that key). A duplicate key, or a
 repair Claude Code may refuse (inline `#`, anchors, long or deep frontmatter), is no narrowing.
 The PR body names the skill or agent in a whole line `Narrowing: skill:<name>`, outside fenced
-code and HTML comments, and every case tagged with it needs green records on the new text, each
-passing at least as many runs as the last record of the base text on the same case (green, or
-red by its runs with the plugin), with as many runs; none may fall short. Everything else, a
+code and HTML comments, and every case tagged with it needs a green record on the new text and
+its current case: 3 runs, all passed. No old record sets a bar, and a weaker record of the new
+text blocks: a flaky case is sharpened, not re-run. Everything else, a
 removed key, a changed description or an added sentence included, needs red and green as above
 (`src/check/narrowing.ts`).
 
