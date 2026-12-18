@@ -98,10 +98,13 @@ the CI-only steps (coverage, mutation on the change), `--offline` runs on what i
 - **Agents leave zero warnings in both.** A `check` run inside a coding agent's session
   (`CLAUDECODE=1`, which Claude Code sets in its shells, or `LOOPFACTORY_AGENT=1` for another
   agent) uses `'error'` whatever the repo says (`effectiveLint` in
-  `src/toolchains/toolchain.ts`). CI runs at the repo's level, except on a pull request whose
-  commits carry a `Claude-Session` trailer, which it runs at `'error'`; an agent other than Claude
-  Code is covered only where its runs set `LOOPFACTORY_AGENT=1`, which the harness's agent runs
-  and runner images must do. A `warn` repo's `AGENTS.md` states the duty meanwhile.
+  `src/toolchains/toolchain.ts`). CI runs at the repo's level, except on a pull request an agent
+  may have written, which it runs at `'error'`: the plan job reads every commit of the pull
+  request with the full history and passes `LOOPFACTORY_AGENT_PR` to the other jobs; a commit
+  with a `Claude-Session` trailer marks an agent's, and a run that cannot see all commits (a
+  shallow clone without the plan job's answer) counts as one. An agent other than Claude Code is
+  covered only where its runs set `LOOPFACTORY_AGENT=1`: the harness's eval runs do, the runner
+  images must. A `warn` repo's `AGENTS.md` states the duty meanwhile.
 - A new repo gets the line from its shapes (`lint` in `SHAPES`). The level is the repo's, so the
   strictest shape decides: a repo with one project of a shape at `'error'` writes none.
 

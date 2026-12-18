@@ -6,7 +6,7 @@
  *   loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]]
  *                     [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache]
  *                     [--ci] [--offline]
- *   loopfactory check --ci-plan             the CI test shards as JSON, nothing else
+ *   loopfactory check --ci-plan             the CI test shards and whether an agent wrote the PR, as JSON
  *   loopfactory check --staged-secrets      the pre-commit scan, nothing else
  *   loopfactory check --baseline [--prune]  record the lint baseline (docs/plan/coding-standards.md, 4.3)
  *
@@ -142,7 +142,12 @@ export async function check(
   }
   if (options.ciPlan) {
     const { testShards } = (await readHarnessConfig(root)).check;
-    io.log(JSON.stringify({ shards: shardList(testShards) }));
+    io.log(
+      JSON.stringify({
+        shards: shardList(testShards),
+        agent: await agentPullRequest(root, env),
+      }),
+    );
     return 0;
   }
   const config = await readHarnessConfig(root);
@@ -386,7 +391,7 @@ async function runRules(
     baseline === undefined
       ? safely('knip', async () => checkKnip(root))
       : safely('baseline', async () => checkBaseline(root, baseline, env)),
-    safely('loosened', async () => checkLoosened(root, config.projects)),
+    safely('loosened', async () => checkLoosened(root, config.projects, env)),
     safely('toolchain-config', async () => checkToolchainConfig(root)),
     safely('stubs', async () => checkStubs(root)),
     safely('pins', async () => checkPins(root)),

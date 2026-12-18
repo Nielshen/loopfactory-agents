@@ -39,6 +39,9 @@ import { toolchainsAt } from './index.ts';
 
 const CACHED_NOTE = 'passed before on these files (--no-cache runs it)';
 const SIZES_FILE = 'artifact-sizes.json';
+/** A step's time limit unless it sets one: generous, only against a hung tool. */
+const STEP_TIMEOUT_MS = 30 * 60_000;
+const VERSION_TIMEOUT_MS = 60_000;
 
 /** The part of `check` each gate runs in. */
 const GATE_PARTS: Readonly<Record<Gate, ToolchainPart>> = {
@@ -97,7 +100,25 @@ export async function runToolchains(
     state,
     files: state === undefined ? undefined : await filesKey(root),
     sizes: await readSizes(state),
+    inputs: new Map(),
   };
+  if (shared.files !== undefined)
+    await Promise.all(
+      planned.map(async ({ project, toolchain }) => {
+        if (
+          runs.some(
+            (run) =>
+              run.project === project &&
+              run.toolchain === toolchain &&
+              run.step.cacheable,
+          )
+        )
+          shared.inputs.set(
+            `${project.path}\0${toolchain.id}`,
+            await inputsKey(toolchain, join(root, project.path), request.env),
+          );
+      }),
+    );
   const done = new Map<Run, StepResult>();
   await Promise.all(
     lanes(runs).map(async (lane) => {
@@ -157,18 +178,31 @@ function projectContext(
 }
 
 /**
- * Whether CI runs for a pull request an agent wrote: a commit since the base
- * carries a `Claude-Session` trailer. Such a run lints at `error` in a
- * `warn` repo too, so CI catches an agent's warnings.
+ * Whether a CI run lints at `error` because an agent may have written the
+ * pull request, so CI in a `warn` repo catches an agent's warnings.
+ * `LOOPFACTORY_AGENT_PR` decides when set: CI's plan job reads every commit
+ * of the pull request once, with the full history, and passes its answer
+ * to the other jobs (`check --ci-plan`). Without it, a pull request run
+ * reads the commits itself; when it cannot see all of them (a shallow
+ * clone, no base), it answers yes, as a run that cannot tell lints at
+ * `error`. A commit with a `Claude-Session` trailer marks an agent's pull
+ * request.
  */
 export async function agentPullRequest(
   root: string,
   env: Record<string, string | undefined>,
 ): Promise<boolean> {
+  const decided = env.LOOPFACTORY_AGENT_PR;
+  if (decided === 'true' || decided === '1') return true;
+  if (decided === 'false' || decided === '0') return false;
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'pull_request')
     return false;
+  const shallow = await exec(['git', 'rev-parse', '--is-shallow-repository'], {
+    cwd: root,
+  });
+  if (shallow.code !== 0 || shallow.stdout.trim() !== 'false') return true;
   const base = await baseCommit(root, env);
-  if (base === undefined) return false;
+  if (base === undefined) return true;
   const log = await exec(
     [
       'git',
@@ -178,7 +212,7 @@ export async function agentPullRequest(
     ],
     { cwd: root },
   );
-  return log.code === 0 && log.stdout.trim() !== '';
+  return log.code !== 0 || log.stdout.trim() !== '';
 }
 
 /**
@@ -227,6 +261,48 @@ function lanes(runs: readonly Run[]): Run[][] {
   return [...groups.values(), ...free];
 }
 
+/**
+ * What a toolchain's cached passes in one project also depend on: the
+ * inherited environment it names, the output of its version commands and
+ * its tools' (the toolchain in use, whatever selects it), and config files
+ * outside git's view. Read once per run.
+ */
+async function inputsKey(
+  toolchain: Toolchain,
+  dir: string,
+  env: Record<string, string | undefined>,
+): Promise<string> {
+  const inputs = toolchain.keyInputs;
+  if (inputs === undefined) return '';
+  const vars = Object.entries(env)
+    .filter(([name, value]) => value !== undefined && inputs.env(name))
+    .toSorted(([left], [right]) => (left < right ? -1 : 1));
+  const commands = [
+    ...inputs.commands,
+    ...toolchain.tools.map((tool) => tool.versionCommand),
+  ];
+  const outputs = await Promise.all(
+    commands.map(async (command) => {
+      const result = await exec(command, {
+        cwd: dir,
+        env,
+        timeoutMs: VERSION_TIMEOUT_MS,
+      });
+      return [command, result.code, result.stdout, result.stderr];
+    }),
+  );
+  const paths = inputs.files(dir, env);
+  const files = await Promise.all(
+    paths.map(async (path) => [
+      path,
+      await readFile(path, 'utf8').catch(() => undefined),
+    ]),
+  );
+  return createHash('sha256')
+    .update(JSON.stringify([vars, outputs, files]))
+    .digest('hex');
+}
+
 async function runStep(run: Run, shared: Shared): Promise<StepResult> {
   const { project, toolchain, step } = run;
   const name = `${project.name}:${step.name}`;
@@ -237,7 +313,10 @@ async function runStep(run: Run, shared: Shared): Promise<StepResult> {
       ? toolKey(
           shared.files,
           `toolchain:${project.path}:${toolchain.id}:${step.name}`,
-          [stepKey(step)],
+          [
+            stepKey(step),
+            shared.inputs.get(`${project.path}\0${toolchain.id}`) ?? '',
+          ],
         )
       : undefined;
   if (key !== undefined && shared.state !== undefined) {
@@ -256,6 +335,7 @@ async function runStep(run: Run, shared: Shared): Promise<StepResult> {
   const result = await exec(step.command, {
     cwd: dir,
     env: { ...shared.env, ...step.env },
+    timeoutMs: step.timeoutMs ?? STEP_TIMEOUT_MS,
   });
   const output = `${result.stdout}${result.stderr}`;
   if (result.code !== 0) return { name, code: result.code, output };
@@ -423,4 +503,6 @@ interface Shared {
   readonly state: string | undefined;
   readonly files: string | undefined;
   readonly sizes: Map<string, number>;
+  /** `inputsKey` per `<project path>\0<toolchain id>`. */
+  readonly inputs: Map<string, string>;
 }

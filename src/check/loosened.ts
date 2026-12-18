@@ -11,7 +11,7 @@
  * finding), compared with the files of the project's shape.
  */
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { configSection } from '../harness-config.ts';
 import type { ProjectConfig } from '../harness-config.ts';
 import { SHAPES_DIR } from '../harness-facts.ts';
@@ -28,9 +28,10 @@ const RULE = 'loosened';
 export async function checkLoosened(
   root: string,
   projects?: readonly ProjectConfig[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<RuleResult> {
   const own = loosenings(await loadLintConfig(root));
-  const languages = await toolchainLoosenings(root, projects);
+  const languages = await toolchainLoosenings(root, env, projects);
   return {
     rule: RULE,
     findings: languages.findings,
@@ -41,6 +42,7 @@ export async function checkLoosened(
 /** The loosenings the toolchain modules find in the projects (else the root). */
 async function toolchainLoosenings(
   root: string,
+  env: Readonly<Record<string, string | undefined>>,
   projects: readonly ProjectConfig[] = [
     { name: 'root', path: '.', stages: {} },
   ],
@@ -71,17 +73,29 @@ async function toolchainLoosenings(
         .map((file) => file.slice(prefix.length)),
       scan,
     );
+    for (const path of scan.outside?.(join(root, project.path), env) ?? []) {
+      const text = await readFile(path, 'utf8').catch(() => undefined);
+      if (text !== undefined) own.set(path, text);
+    }
+    const shown = (file: string): string =>
+      file.startsWith('$')
+        ? file
+        : isAbsolute(file)
+          ? file.startsWith(`${root}/`)
+            ? relative(root, file)
+            : file
+          : `${prefix}${file}`;
     const shape = shapes.get(project.path);
     const shaped =
       shape === undefined
         ? new Map<string, string>()
         : await shapeFiles(shape, project.name, scan);
-    const result = scan.scan(own, shaped);
+    const result = scan.scan(own, shaped, env);
     notices.push(...result.notices.map((notice) => `${prefix}${notice}`));
     findings.push(
       ...result.findings.map((finding) => ({
         ...finding,
-        file: `${prefix}${finding.file}`,
+        file: shown(finding.file),
       })),
     );
   }

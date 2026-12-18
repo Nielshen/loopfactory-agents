@@ -315,8 +315,9 @@ export async function changedPaths(
 
 /**
  * The projects whose toolchain steps a change runs: those with a changed
- * file under them that matches one of their toolchains' `affects` globs. A
- * project runs whole, as an incremental build makes that cheap.
+ * file under them that matches one of their toolchains' `affects` globs, or
+ * all of them when `harness.config.ts` changed (an artifact's budget or
+ * snapshot). A project runs whole, as an incremental build makes that cheap.
  */
 export function toolchainProjects(
   root: string,
@@ -324,7 +325,9 @@ export function toolchainProjects(
   changed: readonly string[],
   toolchainsOf: (dir: string) => readonly Toolchain[] = toolchainsAt,
 ): ProjectConfig[] {
+  const config = changed.includes('harness.config.ts');
   return projects.filter((project) => {
+    if (config) return toolchainsOf(join(root, project.path)).length > 0;
     const prefix = project.path === '.' ? '' : `${project.path}/`;
     const inside = changed
       .filter((file) => file.startsWith(prefix))

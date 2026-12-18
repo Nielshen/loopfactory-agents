@@ -13,7 +13,7 @@
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.
  */
-import { cargoLoosenings } from './cargo-loosened.ts';
+import { cargoConfigFiles, cargoLoosenings } from './cargo-loosened.ts';
 import type {
   ArtifactBudget,
   PinnedTool,
@@ -55,6 +55,17 @@ export const cargo: Toolchain = {
     'clippy.toml': ['doc-valid-idents'],
   },
   loosenings: cargoLoosenings,
+  keyInputs: {
+    env: (name) => /^(?:CARGO|RUST)/u.test(name),
+    commands: [
+      ['rustc', '-Vv'],
+      ['cargo', '-V'],
+      ['cargo', 'clippy', '-V'],
+      ['rustfmt', '--version'],
+      ['rustdoc', '--version'],
+    ],
+    files: (dir, env) => cargoConfigFiles(dir, env, true),
+  },
   tools: [
     tool('cargo-nextest', '0.9.154', ['cargo', 'nextest', '--version']),
     tool('cargo-deny', '0.22.3', ['cargo', 'deny', '--version']),

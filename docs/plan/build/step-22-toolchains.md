@@ -26,9 +26,12 @@ checks in 1.7 s cold (empty `target/`), 0.8 s warm, of which `cargo deny` (never
   `toolchainsAt(path)` gives its toolchains; `check` runs their `steps()` with
   `{ path, offline, ci, lint, artifacts, diff }`, where `lint` is
   `effectiveLint(check.lint, env)`: the repo's level, `error` in an agent's session. The
-  harness's own agent runs and the runner images set `LOOPFACTORY_AGENT=1`; CI uses `error` for
-  a pull request an agent wrote (its `Claude-Session` trailer; the agent label is *open*), so CI in a
-  `warn` repo catches an agent's warnings too. A passing
+  harness's eval runs set `LOOPFACTORY_AGENT=1`; the runner images must (*open*, platform side).
+  CI uses `error` for a pull request an agent wrote: the plan job decides once over all its
+  commits (a `Claude-Session` trailer; the agent label is *open*) and passes
+  `LOOPFACTORY_AGENT_PR` on; a run that cannot see every commit uses `error`. So CI in a
+  `warn` repo catches an agent's warnings too. A step is killed after `timeoutMs` (30 minutes
+  by default). A passing
   step with `showOutput` prints its output, so a `warn` repo sees its findings. Gates map to the existing parts, so `--only` and the
   CI jobs stay: `format`, `lint`, `build` to `types`, `test` and `docs` to `tests`; `unused`,
   `advisories`, `licences` and `sources` run as rules; `artifact` is a new part; `coverage` and
@@ -40,14 +43,19 @@ checks in 1.7 s cold (empty `target/`), 0.8 s warm, of which `cargo deny` (never
   `sizeBudget` is checked after a pass and the size printed with its change.
 - **Rules:** `toolchain-config` (each module's `configs` match what the project's shape renders,
   outside the product's marked lists; a product may be stricter); the `loosened` rule lists every
-  Rust `#[expect(…, reason = …)]` and every inner `#![allow(…)]`, which Clippy's
-  `allow_attributes` does not check; a lint lowered in `Cargo.toml`'s `[lints]` is a finding.
+  Rust `#[expect(…, reason = …)]`, `#[warn(…)]` and every inner `#![allow(…)]`, which Clippy's
+  `allow_attributes` does not check; a lint lowered in `Cargo.toml`'s `[lints]`, in a cargo
+  config's `rustflags` or in the `RUSTFLAGS` family of the environment, and an `allow` or `warn`
+  attribute over a deny-by-default or shape-denied lint, is a finding (docs/guides/rust.md).
 - **Tool pins** (*open*): each module's `tools` with their SHA-256 per platform, read from
   `LOOPFACTORY_TOOLS` or `PATH`; another version is a finding, as for `gitleaks`.
   `CONTRIBUTING.md` and `setup` say how to fetch them from the mirror.
 - **Cache:** a step with `cacheable` is keyed on the files git sees plus `stepKey` (its command
   and environment), so rustdoc's `RUSTDOCFLAGS` and clippy's `-D warnings` keep the two lint
-  levels apart; `deny` is not cacheable.
+  levels apart, plus the module's `keyInputs`: for cargo the inherited `CARGO*`/`RUST*`
+  variables, the output of `rustc -Vv`, `cargo -V`, `cargo clippy -V`, `rustfmt` and `rustdoc`
+  and the pinned tools' version commands (so whatever selects the toolchain counts), and the
+  cargo config files above the project and in `CARGO_HOME`; `deny` is not cacheable.
 - **`--changed`:** a changed file matching a project's `affects` runs that project's steps; the
   whole Cargo workspace, as incremental builds make that cheap.
 - **`red` and `mutate`** (*open*): a runner per toolchain. Rust: nextest's JUnit report, assertion failures

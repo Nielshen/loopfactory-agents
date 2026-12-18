@@ -27,6 +27,7 @@ describe('runnerEnv', () => {
       DISABLE_ERROR_REPORTING: '1',
       LOOPFACTORY_MACHINE_GUARD: 'off',
       LOOPFACTORY_EVAL: '1',
+      LOOPFACTORY_AGENT: '1',
       PROMPTFOO_CONFIG_DIR: '/run/pf',
     });
   });

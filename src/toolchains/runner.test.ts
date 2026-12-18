@@ -210,6 +210,59 @@ describe('runToolchains', () => {
     ]);
   });
 
+  test('the inherited environment, tool versions and outside config files the toolchain names are part of the key', async () => {
+    const root = await repo();
+    const counter = join(await temp('count-'), 'runs');
+    const outside = join(await temp('outside-'), 'config.toml');
+    await writeFile(outside, 'a\n');
+    const keyed: Toolchain = {
+      ...toolchain([
+        EVERY_GATE,
+        shell('clippy', `echo x >> '${counter}'`, { cacheable: true }),
+      ]),
+      tools: [
+        {
+          name: 'tool',
+          version: '1',
+          versionCommand: ['sh', '-c', 'echo "$TOOL_VERSION"'],
+          sha256: {},
+        },
+      ],
+      keyInputs: {
+        env: (name) => name.startsWith('RUST'),
+        commands: [['sh', '-c', 'echo "$TOOLCHAIN"']],
+        files: () => [outside],
+      },
+    };
+    const run = async (env: Record<string, string>): Promise<void> => {
+      await runToolchains(root, {
+        ...request([], { cache: true }),
+        env: { PATH: process.env.PATH, ...env },
+        toolchainsOf: () => [keyed],
+      });
+    };
+    const base = { RUSTFLAGS: '', TOOLCHAIN: '1.0', TOOL_VERSION: '1' };
+    await run(base);
+    await run({ ...base, OTHER: 'not keyed' });
+    await run({ ...base, RUSTFLAGS: '-Aclippy::todo' });
+    await run({ ...base, TOOLCHAIN: '1.1' });
+    await run({ ...base, TOOL_VERSION: '2' });
+    await writeFile(outside, 'b\n');
+    await run(base);
+    expect((await readFile(counter, 'utf8')).trim().split('\n')).toHaveLength(
+      5,
+    );
+  });
+
+  test('a step that outlives its timeout fails', async () => {
+    const root = await repo();
+    const [, slow] = await runToolchains(
+      root,
+      request([shell('slow', 'sleep 5', { timeoutMs: 100 })]),
+    );
+    expect(slow?.code).not.toBe(0);
+  });
+
   test('stdout must equal the committed snapshot; a difference shows both sides', async () => {
     const root = await repo();
     await writeFile(join(root, 'world.wit'), 'world root {\n}\n');
@@ -298,23 +351,64 @@ describe('partsOf', () => {
 });
 
 describe('agentPullRequest', () => {
-  test("CI on a pull request whose commits carry a Claude-Session trailer is an agent's", async () => {
+  const CI = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request' };
+
+  /** A pull request of three commits, the middle one an agent's, checked out as GitHub does: merged into main. */
+  async function pullRequest(trailer: boolean): Promise<string> {
     const root = await repo();
-    await writeFile(join(root, 'b.txt'), 'b\n');
+    await git(root, 'checkout', '-q', '-b', 'topic');
+    for (const name of ['b', 'c', 'd']) {
+      await writeFile(join(root, `${name}.txt`), `${name}\n`);
+      await git(root, 'add', '.');
+      const body =
+        trailer && name === 'c'
+          ? '\n\nClaude-Session: https://example.com/session'
+          : '';
+      await git(root, 'commit', '-q', '-m', `feat: ${name}${body}`);
+    }
+    await git(root, 'checkout', '-q', 'main');
+    await writeFile(join(root, 'm.txt'), 'm\n');
     await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'main moves on');
+    await git(root, 'merge', '-q', '--no-ff', '-m', 'merge topic', 'topic');
+    return root;
+  }
+
+  test('a trailer in any commit of the pull request, not only the last, marks it', async () => {
+    expect(await agentPullRequest(await pullRequest(true), CI)).toBe(true);
+    expect(await agentPullRequest(await pullRequest(false), CI)).toBe(false);
+  });
+
+  test('outside a pull request run it is no agent pull request', async () => {
+    expect(await agentPullRequest(await pullRequest(true), {})).toBe(false);
+  });
+
+  test('a shallow clone cannot see every commit, so it counts as an agent pull request', async () => {
+    const full = await pullRequest(false);
+    const shallow = join(await temp('shallow-'), 'clone');
+    await git(full, 'clone', '-q', '--depth', '1', `file://${full}`, shallow);
+    expect(await agentPullRequest(shallow, CI)).toBe(true);
+  });
+
+  test("LOOPFACTORY_AGENT_PR, the plan job's answer, decides", async () => {
+    const shallow = join(await temp('shallow-'), 'clone');
     await git(
-      root,
-      'commit',
+      await pullRequest(false),
+      'clone',
       '-q',
-      '-m',
-      'feat: b\n\nClaude-Session: https://example.com/session',
+      '--depth',
+      '1',
+      `file://${await pullRequest(true)}`,
+      shallow,
     );
-    const ci = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'pull_request' };
-    expect(await agentPullRequest(root, ci)).toBe(true);
-    expect(await agentPullRequest(root, {})).toBe(false);
-    await writeFile(join(root, 'c.txt'), 'c\n');
-    await git(root, 'add', '.');
-    await git(root, 'commit', '-q', '-m', 'feat: c');
-    expect(await agentPullRequest(root, ci)).toBe(false);
+    expect(
+      await agentPullRequest(shallow, { ...CI, LOOPFACTORY_AGENT_PR: 'false' }),
+    ).toBe(false);
+    expect(
+      await agentPullRequest(await pullRequest(false), {
+        ...CI,
+        LOOPFACTORY_AGENT_PR: 'true',
+      }),
+    ).toBe(true);
   });
 });

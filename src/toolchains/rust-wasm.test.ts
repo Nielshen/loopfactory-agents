@@ -24,6 +24,11 @@ import type { LintLevel } from '../harness-config.ts';
 import { harnessFacts } from '../harness-facts.ts';
 import { project, shape } from '../shape.ts';
 import { renderProject } from '../stubs.ts';
+import {
+  DENY_BY_DEFAULT,
+  GROUPS_WITH_DENY,
+  LINT_GROUPS,
+} from './cargo-lints.ts';
 import { RUST_CHANNEL, cargo } from './cargo.ts';
 import { runToolchains } from './runner.ts';
 import type { StepResult } from './runner.ts';
@@ -94,26 +99,38 @@ async function rendered(): Promise<string> {
   return root;
 }
 
-/** Whether the pinned toolchain and every tool of the module answer in a rendered project. */
-async function rustReady(): Promise<boolean> {
+/**
+ * Why the pinned toolchain or a tool of the module does not answer in a
+ * rendered project; undefined when all of them do.
+ */
+async function rustMissing(): Promise<string | undefined> {
   const root = await rendered();
   const rustc = await exec(['rustc', '--version'], { cwd: root });
-  if (rustc.code !== 0 || !rustc.stdout.includes(RUST_CHANNEL)) return false;
-  const checks = await Promise.all(
-    cargo.tools
-      .filter(
-        (tool) => !['cargo-llvm-cov', 'cargo-mutants'].includes(tool.name),
-      )
-      .map((tool) => exec([...tool.versionCommand], { cwd: root })),
+  if (rustc.code !== 0 || !rustc.stdout.includes(RUST_CHANNEL))
+    return `rustc ${RUST_CHANNEL} does not answer: ${rustc.stdout}${rustc.stderr}`.trim();
+  const needed = cargo.tools.filter(
+    (tool) => !['cargo-llvm-cov', 'cargo-mutants'].includes(tool.name),
   );
-  return checks.every(
-    (result, index) =>
-      result.code === 0 &&
-      result.stdout.includes(cargo.tools[index]?.version ?? '\0'),
+  const answers = await Promise.all(
+    needed.map(async (tool) => ({
+      tool,
+      result: await exec([...tool.versionCommand], { cwd: root }),
+    })),
   );
+  const wrong = answers.filter(
+    ({ tool, result }) =>
+      result.code !== 0 || !result.stdout.includes(tool.version),
+  );
+  return wrong.length === 0
+    ? undefined
+    : `not at their pinned versions: ${wrong.map(({ tool }) => `${tool.name} ${tool.version}`).join(', ')}`;
 }
 
-const RUST = process.env.LOOPFACTORY_RUST === '1' || (await rustReady());
+const MISSING =
+  process.env.LOOPFACTORY_RUST === '1' ? undefined : await rustMissing();
+if (MISSING !== undefined)
+  process.stderr.write(`rust-wasm fixture skipped: ${MISSING}\n`);
+const RUST = MISSING === undefined;
 
 async function check(
   root: string,
@@ -316,9 +333,65 @@ describe('the rules on a rendered rust-wasm project', () => {
     const root = await rendered();
     expect((await checkToolchainConfig(root)).findings).toEqual([]);
     const { projects } = await readHarnessConfig(root);
-    const loosened = await checkLoosened(root, projects);
+    const loosened = await checkLoosened(root, projects, {});
     expect(loosened.findings).toEqual([]);
     expect(loosened.notices).toEqual([]);
+  });
+
+  test('loosened finds a lint lowered in .cargo/config.toml, the environment, Cargo.toml or a warn attribute', async () => {
+    const root = await rendered();
+    const home = await temp('cargo-home-');
+    await mkdir(join(root, '.cargo'), { recursive: true });
+    await writeFile(
+      join(root, '.cargo', 'config.toml'),
+      '[build]\nrustflags = ["-Aclippy::unwrap_used"]\n',
+    );
+    await writeFile(
+      join(home, 'config.toml'),
+      '[target.wasm32-wasip2]\nrustflags = "--cap-lints warn"\n',
+    );
+    await edit(root, 'Cargo.toml', (text) =>
+      text.replace(
+        '[workspace.lints.clippy]\n',
+        '[workspace.lints.clippy]\neq_op = "warn"\nrestriction = { level = "warn", priority = 1 }\n',
+      ),
+    );
+    await edit(root, 'src/lib.rs', (text) =>
+      text.replace('//! app:', '#![warn(clippy::correctness)]\n//! app:'),
+    );
+    const { projects } = await readHarnessConfig(root);
+    const loosened = await checkLoosened(root, projects, {
+      CARGO_HOME: home,
+      RUSTFLAGS: '-W clippy::eq_op',
+    });
+    expect(
+      loosened.findings.map((finding) => [finding.file, finding.message]),
+    ).toEqual([
+      [
+        '.cargo/config.toml',
+        'build.rustflags allows clippy::unwrap_used; loosen in the code with #[expect(…, reason = "…")]',
+      ],
+      [
+        'Cargo.toml',
+        '[workspace.lints] sets clippy.eq_op to "warn", which lowers lints denied by default',
+      ],
+      [
+        'Cargo.toml',
+        '[workspace.lints] sets the group clippy.restriction to "warn" at priority 1, which can override the shape\'s single lints; give it a negative priority',
+      ],
+      [
+        'src/lib.rs',
+        '#[warn(clippy::correctness)] weakens a lint: clippy.correctness holds lints denied by default; use #[expect(clippy::correctness, reason = "…")] on the smallest item',
+      ],
+      [
+        join(home, 'config.toml'),
+        'target.wasm32-wasip2.rustflags caps every lint at warn (--cap-lints); loosen single lints with #[expect]',
+      ],
+      [
+        '$RUSTFLAGS',
+        'RUSTFLAGS sets clippy::eq_op to warn, which weakens it: clippy.eq_op is denied by default',
+      ],
+    ]);
   });
 });
 
@@ -390,7 +463,69 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
     },
     SLOW,
   );
+
+  test.skipIf(!RUST)(
+    'the lints denied by default and the groups match the pinned toolchain',
+    async () => {
+      const root = await rendered();
+      const help = await exec(['cargo', 'clippy', '--', '-W', 'help'], {
+        cwd: root,
+      });
+      const text = `${help.stdout}${help.stderr}`;
+      const lints = lintHelp(text);
+      expect(help.code).toBe(0);
+      expect([...lints.deny].toSorted()).toEqual(
+        [...DENY_BY_DEFAULT].toSorted(),
+      );
+      expect([...lints.groups].toSorted()).toEqual(
+        [...LINT_GROUPS].filter((group) => group !== 'clippy.all').toSorted(),
+      );
+      expect([...lints.groupsWithDeny, 'clippy.all'].toSorted()).toEqual(
+        [...GROUPS_WITH_DENY].toSorted(),
+      );
+    },
+    SLOW,
+  );
 });
+
+/** The lints at `deny` or `forbid` by default and the groups, from `-W help`, named as `Cargo.toml` names them. */
+function lintHelp(text: string): {
+  deny: Set<string>;
+  groups: Set<string>;
+  groupsWithDeny: string[];
+} {
+  const named = (raw: string): string => {
+    const [tool, lint] = raw.includes('::') ? raw.split('::') : ['rust', raw];
+    return `${tool ?? ''}.${(lint ?? '').replaceAll('-', '_')}`;
+  };
+  const deny = new Set<string>();
+  const groups = new Set<string>();
+  const members = new Map<string, string[]>();
+  let section = '';
+  for (const line of text.split('\n')) {
+    if (line.startsWith('Lint checks')) section = 'lints';
+    else if (line.startsWith('Lint groups')) section = 'groups';
+    const match = /^\s*([a-z][\w:-]*)\s+(\S+)/u.exec(line);
+    if (match === null || match[1] === 'name') continue;
+    if (section === 'lints' && ['deny', 'forbid'].includes(match[2] ?? ''))
+      deny.add(named(match[1] ?? ''));
+    if (section === 'groups') {
+      groups.add(named(match[1] ?? ''));
+      members.set(
+        named(match[1] ?? ''),
+        line
+          .trim()
+          .split(/\s+/u)
+          .slice(1)
+          .map((member) => named(member.replace(/,$/u, ''))),
+      );
+    }
+  }
+  const groupsWithDeny = [...members]
+    .filter(([, lints]) => lints.some((lint) => deny.has(lint)))
+    .map(([group]) => group);
+  return { deny, groups, groupsWithDeny };
+}
 
 interface Variant {
   readonly finding: string;

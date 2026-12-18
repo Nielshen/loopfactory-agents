@@ -2,62 +2,130 @@
  * Loosenings in a Rust project, for the `loosened` rule (ADR 0013,
  * docs/guides/rust.md). Clippy refuses an outer `#[allow]` and any
  * `allow` or `expect` without a reason, but not an inner
- * `#![allow(…, reason = …)]`, and it cannot see a lint lowered in
- * `Cargo.toml`. So:
+ * `#![allow(…, reason = …)]`, a `warn` attribute, a lint lowered in
+ * `Cargo.toml`, or a flag in `.cargo/config.toml` or the environment. A lint
+ * level can be lowered in all of these, so the rule reads all of them:
  *
- * - every `allow` and `expect` attribute (outer, inner, inside `cfg_attr`)
- *   is listed with its reason, and `cargo-machete`'s ignored crates too;
- * - a lint the shape's `[workspace.lints]` sets but the project's lacks or
- *   sets lower, a lint the project sets to `allow` beyond the shape's, and
- *   Clippy's `all` or `correctness` below `deny` are findings;
- * - a package that does not take the workspace lints
- *   (`[lints] workspace = true`) is a finding.
+ * - every `allow`, `expect` and `warn` attribute (outer, inner, inside
+ *   `cfg_attr`) is listed with its reason, and so are `cargo-machete`'s
+ *   ignored crates. An `allow` or `warn` attribute that weakens a lint
+ *   denied by default or by the shape, or a whole group, is a finding:
+ *   such a lint is loosened only by `#[expect]` with its reason;
+ * - in `[workspace.lints]`: a lint of the shape dropped, lowered or moved to
+ *   another priority; any lint or group set to `allow`; a lint or group that
+ *   holds a deny-by-default lint below `deny`; a group below `deny` at a
+ *   priority that can override the shape's single lints (0 or more);
+ * - a package that does not take the workspace lints;
+ * - `-A`, `--allow` and `--cap-lints`, and a `-W`/`--warn` that weakens as
+ *   above, in `rustflags`/`rustdocflags` of any `.cargo/config.toml` cargo
+ *   reads (the project's, every directory above it, `CARGO_HOME`) or in
+ *   `RUSTFLAGS`, `RUSTDOCFLAGS`, `CARGO_BUILD_*` and `CARGO_ENCODED_*`
+ *   flags of the environment.
+ *
+ * Every finding fails at both lint levels: a lowered deny-by-default lint
+ * would pass a `warn` repo, and any other lowered lint an agent's `error` run.
  */
+import { dirname, isAbsolute, join } from 'node:path';
 import { isRecord } from '../check/shared.ts';
+import {
+  DENY_BY_DEFAULT,
+  GROUPS_WITH_DENY,
+  LINT_GROUPS,
+} from './cargo-lints.ts';
 import type { LooseningFinding, LooseningScan } from './toolchain.ts';
 
 const MANIFEST = 'Cargo.toml';
+const CARGO_CONFIG = /(?:^|\/)\.cargo\/config(?:\.toml)?$/u;
 const LEVELS = ['allow', 'warn', 'deny', 'forbid'] as const;
-/** Clippy's groups that hold its deny-by-default lints. */
-const DENY_GROUPS = new Set(['clippy.all', 'clippy.correctness']);
-const ATTRIBUTE_START = /#(!?)\[/gu;
-const LINT_CALL = /(?:^|[\s,(])(allow|expect)\s*\(/gu;
+const ATTRIBUTE_START = /#\s*(!?)\s*\[/gu;
+const LINT_CALL = /(?:^|[\s,(])(allow|expect|warn)\s*\(/gu;
+const FLAG_ENV =
+  /^(?:RUSTFLAGS|RUSTDOCFLAGS|CARGO_BUILD_RUST(?:DOC)?FLAGS|CARGO_TARGET_\w+_RUSTFLAGS|CARGO_ENCODED_RUST(?:DOC)?FLAGS)$/u;
+const FLAG_KEYS = new Set(['rustflags', 'rustdocflags']);
+const UNIT_SEPARATOR = '\u001F';
 
 export const cargoLoosenings: LooseningScan = {
-  files: ['**/*.rs', '**/Cargo.toml'],
-  scan: (files, shape) => {
+  files: ['**/*.rs', '**/Cargo.toml', '.cargo/config.toml', '.cargo/config'],
+  outside: (dir, env) => cargoConfigFiles(dir, env, false),
+  scan: (files, shape, env) => {
+    const shaped = shape.get(MANIFEST);
+    const shapeLints = lintLevels(
+      dig(shaped === undefined ? {} : Bun.TOML.parse(shaped), [
+        'workspace',
+        'lints',
+      ]),
+    );
     const notices: string[] = [];
     const findings: LooseningFinding[] = [];
     for (const [path, text] of files) {
-      if (path.endsWith('.rs')) notices.push(...attributeNotices(path, text));
+      if (path.endsWith('.rs')) {
+        const found = attributes(path, text, shapeLints);
+        notices.push(...found.notices);
+        findings.push(...found.findings);
+      } else if (CARGO_CONFIG.test(path) || isAbsolute(path))
+        findings.push(...configFlags(path, text, shapeLints));
       else if (path === MANIFEST || path.endsWith(`/${MANIFEST}`)) {
-        const manifest = parseManifest(path, text, findings);
+        const manifest = parseToml(path, text, findings);
         if (manifest === undefined) continue;
         notices.push(...macheteIgnores(path, manifest));
         findings.push(...packageLints(path, manifest));
-        const shaped = shape.get(MANIFEST);
-        if (path === MANIFEST && shaped !== undefined)
-          findings.push(...loweredLints(manifest, Bun.TOML.parse(shaped)));
+        if (path === MANIFEST)
+          findings.push(...loweredLints(manifest, shapeLints));
       }
     }
+    findings.push(...envFlags(env, shapeLints));
     return { notices, findings };
   },
 };
 
-/** One notice per `allow` or `expect` attribute of a Rust file. */
-export function attributeNotices(path: string, text: string): string[] {
+/**
+ * The cargo config files that apply to a build in `dir`: `.cargo/config.toml`
+ * (and the old `.cargo/config`) in `dir` itself when `own`, in every
+ * directory above it, and in `CARGO_HOME`.
+ */
+export function cargoConfigFiles(
+  dir: string,
+  env: Readonly<Record<string, string | undefined>>,
+  own: boolean,
+): string[] {
+  const dirs: string[] = own ? [dir] : [];
+  for (let current = dir; dirname(current) !== current;) {
+    current = dirname(current);
+    dirs.push(current);
+  }
+  const home =
+    env.CARGO_HOME ??
+    (env.HOME === undefined ? undefined : join(env.HOME, '.cargo'));
+  return [
+    ...dirs.flatMap((at) => [
+      join(at, '.cargo', 'config.toml'),
+      join(at, '.cargo', 'config'),
+    ]),
+    ...(home === undefined
+      ? []
+      : [join(home, 'config.toml'), join(home, 'config')]),
+  ];
+}
+
+/** The `allow`, `expect` and `warn` attributes of a Rust file: listed, and weakening ones as findings. */
+export function attributes(
+  path: string,
+  text: string,
+  shapeLints: ReadonlyMap<string, Level> = new Map(),
+): { notices: string[]; findings: LooseningFinding[] } {
   const notices: string[] = [];
-  for (const match of text.matchAll(ATTRIBUTE_START)) {
+  const findings: LooseningFinding[] = [];
+  const { code, quoted } = withoutComments(text);
+  for (const match of code.matchAll(ATTRIBUTE_START)) {
     const start = match.index;
-    const lineStart = text.lastIndexOf('\n', start) + 1;
-    if (text.slice(lineStart, start).trimStart().startsWith('//')) continue;
-    const body = balanced(text, start + match[0].length - 1, '[', ']');
+    if (quoted[start] === true) continue;
+    const body = balanced(code, start + match[0].length - 1, '[', ']');
     if (body === undefined) continue;
-    const line = text.slice(0, start).split('\n').length;
+    const line = code.slice(0, start).split('\n').length;
     const inner = match[1] === '!';
     for (const call of body.matchAll(LINT_CALL)) {
-      const open = call.index + call[0].length - 1;
-      const args = balanced(body, open, '(', ')');
+      const kind = call[1] ?? '';
+      const args = balanced(body, call.index + call[0].length - 1, '(', ')');
       if (args === undefined) continue;
       const parts = topLevel(args);
       const reason = parts
@@ -65,11 +133,74 @@ export function attributeNotices(path: string, text: string): string[] {
         .find((found) => found !== null)?.[1];
       const lints = parts.filter((part) => !/^reason\s*=/u.test(part));
       notices.push(
-        `${path}:${line}: ${inner ? '#!' : '#'}[${call[1] ?? ''}(${lints.join(', ')})]: ${reason ?? 'no reason'}`,
+        `${path}:${line}: ${inner ? '#!' : '#'}[${kind}(${lints.join(', ')})]: ${reason ?? 'no reason'}`,
       );
+      if (kind === 'expect') continue;
+      for (const lint of lints) {
+        const why = weakens(cargoName(lint), shapeLints);
+        if (why !== undefined)
+          findings.push({
+            file: path,
+            line,
+            message: `#[${kind}(${lint})] weakens a lint: ${why}; use #[expect(${lint}, reason = "…")] on the smallest item`,
+          });
+      }
     }
   }
-  return notices;
+  return { notices, findings };
+}
+
+/**
+ * The text with its comments blanked (newlines kept, so lines still count),
+ * and which positions lie inside a string or char literal.
+ */
+function withoutComments(text: string): { code: string; quoted: boolean[] } {
+  const out = Array.from({ length: text.length }, (_, index) =>
+    text.charAt(index),
+  );
+  const quoted: boolean[] = Array.from({ length: text.length }, () => false);
+  const blank = (from: number, to: number): void => {
+    for (let index = from; index < to; index += 1)
+      if (out[index] !== '\n') out[index] = ' ';
+  };
+  let index = 0;
+  while (index < text.length) {
+    const rest = text.slice(index, index + 4);
+    if (rest.startsWith('//')) {
+      const end = text.indexOf('\n', index);
+      const stop = end === -1 ? text.length : end;
+      blank(index, stop);
+      index = stop;
+    } else if (rest.startsWith('/*')) {
+      let depth = 0;
+      let at = index;
+      do {
+        if (text.startsWith('/*', at)) {
+          depth += 1;
+          at += 2;
+        } else if (text.startsWith('*/', at)) {
+          depth -= 1;
+          at += 2;
+        } else at += 1;
+      } while (depth > 0 && at < text.length);
+      blank(index, at);
+      index = at;
+    } else if (/^'(?:\\.|[^\\'])'/u.test(rest)) {
+      const size = rest[1] === '\\' ? 4 : 3;
+      for (let at = index; at < index + size; at += 1) quoted[at] = true;
+      index += size;
+    } else if (rest.startsWith('"') || /^b?r#*"/u.test(rest)) {
+      const raw = /^b?r(#*)"/u.exec(text.slice(index));
+      const close = raw === null ? '"' : `"${raw[1] ?? ''}`;
+      let at = index + (raw === null ? 1 : raw[0].length);
+      while (at < text.length && !text.startsWith(close, at))
+        at += raw === null && text[at] === '\\' ? 2 : 1;
+      const end = Math.min(text.length, at + close.length);
+      for (let mark = index; mark < end; mark += 1) quoted[mark] = true;
+      index = end;
+    } else index += 1;
+  }
+  return { code: out.join(''), quoted };
 }
 
 /** The text between the bracket at `open` and its match; undefined when unbalanced. */
@@ -125,7 +256,33 @@ function topLevel(args: string): string[] {
   return parts;
 }
 
-function parseManifest(
+/** The lint flags of a cargo config file's `rustflags` and `rustdocflags`, at any table. */
+function configFlags(
+  path: string,
+  text: string,
+  shapeLints: ReadonlyMap<string, Level>,
+): LooseningFinding[] {
+  const findings: LooseningFinding[] = [];
+  const config = parseToml(path, text, findings);
+  const walk = (value: unknown, at: string): void => {
+    if (!isRecord(value)) return;
+    for (const [key, child] of Object.entries(value)) {
+      const where = at === '' ? key : `${at}.${key}`;
+      if (FLAG_KEYS.has(key)) {
+        const flags = Array.isArray(child)
+          ? child.map(String)
+          : typeof child === 'string'
+            ? child.split(/\s+/u).filter((flag) => flag !== '')
+            : [];
+        findings.push(...lintFlags(path, where, flags, shapeLints));
+      } else walk(child, where);
+    }
+  };
+  walk(config, '');
+  return findings;
+}
+
+function parseToml(
   path: string,
   text: string,
   findings: LooseningFinding[],
@@ -140,6 +297,102 @@ function parseManifest(
     });
     return undefined;
   }
+}
+
+/** The lint flags of the environment cargo passes to rustc and rustdoc. */
+function envFlags(
+  env: Readonly<Record<string, string | undefined>>,
+  shapeLints: ReadonlyMap<string, Level>,
+): LooseningFinding[] {
+  return Object.entries(env)
+    .filter(([name, value]) => FLAG_ENV.test(name) && value !== undefined)
+    .toSorted(([left], [right]) => (left < right ? -1 : 1))
+    .flatMap(([name, value = '']) =>
+      lintFlags(
+        `$${name}`,
+        name,
+        name.startsWith('CARGO_ENCODED_')
+          ? value.split(UNIT_SEPARATOR)
+          : value.split(/\s+/u).filter((flag) => flag !== ''),
+        shapeLints,
+      ),
+    );
+}
+
+/** `-A`, `--allow` and `--cap-lints` always; `-W` and `--warn` when they weaken a lint. */
+export function lintFlags(
+  file: string,
+  where: string,
+  flags: readonly string[],
+  shapeLints: ReadonlyMap<string, Level> = new Map(),
+): LooseningFinding[] {
+  const findings: LooseningFinding[] = [];
+  const found = (message: string): void => {
+    findings.push({ file, message: `${where} ${message}` });
+  };
+  for (let index = 0; index < flags.length; index += 1) {
+    const flag = flags[index] ?? '';
+    const next = flags[index + 1] ?? '';
+    const spaced = (short: string, long: string): string | undefined => {
+      if (flag === short || flag === long) {
+        index += 1;
+        return next;
+      }
+      if (flag.startsWith(`${long}=`)) return flag.slice(long.length + 1);
+      return flag.startsWith(short) && flag.length > short.length
+        ? flag.slice(short.length)
+        : undefined;
+    };
+    const cap =
+      flag === '--cap-lints' ? next : /^--cap-lints=(.+)$/u.exec(flag)?.[1];
+    if (cap !== undefined) {
+      found(
+        `caps every lint at ${cap} (--cap-lints); loosen single lints with #[expect]`,
+      );
+      continue;
+    }
+    const allowed = spaced('-A', '--allow');
+    if (allowed !== undefined) {
+      found(
+        `allows ${allowed}; loosen in the code with #[expect(…, reason = "…")]`,
+      );
+      continue;
+    }
+    const warned = spaced('-W', '--warn');
+    const why =
+      warned === undefined ? undefined : weakens(cargoName(warned), shapeLints);
+    if (warned !== undefined && why !== undefined)
+      found(`sets ${warned} to warn, which weakens it: ${why}`);
+  }
+  return findings;
+}
+
+/**
+ * Why `name` at a level below `deny` weakens the bar; undefined when it
+ * may only raise a lint (an allow-by-default lint at `warn`).
+ */
+function weakens(
+  name: string,
+  shapeLints: ReadonlyMap<string, Level>,
+): string | undefined {
+  const shaped = shapeLints.get(name);
+  if (shaped !== undefined && rank(shaped.level) >= rank('deny'))
+    return `the shape denies ${name}`;
+  if (DENY_BY_DEFAULT.has(name)) return `${name} is denied by default`;
+  if (GROUPS_WITH_DENY.has(name))
+    return `${name} holds lints denied by default`;
+  if (LINT_GROUPS.has(name)) return `${name} is a whole group`;
+  return undefined;
+}
+
+/** A lint path as `Cargo.toml` spells it: `clippy::eq-op` is `clippy.eq_op`, `dead_code` is `rust.dead_code`. */
+function cargoName(path: string): string {
+  const parts = path.trim().split('::');
+  const [tool, lint] =
+    parts.length === 1
+      ? ['rust', parts[0] ?? '']
+      : [parts[0] ?? '', parts.slice(1).join('::')];
+  return `${tool}.${lint.replaceAll('-', '_')}`;
 }
 
 /** The crates `[package.metadata.cargo-machete] ignored` keeps from the unused gate. */
@@ -177,50 +430,65 @@ function packageLints(
   ];
 }
 
-/** The lints of the shape's `[workspace.lints]` that the project lacks or lowers. */
+/** What the project's `[workspace.lints]` lowers against the shape's (none without a shape) and the defaults. */
 function loweredLints(
   manifest: Record<string, unknown>,
-  shaped: unknown,
+  want: ReadonlyMap<string, Level>,
 ): LooseningFinding[] {
-  const want = lintLevels(dig(shaped, ['workspace', 'lints']));
   const have = lintLevels(dig(manifest, ['workspace', 'lints']));
   const findings: LooseningFinding[] = [];
   const lowered = (message: string): void => {
-    findings.push({ file: MANIFEST, message });
+    findings.push({ file: MANIFEST, message: `[workspace.lints] ${message}` });
   };
-  for (const [lint, level] of want) {
+  for (const [lint, shaped] of want) {
     const given = have.get(lint);
-    if (given === undefined)
-      lowered(`[workspace.lints] lacks ${lint} = "${level}" of the shape`);
-    else if (rank(given) < rank(level))
+    if (given === undefined) {
+      if (shaped.level !== 'allow')
+        lowered(`lacks ${lint} = "${shaped.level}" of the shape`);
+    } else if (rank(given.level) < rank(shaped.level))
       lowered(
-        `[workspace.lints] lowers ${lint} to "${given}"; the shape sets "${level}"`,
+        `lowers ${lint} to "${given.level}"; the shape sets "${shaped.level}"`,
+      );
+    else if (given.priority !== shaped.priority)
+      lowered(
+        `moves ${lint} to priority ${given.priority}; the shape sets ${shaped.priority}`,
       );
   }
-  for (const [lint, level] of have) {
-    if (want.has(lint)) continue;
-    if (level === 'allow')
+  for (const [lint, { level, priority }] of have) {
+    if (want.has(lint) || rank(level) >= rank('deny')) continue;
+    if (level === 'allow') {
       lowered(
-        `[workspace.lints] allows ${lint}; loosen in the code with #[expect(…, reason = "…")]`,
+        `allows ${lint}; loosen in the code with #[expect(…, reason = "…")]`,
       );
-    else if (DENY_GROUPS.has(lint) && rank(level) < rank('deny'))
+      continue;
+    }
+    if (DENY_BY_DEFAULT.has(lint) || GROUPS_WITH_DENY.has(lint))
       lowered(
-        `[workspace.lints] sets ${lint} to "${level}", which lowers Clippy's deny-by-default lints`,
+        `sets ${lint} to "${level}", which lowers lints denied by default`,
+      );
+    else if (LINT_GROUPS.has(lint) && priority >= 0)
+      lowered(
+        `sets the group ${lint} to "${level}" at priority ${priority}, which can override the shape's single lints; give it a negative priority`,
       );
   }
   return findings;
 }
 
-/** `tool.lint` to level, from a `[lints]` table; `{ level, priority }` counts its level. */
+/** `tool.lint` to level and priority, from a `[lints]` table. */
 function lintLevels(
   table: Record<string, unknown> | undefined,
-): Map<string, string> {
-  const levels = new Map<string, string>();
+): Map<string, Level> {
+  const levels = new Map<string, Level>();
   for (const [tool, lints] of Object.entries(table ?? {})) {
     if (!isRecord(lints)) continue;
     for (const [lint, value] of Object.entries(lints)) {
       const level = isRecord(value) ? value.level : value;
-      if (typeof level === 'string') levels.set(`${tool}.${lint}`, level);
+      const priority = isRecord(value) ? value.priority : 0;
+      if (typeof level === 'string')
+        levels.set(`${tool}.${lint.replaceAll('-', '_')}`, {
+          level,
+          priority: typeof priority === 'number' ? priority : 0,
+        });
     }
   }
   return levels;
@@ -238,4 +506,9 @@ function dig(
   for (const key of keys)
     current = isRecord(current) ? current[key] : undefined;
   return isRecord(current) ? current : undefined;
+}
+
+interface Level {
+  readonly level: string;
+  readonly priority: number;
 }

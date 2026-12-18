@@ -89,6 +89,13 @@ export interface Toolchain {
   readonly narrowable?: Readonly<Record<string, readonly string[]>>;
   /** How the `loosened` rule finds this language's loosenings in a project. */
   readonly loosenings?: LooseningScan;
+  /**
+   * What a cached pass also depends on, beyond the files git sees and the
+   * step's command and environment (`stepKey`): the inherited environment
+   * the tools read, the versions of the toolchain and tools in use, and
+   * config files outside the repo.
+   */
+  readonly keyInputs?: KeyInputs;
   /** The tool binaries beside the toolchain itself, each at an exact version. */
   readonly tools: readonly PinnedTool[];
   /** Every step of every gate for one project, in the order they run within a lane. */
@@ -97,18 +104,37 @@ export interface Toolchain {
   readonly fixes: (project: ProjectContext) => readonly Step[];
 }
 
+interface KeyInputs {
+  /** The inherited environment variables that change a result. */
+  readonly env: (name: string) => boolean;
+  /** Commands run once per run in the project, whose output is keyed (versions). */
+  readonly commands: readonly (readonly string[])[];
+  /** Absolute paths of files outside git's view whose content is keyed. */
+  readonly files: (
+    dir: string,
+    env: Readonly<Record<string, string | undefined>>,
+  ) => readonly string[];
+}
+
 export interface LooseningScan {
   /** Project-relative globs of the files the scan reads. */
   readonly files: readonly string[];
+  /** Absolute paths of files outside the project the scan also reads (a missing one is skipped). */
+  readonly outside?: (
+    dir: string,
+    env: Readonly<Record<string, string | undefined>>,
+  ) => readonly string[];
   /**
-   * Pure: the project's files and the shape's rendered files of the same
-   * globs (empty for a project without a shape), by project-relative path.
-   * Notices list a loosening with its reason; findings are loosenings the
-   * language does not allow.
+   * Pure: the project's files (by project-relative path, the outside ones by
+   * absolute path), the shape's rendered files of the same globs (empty for
+   * a project without a shape) and the environment. Notices list a
+   * loosening with its reason; findings are loosenings the language does
+   * not allow.
    */
   readonly scan: (
     files: ReadonlyMap<string, string>,
     shape: ReadonlyMap<string, string>,
+    env: Readonly<Record<string, string | undefined>>,
   ) => {
     readonly notices: readonly string[];
     readonly findings: readonly LooseningFinding[];
@@ -172,6 +198,8 @@ export interface Step {
   readonly stdoutEquals?: string;
   /** After a pass, this project-relative file must exist and be at most this many bytes. */
   readonly sizeBudget?: { readonly path: string; readonly maxBytes: number };
+  /** Killed after this long; default 30 minutes, so a hung tool cannot hold `check`. */
+  readonly timeoutMs?: number;
 }
 
 export interface PinnedTool {

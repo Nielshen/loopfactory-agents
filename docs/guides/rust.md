@@ -99,8 +99,15 @@ expectation rule below behaves as described.
   fixed finding forces the expectation out in the same PR: the shrinking baseline of
   [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file. `allow_attributes`
   checks outer attributes only: an inner `#![allow(lint, reason = "…")]` passes Clippy, so
-  the `loosened` rule lists it beside every `#[expect]`, and a lint lowered in `Cargo.toml`'s
-  `[workspace.lints]` is a finding there.
+  the `loosened` rule lists it beside every `#[expect]` and `#[warn]`. A lint level can be lowered
+  outside the attributes Clippy checks, so these are findings of the rule at both levels: an
+  `allow` or `warn` attribute over a lint denied by default or by the shape, or over a group; in
+  `[workspace.lints]` a lint of the shape dropped or lowered, any `allow`, a deny-by-default lint
+  or a group holding one below `deny`, a group below `deny` at priority 0 or more; and `-A`,
+  `--allow`, `--cap-lints` (or a weakening `-W`) in the `rustflags` of any `.cargo/config.toml`
+  cargo reads or in `RUSTFLAGS`, `RUSTDOCFLAGS` and their `CARGO_*` forms. The deny-by-default
+  lints and the groups come from `src/toolchains/cargo-lints.ts`, which the fixture test compares
+  with the pinned toolchain.
 - **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
   bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
   pure library crate may still add `#![forbid(unsafe_code)]`.
