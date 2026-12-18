@@ -14,9 +14,7 @@ const lastCallOf = (agent: ToolCall): number =>
     (call) => agent.id !== undefined && call.parent === agent.id,
   );
 const overlap = agents.find((later, at) =>
-  agents
-    .slice(0, at)
-    .some((earlier) => later.index < lastCallOf(earlier.call)),
+  agents.slice(0, at).some((earlier) => later.index < lastCallOf(earlier.call)),
 );
 if (overlap !== undefined) {
   console.error(
