@@ -16,4 +16,10 @@ export default {
    * time of one job.
    */
   check: { testShards: 2 },
+  /**
+   * The harness is public: its fixtures name only the hosts and addresses
+   * reserved for documentation (`src/check/public-fixtures.ts`); the
+   * recorded GitHub texts are allowed in `private-allowlist.json`.
+   */
+  publicFixtures: ['src/**/fixtures/**'],
 };
