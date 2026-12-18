@@ -50,7 +50,7 @@ afterAll(async () => {
 });
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-review-test-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-review-test-'));
   made.push(dir);
   return dir;
 }

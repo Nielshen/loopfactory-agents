@@ -19,7 +19,7 @@ import {
   mediaInside,
 } from './guard.ts';
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'review-guard-')));
+const base = realpathSync(mkdtempSync(join(tmpdir(), 'lf-test-review-guard-')));
 const root = join(base, 'root');
 const outside = join(base, 'outside');
 mkdirSync(join(root, 'sub'), { recursive: true });

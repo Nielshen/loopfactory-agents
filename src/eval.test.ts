@@ -77,7 +77,7 @@ describe('parseEvalArgs', () => {
 
 describe('selectCases', () => {
   test('selects by name, by tag and by changed skill or agent', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'eval-select-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-eval-select-'));
     await git(root, 'init', '-q', '-b', 'main');
     await put(root, 'skills/alpha/SKILL.md', 'alpha\n');
     await put(root, 'agents/reviewer.md', 'review\n');
@@ -145,7 +145,7 @@ const PASSING_RUNNER =
 
 /** A repo whose runner is a stub (by default passing every run), so `eval` records without a live run. */
 async function stubRunnerRepo(runner = PASSING_RUNNER): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'eval-stub-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-eval-stub-'));
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.gitignore', 'node_modules/\n');
   await put(root, '.claude-plugin/plugin.json', '{ "name": "demo" }\n');

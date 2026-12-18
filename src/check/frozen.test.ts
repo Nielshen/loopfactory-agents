@@ -15,7 +15,7 @@ async function git(root: string, ...args: string[]): Promise<void> {
 
 /** A repo whose `main` holds one frozen suite and one other file, on a feature branch. */
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'frozen-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-frozen-'));
   await git(root, 'init', '-q', '-b', 'main');
   await mkdir(join(root, 'acceptance'));
   await writeFile(join(root, 'acceptance', 'first.spec.ts'), 'test one\n');
@@ -54,7 +54,7 @@ describe('checkFrozen', () => {
   });
 
   test('skips with a notice when there is no base to compare with', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'frozen-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-frozen-'));
     await git(root, 'init', '-q', '-b', 'trunk');
     const result = await checkFrozen(root, {});
     expect(result.notices).toHaveLength(1);

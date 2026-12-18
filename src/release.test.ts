@@ -67,7 +67,7 @@ async function addCase(root: string, name: string, tags: string) {
 
 /** A committed plugin repo with two cases and an empty history. */
 async function pluginRepo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'release-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-release-'));
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.claude-plugin/plugin.json', MANIFEST);
   await put(root, 'package.json', PACKAGE);

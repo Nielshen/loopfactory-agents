@@ -26,7 +26,9 @@ async function setup(): Promise<{
   a: string;
   b: string;
 }> {
-  const state = await realpath(await mkdtemp(join(tmpdir(), 'lf-slot-state-')));
+  const state = await realpath(
+    await mkdtemp(join(tmpdir(), 'lf-test-slot-state-')),
+  );
   const first = await tempRepo('lf-slot-a-');
   const second = await tempRepo('lf-slot-b-');
   made.push(state, first.root, second.root);

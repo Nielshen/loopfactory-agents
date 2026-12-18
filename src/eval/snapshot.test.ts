@@ -28,7 +28,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 }
 
 async function temp(prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
+  const dir = await mkdtemp(join(tmpdir(), `lf-test-${prefix}`));
   made.push(dir);
   return dir;
 }

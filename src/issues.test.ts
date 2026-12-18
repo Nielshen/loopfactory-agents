@@ -56,7 +56,7 @@ async function fixture(
   listed: readonly object[] = [],
   behavior = 'ok',
 ): Promise<Fixture> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'lf-issues-')));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'lf-test-issues-')));
   made.push(root);
   await mkdir(join(root, 'bin'));
   for (const [path, text] of Object.entries(files)) {

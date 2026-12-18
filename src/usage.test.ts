@@ -45,7 +45,7 @@ function skillLine(id: string, skill: string, cwd: string): string {
 }
 
 async function setup(): Promise<Setup> {
-  const dir = await mkdtemp(join(tmpdir(), 'usage-verb-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-verb-'));
   made.push(dir);
   const repo = join(dir, 'app');
   await mkdir(join(repo, '.git'), { recursive: true });

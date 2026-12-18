@@ -74,7 +74,7 @@ const COMMIT_STYLE_RECORD =
 
 let workspace = '';
 beforeAll(async () => {
-  workspace = await mkdtemp(join(tmpdir(), 'unslop-cited-'));
+  workspace = await mkdtemp(join(tmpdir(), 'lf-test-unslop-cited-'));
   const built = Bun.spawnSync(['bash', join(CASE, 'fixture.sh')], {
     cwd: workspace,
   });

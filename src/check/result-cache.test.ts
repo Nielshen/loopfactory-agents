@@ -28,7 +28,7 @@ async function git(root: string, ...args: string[]): Promise<void> {
 }
 
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-result-cache-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-result-cache-'));
   made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await writeFile(join(root, '.gitignore'), 'ignored/\n');
@@ -72,7 +72,7 @@ describe('filesKey', () => {
   });
 
   test('undefined outside git', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-result-cache-none-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-result-cache-none-'));
     made.push(dir);
     expect(await filesKey(dir)).toBeUndefined();
     expect(await stateDir(dir)).toBeUndefined();

@@ -24,7 +24,7 @@ async function commit(root: string, path: string, subject: string) {
 
 describe('releaseNotes', () => {
   test('lists the commits per area since the previous v tag', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'release-notes-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-release-notes-'));
     await git(root, 'init', '-q', '-b', 'main');
     await commit(root, 'src/old.ts', 'feat(old): before the first tag');
     await git(root, 'tag', 'v0.1.0');

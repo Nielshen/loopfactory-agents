@@ -19,7 +19,7 @@ import {
 } from './store.ts';
 import type { ReviewRound } from './types.ts';
 
-const repo = mkdtempSync(join(tmpdir(), 'review-store-'));
+const repo = mkdtempSync(join(tmpdir(), 'lf-test-review-store-'));
 const config = reviewConfig({ root: 'review' }, repo);
 afterAll(() => {
   rmSync(repo, { recursive: true, force: true });

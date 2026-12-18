@@ -81,7 +81,7 @@ async function merge(state: FakeState): Promise<number> {
   ]);
   if (head !== flag('--match-head-commit'))
     return fail('head commit does not match');
-  const dir = await mkdtemp(join(tmpdir(), 'fake-gh-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-fake-gh-'));
   try {
     await git(dir, ['clone', '--quiet', state.origin, 'repo']);
     const repo = join(dir, 'repo');

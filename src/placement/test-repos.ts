@@ -25,7 +25,9 @@ export async function fixtureRepos(): Promise<{
   deps: PlacementDeps;
   calls: string[][];
 }> {
-  const base = await realpath(await mkdtemp(join(tmpdir(), 'placement-')));
+  const base = await realpath(
+    await mkdtemp(join(tmpdir(), 'lf-test-placement-')),
+  );
   made.push(base);
   const repos = join(base, 'repos');
   const env = gitEnv(base);

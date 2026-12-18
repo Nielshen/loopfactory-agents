@@ -36,7 +36,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 
 /** `main` holds one skill and nothing else; HEAD is a feature branch. */
 async function repo(): Promise<{ root: string; base: string }> {
-  const root = await mkdtemp(join(tmpdir(), 'prompt-tdd-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-prompt-tdd-'));
   made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.claude-plugin/plugin.json', '{"name":"p"}\n');
@@ -335,7 +335,7 @@ describe('checkPromptTdd: cases and records', () => {
   });
 
   test('skips with a notice when there is no base', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'prompt-tdd-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-prompt-tdd-'));
     made.push(root);
     await git(root, 'init', '-q', '-b', 'trunk');
     const result = await checkPromptTdd(root, {});

@@ -188,7 +188,7 @@ describe('effectiveLint', () => {
 
 describe('toolchainsAt', () => {
   test('finds cargo by its Cargo.toml and nothing in an empty directory', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'toolchains-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-toolchains-'));
     try {
       expect(toolchainsAt(dir)).toEqual([]);
       await writeFile(join(dir, 'Cargo.toml'), '[package]\n');

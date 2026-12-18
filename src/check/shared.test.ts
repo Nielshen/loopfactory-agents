@@ -49,7 +49,7 @@ describe('exec', () => {
       timeoutMs: undefined,
       env: {},
     });
-    const dir = await mkdtemp(join(tmpdir(), 'exec-gh-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-exec-gh-'));
     await writeFile(
       join(dir, 'gh'),
       '#!/bin/sh\necho "$GH_PROMPT_DISABLED"\n',
@@ -77,7 +77,7 @@ describe('exec', () => {
   });
 
   test('reads the whole output of Oxlint above 64 KiB while the parent is busy', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'exec-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-exec-'));
     const files = 100;
     const perFile = 50;
     await Promise.all(

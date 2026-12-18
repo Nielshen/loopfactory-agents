@@ -18,6 +18,7 @@ export const VERBS: ReadonlySet<string> = new Set([
   'eval',
   'handoff',
   'issues',
+  'machine',
   'metrics',
   'moved-only',
   'mutate',

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { falseAlarm, missedBug, readReviews } from './review.ts';
 
 async function workspace(review?: unknown): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'review-grader-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-review-grader-'));
   if (review !== undefined) {
     await mkdir(join(dir, '.loopfactory', 'reviews', 'feat', 'x'), {
       recursive: true,
@@ -80,7 +80,7 @@ describe('reviewer graders', () => {
   });
 
   test('a review outside the contract path is not read', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'review-grader-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-review-grader-'));
     await writeFile(join(dir, 'review.json'), JSON.stringify(review([])));
     expect(readReviews(dir)).toEqual([]);
   });

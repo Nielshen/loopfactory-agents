@@ -142,7 +142,7 @@ describe('mining', () => {
   });
 
   test('reads files and skips the ones it cannot read', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'unslop-mining-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-unslop-mining-'));
     await writeFile(join(dir, 'a.jsonl'), session('s1').join('\n'));
     await writeFile(join(dir, 'b.jsonl'), session('s2').join('\n'));
     const mined = await mineTranscripts(

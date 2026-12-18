@@ -18,6 +18,7 @@
  *   loopfactory sweep [--apply]  remove worktrees whose PR is merged or closed
  *   loopfactory worktree <add | pin-check>  a pinned worktree beside the repo
  *   loopfactory slot <heavy | test> -- <cmd>  run a command in a machine-wide slot
+ *   loopfactory machine [--leftovers [--clean]]  load, memory and disk against the thresholds; leftovers to clean
  *   loopfactory red [...]        run a task's new tests, which must fail on an assertion, and record them
  *   loopfactory blast-radius [...]  the dependency impact of a change
  *   loopfactory architecture [...]  the architecture map of a change
@@ -39,6 +40,7 @@ import { context } from './context.ts';
 import { evalCommand } from './eval.ts';
 import { handoff } from './handoff.ts';
 import { issues } from './issues.ts';
+import { machine } from './machine.ts';
 import { metrics } from './metrics.ts';
 import { movedOnly } from './moved-only.ts';
 import { mutate } from './mutate.ts';
@@ -63,7 +65,7 @@ import { usage } from './usage.ts';
 import { worktree } from './worktree.ts';
 
 const USAGE =
-  'usage: loopfactory <check | rulesets | step-down-fix | moved-only | eval | usage | unslop | metrics | context | review-external | plan | stack | worktree | slot | red | handoff | sweep | blast-radius | architecture | mutate | ratchet | issues | acceptance | review | stubs | new-app | placement | release> [options]';
+  'usage: loopfactory <check | rulesets | step-down-fix | moved-only | eval | usage | unslop | metrics | context | review-external | plan | stack | worktree | slot | machine | red | handoff | sweep | blast-radius | architecture | mutate | ratchet | issues | acceptance | review | stubs | new-app | placement | release> [options]';
 
 process.exit(await main(process.argv.slice(2)));
 
@@ -93,6 +95,7 @@ async function main(args: readonly string[]): Promise<number> {
   if (verb === 'sweep') return sweep(rest, io);
   if (verb === 'worktree') return worktree(rest, io);
   if (verb === 'slot') return slot(rest, io);
+  if (verb === 'machine') return machine(rest, io);
   if (verb === 'red') return red(rest, io);
   if (verb === 'blast-radius') return blastRadiusCommand(rest, io);
   if (verb === 'architecture') return architecture(rest, io);

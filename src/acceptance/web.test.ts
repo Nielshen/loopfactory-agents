@@ -26,7 +26,9 @@ const BROWSER =
       () => false,
     ),
   ));
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'acceptance-web-')));
+const base = realpathSync(
+  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-web-')),
+);
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

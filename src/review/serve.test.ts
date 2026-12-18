@@ -7,7 +7,7 @@ import { reviewHandler } from './serve.ts';
 import { writeRound } from './store.ts';
 import type { ReviewQuestion } from './types.ts';
 
-const repo = mkdtempSync(join(tmpdir(), 'review-serve-'));
+const repo = mkdtempSync(join(tmpdir(), 'lf-test-review-serve-'));
 const config = reviewConfig({ root: 'review', port: 3199 }, repo);
 const handle = reviewHandler(config);
 const media = join(config.root, 'media');

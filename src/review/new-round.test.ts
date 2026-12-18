@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { draftRound } from './new-round.ts';
 
-const folder = mkdtempSync(join(tmpdir(), 'review-new-round-'));
+const folder = mkdtempSync(join(tmpdir(), 'lf-test-review-new-round-'));
 for (const name of [
   'card-A-dark-mode.png',
   'card-B-dark-mode.png',

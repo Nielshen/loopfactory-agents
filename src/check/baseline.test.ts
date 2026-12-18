@@ -99,7 +99,7 @@ async function repo(
   pin: string,
   files: Record<string, string> = {},
 ): Promise<{ root: string; git: (...args: string[]) => Promise<void> }> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-baseline-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-baseline-'));
   const git = async (...args: string[]): Promise<void> => {
     const result = await exec(['git', ...args], { cwd: root });
     if (result.code !== 0) throw new Error(result.stderr);

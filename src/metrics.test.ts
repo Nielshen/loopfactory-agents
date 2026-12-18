@@ -24,7 +24,7 @@ afterAll(async () => {
 });
 
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'metrics-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-metrics-'));
   made.push(dir);
   return dir;
 }

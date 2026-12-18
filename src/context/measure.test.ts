@@ -302,7 +302,7 @@ async function write(root: string, path: string, text: string): Promise<void> {
 }
 
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-context-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-context-'));
   made.push(dir);
   return dir;
 }

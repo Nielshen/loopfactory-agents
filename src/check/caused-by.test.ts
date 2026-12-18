@@ -12,7 +12,7 @@ afterAll(async () => {
 });
 
 async function bodyFile(body: string): Promise<Record<string, string>> {
-  const dir = await mkdtemp(join(tmpdir(), 'caused-by-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-caused-by-'));
   made.push(dir);
   const file = join(dir, 'body.md');
   await writeFile(file, body);

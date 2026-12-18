@@ -20,7 +20,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 
 /** A repo with one committed runner file and a case that does not run the CLI. */
 async function runnerRepo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'inputs-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-inputs-'));
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, 'evals/lib/run.ts', 'export {};\n');
   await put(root, 'evals/cases/one/case.yaml', 'name: one\n');

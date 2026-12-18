@@ -87,3 +87,13 @@ run. Its promise is deterministic, so unit tests of the matcher stand in for the
 guard change stales the records. It costs one Bun start per call (about 8 ms, measured over 50
 calls) and no tokens unless it asks; the hook entry's timeout bounds a slow repo pattern. Best
 effort: least privilege and short-lived credentials on the platform are the real protection.
+
+## Amendment (2026-12-18): a fourth plugin hook, the machine guard
+
+A tool guard in `hooks/guards/` on `SessionStart` and on `PreToolUse` of `Agent` tells the
+session the machine's verdict (`throttle` with the number of agents still safe to start, or
+`stop`) as context, silent on `ok`; it blocks only when a repo sets `machine.block`. Its promise
+is deterministic and unit-tested like the secret guard's; the eval case
+`dispatch-machine-throttle` covers the matching `parallel-dispatch` change, with the guard
+switched off in eval runs. It costs one Bun start and two short commands, under 100 ms per call
+even on a heavily loaded laptop, and no tokens on `ok` ([ADR 0015](0015-machine-guard.md)).

@@ -13,7 +13,7 @@ afterAll(async () => {
 });
 
 async function file(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'usage-state-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-state-'));
   made.push(dir);
   return join(dir, 'nested', 'usage.jsonl');
 }

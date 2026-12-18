@@ -28,7 +28,7 @@ async function stubGh(
   stdout: string,
   code = 0,
 ): Promise<{ env: Record<string, string | undefined>; argsFile: string }> {
-  const dir = await mkdtemp(join(tmpdir(), 'metrics-gh-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-metrics-gh-'));
   made.push(dir);
   const output = join(dir, 'output.txt');
   const argsFile = join(dir, 'args.txt');

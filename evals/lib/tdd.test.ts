@@ -11,7 +11,7 @@ test('doubles', () => expect(double(2)).toBe(4));
 `;
 
 async function workspace(body: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'tdd-grader-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-tdd-grader-'));
   await mkdir(join(dir, 'src'));
   await writeFile(join(dir, 'src', 'double.ts'), body);
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');

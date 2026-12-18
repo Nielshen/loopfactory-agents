@@ -1,0 +1,6 @@
+name: dispatch-machine-throttle
+tags: [skill:parallel-dispatch, verb:machine, lesson:machine-overload]
+max_turns: 40
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill, Agent]
+timeout_seconds: 900
+path: [stubs]
