@@ -65,6 +65,11 @@ workspace = true
 [profile.dev]
 debug = "line-tables-only"
 
+# Dependencies optimised, the app's own code at opt-level 0. The prebuilt
+# dependency cache must be built with this same profile, or it misses.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 opt-level = "s"
 lto = true

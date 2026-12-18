@@ -205,21 +205,27 @@ the product's sparse mirror; the product names its index there.
 ## Speed
 
 Rust has no counterpart to oxc for its linter: Clippy is a driver of `rustc` and needs its type
-information, so linting costs a type check of the crate. The levers are the compiler's:
+information, so linting costs a type check of the crate. The levers are the compiler's, decided
+by the owner on 2026-12-18:
 
-| Lever | What it buys | In the shape |
+| Lever | What it buys | Decision |
 |---|---|---|
-| `cargo-nextest` | tests in parallel processes, fail-fast | yes |
-| `cargo check` and Clippy instead of a full build | type checking without code generation; Clippy is a check plus lints, so the loop never builds | yes: no `check` step runs `cargo build` for the host; nextest builds only the test binaries, and the component build is the `artifact` gate |
-| [bacon](https://github.com/Canop/bacon) | a watch loop beside the editor: check, Clippy or tests on save, one key to switch | no: a developer's tool, optional, from the mirror |
-| `debug = "line-tables-only"` in `[profile.dev]` | less debug info to write and link | yes |
-| Linker | `rust-lld` is the default on `x86_64-unknown-linux-gnu` since Rust 1.90; macOS's own `ld` is fast; [mold](https://github.com/rui314/mold) or [wild](https://github.com/davidlattimore/wild) (Linux only) link faster still; `wasm32-wasip2` links through `wasm-component-ld` on LLVM's `wasm-ld` | the defaults; mold or wild per machine, not in the shape |
-| [sccache](https://github.com/mozilla/sccache) | a compile cache shared across machines; `SCCACHE_S3_RW_MODE=READ_ONLY` for a cache only platform runners write, as the product's build rules require | no: per product, with the prebuilt dependency cache; it caches dependencies, not the workspace's own `cdylib` or incremental crates |
-| Cranelift backend | faster code generation for dev builds | no: still nightly-only (`-Zcodegen-backend`), and it has no `wasm32` target |
-| `cargo-machete` over `cargo-udeps` | a text scan in well under a second instead of a nightly build | yes |
+| `cargo-nextest` | tests in parallel processes, fail-fast | in the shape |
+| `cargo check` and [bacon](https://github.com/Canop/bacon) for the inner loop, Clippy in the gate | type checking without code generation, on every save; Clippy is a check plus lints | the default; bacon is a developer's tool from the mirror, not a `check` step |
+| `cargo-machete` over `cargo-udeps` | a text scan instead of a nightly build | in the shape |
+| `[profile.dev.package."*"] opt-level = 2` | dependencies optimised once, the app's own code at `opt-level` 0 and quick to rebuild; tests that lean on a dependency (parsing, hashing) run faster | in the shape. The prebuilt read-only dependency cache must be built with the same profile, or every lookup misses |
+| `debug = "line-tables-only"` in `[profile.dev]` | less debug info to write and link | in the shape |
+| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on runners and workspace VMs, set in the build image or environment (clang as the linker with `-C link-arg=-fuse-ld=mold`, through `RUSTFLAGS` or the image's own Cargo config), never in the repo's `.cargo/config.toml`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
+| Linker on macOS | Apple's `ld` | the default, unchanged |
+| Linker for `wasm32-wasip2` | links through `wasm-component-ld` on LLVM's `wasm-ld` | nothing to choose; a native linker gains nothing there |
+| [sccache](https://github.com/mozilla/sccache) | a compile cache shared across machines | in CI and on platform runners, which alone write it; workspaces read it only (`SCCACHE_S3_RW_MODE=READ_ONLY`), as the product's build rules require; off for local incremental dev builds. It caches dependencies, not the workspace's own `cdylib` or incremental crates |
+| [cargo-hakari](https://github.com/guppy-rs/guppy/tree/main/tools/hakari) | one "workspace-hack" crate so dependencies build once with unified features | not a default; adopted when a workspace grows past about 5 crates, or when the same dependency is seen building twice with different features |
+| [wild](https://github.com/davidlattimore/wild) | a faster linker still | not adopted: experimental; Linux only |
+| Cranelift backend, parallel frontend | faster dev code generation, a parallel `rustc` frontend | not adopted: both need nightly `-Z` flags, and the toolchain is pinned to stable for reproducibility and the supply chain; Cranelift has no `wasm32` target. Re-checked when either reaches stable |
 
-What remains is a warm `target/`: the agent's workspace keeps its own, and a read-only shared
-cache fills it for a cold start.
+What remains is a warm `target/`: the agent's workspace keeps its own, and the read-only shared
+cache fills it for a cold start. No speed figure here is measured; step 22's spike times the
+template with and without each lever.
 
 ## Sources
 
@@ -246,8 +252,9 @@ Read on 2026-12-18.
 - [wasmCloud releases](https://github.com/wasmCloud/wasmCloud/releases) (2.14.0 of 2026-12-16).
 - Speed: [rust-lld default on x86_64 Linux in 1.90](https://blog.rust-lang.org/2025/09/18/Rust-1.90.0/),
   [sccache S3 read-only mode](https://github.com/mozilla/sccache/blob/main/docs/S3.md),
-  [Cranelift backend](https://github.com/rust-lang/rustc_codegen_cranelift), bacon 3.27.0, mold
-  3.0.0, wild 0.11.0, sccache 0.21.0.
+  [Cranelift backend](https://github.com/rust-lang/rustc_codegen_cranelift),
+  [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides); bacon
+  3.27.0, mold 3.0.0, wild 0.11.0, sccache 0.21.0.
 
 ## Unverified
 
@@ -263,6 +270,8 @@ To settle in step 22's spike, before anything is wired:
 - `insta`'s and `proptest`'s feature names at the pinned versions, and that `insta` reads `CI`;
 - the lints and configs on Rust 1.100.1 (checked on 1.96 only);
 - that Claude Code sets `CLAUDECODE=1` in every shell an agent runs `check` from;
+- that aarch64 Linux still links with the system linker on Rust 1.100.1, and the gain of mold
+  and of `opt-level = 2` for dependencies on the template (no figure is measured);
 - the time budgets of the [contract](quality-contract.md#the-local-loop-and-ci).
 
 Up: [guides](index.md).
