@@ -4,3 +4,4 @@
 - [sessions.md](sessions.md): where to start a Claude Code session, in one repo, across repos, and while changing the harness.
 - [machine.md](machine.md): keep the machine in view while agents run in parallel: the verdict, the guard, and cleaning up leftovers.
 - [public-switch.md](public-switch.md): the owner's ordered checklist for making the repo public with the agent token, the `foreign-pr` environment and the rulesets.
+- [wasm-app-architecture.md](wasm-app-architecture.md): proposed; the reference pattern for a Rust WebAssembly component with an embedded React frontend, from shared types to upgrades.
