@@ -117,6 +117,23 @@ describe('the pull_request_target gate', () => {
     expect(checkWorkflow(path, text)).toEqual([]);
   });
 
+  // The gate decides by the actor, who on `edited` is the editor and on
+  // `reopened` the one who reopened, not the pusher: an owner's run would turn
+  // `trust-gate` green while the run of an untrusted push still waits (review
+  // of PR #40).
+  test('trust-gate never runs on an edit or a reopen, so the actor is the pusher', async () => {
+    const path = '.github/workflows/trust-gate.yml';
+    const parsed: unknown = Bun.YAML.parse(
+      await Bun.file(new URL(path, ROOT)).text(),
+    );
+    const on = isRecord(parsed) ? parsed.on : undefined;
+    const target = isRecord(on) ? on.pull_request_target : undefined;
+    expect(isRecord(target) ? target.types : undefined).toEqual([
+      'opened',
+      'synchronize',
+    ]);
+  });
+
   test("a gate that checks out, runs or reaches the PR's code fails on each escape", async () => {
     const messages = await findings('gate-escapes.yml');
     const text = messages.join('\n');
@@ -261,5 +278,49 @@ describe('the CI runs on ready pull requests only', () => {
     // The result waits for every part, and says nothing on a draft.
     expect(job('check').if).toBe(`\${{ !cancelled() && (${notDraft}) }}`);
     expect(job('check').needs).toEqual(['plan', 'rules', 'static', 'tests']);
+  });
+});
+
+// The newest run of a commit decides its required check, and a cancelled
+// newest run blocks the merge (PR #36). A push run and an edit or ready run of
+// the same commit must therefore sit in different concurrency lanes, while a
+// push still cancels the run of the commit it replaces.
+describe('the CI concurrency lanes', () => {
+  const ROOT = new URL('../../', import.meta.url);
+  const LANE =
+    "${{ contains(fromJSON('[\"edited\",\"ready_for_review\"]'), github.event.action) && format('-{0}', github.event.action) || '' }}";
+
+  async function concurrencyOf(path: string): Promise<Record<string, unknown>> {
+    const text = await Bun.file(new URL(path, ROOT)).text();
+    const parsed: unknown = Bun.YAML.parse(
+      text.replaceAll(/\{\{\w+\}\}/g, 'placeholder'),
+    );
+    const concurrency = isRecord(parsed) ? parsed.concurrency : undefined;
+    if (!isRecord(concurrency)) throw new Error(`${path}: no concurrency`);
+    return concurrency;
+  }
+
+  test.each([
+    [
+      '.github/workflows/ci.yml',
+      'ci',
+      "${{ github.event_name == 'pull_request' }}",
+    ],
+    ['shapes/base/.github/workflows/check.yml', 'check', true],
+  ])(
+    '%s gives edits and ready runs their own lane and cancels older pushes',
+    async (path, prefix, cancel) => {
+      expect(await concurrencyOf(path)).toEqual({
+        group: `${prefix}-\${{ github.event.pull_request.number || github.ref }}${LANE}`,
+        'cancel-in-progress': cancel,
+      });
+    },
+  );
+
+  test('trust-gate has one lane per PR, and a push cancels the older run', async () => {
+    expect(await concurrencyOf('.github/workflows/trust-gate.yml')).toEqual({
+      group: 'trust-gate-${{ github.event.pull_request.number }}',
+      'cancel-in-progress': true,
+    });
   });
 });

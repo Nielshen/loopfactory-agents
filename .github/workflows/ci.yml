@@ -4,6 +4,12 @@
 # when the title changes; `ready_for_review` runs it when a draft is marked ready. The reusable
 # check skips drafts: a draft runs `check` locally. `push` to `main` checks the squashed result
 # too, which no PR run saw; a run on `main` is never cancelled by the next push.
+#
+# The newest run of a commit decides its required check: a cancelled newest run blocks the
+# merge although an older run of the same commit passed. So `edited` (title, body or base) and
+# `ready_for_review` runs each have their own concurrency lane, and a push run and an edit or
+# ready run of the same head never cancel each other. A push (`synchronize`) cancels the run of
+# the commit it replaces; in the other lanes only a later event of the same kind cancels a run.
 name: ci
 
 on:
@@ -16,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ contains(fromJSON('["edited","ready_for_review"]'), github.event.action) && format('-{0}', github.event.action) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
