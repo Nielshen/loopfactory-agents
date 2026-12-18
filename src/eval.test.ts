@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
@@ -140,8 +140,11 @@ describe('summary', () => {
   });
 });
 
-/** A repo whose runner is a stub that passes every run, so `eval` records without a live run. */
-async function stubRunnerRepo(): Promise<string> {
+const PASSING_RUNNER =
+  "const pass = { arm: 'with', pass: true, failed: [] };\nawait Bun.write(process.argv[3] ?? '', JSON.stringify([pass, pass, pass]));\n";
+
+/** A repo whose runner is a stub (by default passing every run), so `eval` records without a live run. */
+async function stubRunnerRepo(runner = PASSING_RUNNER): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'eval-stub-'));
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.gitignore', 'node_modules/\n');
@@ -163,11 +166,7 @@ async function stubRunnerRepo(): Promise<string> {
       `evals/node_modules/${name}/package.json`,
       JSON.stringify({ version }),
     );
-  await put(
-    root,
-    'evals/lib/run.ts',
-    "const pass = { arm: 'with', pass: true, failed: [] };\nawait Bun.write(process.argv[3] ?? '', JSON.stringify([pass, pass, pass]));\n",
-  );
+  await put(root, 'evals/lib/run.ts', runner);
   await put(root, 'evals/history.jsonl', '');
   await git(root, 'add', '.');
   await git(root, 'commit', '-q', '-m', 'init');
@@ -191,6 +190,46 @@ describe('evalCommand records', () => {
     expect(await evalCommand(['green', 'one'], quiet, root, {})).toBe(0);
     const [record] = await readHistory(root);
     expect(record?.dirty).toBe(true);
+  });
+
+  test('a failed run keeps its full answer and check messages in an ignored file', async () => {
+    const answer = `## Removal candidates\n${'- skill:x: 0 uses\n'.repeat(40)}- verb:mutate: 0 uses\n`;
+    const failed = {
+      arm: 'with',
+      pass: false,
+      failed: ['removal-list'],
+      messages: [
+        'removal-list: exit 1: mutate is listed, which unslop did not list',
+      ],
+      answer,
+    };
+    const pass = { arm: 'with', pass: true, failed: [], answer: 'fine' };
+    const root = await stubRunnerRepo(
+      `await Bun.write(process.argv[3] ?? '', ${JSON.stringify(JSON.stringify([pass, failed, pass]))});\n`,
+    );
+    const lines: string[] = [];
+    const io = {
+      log: (line: string) => lines.push(line),
+      error: () => undefined,
+    };
+    // 2 of 3 is not green: the command exits 1 and still keeps the failure.
+    expect(await evalCommand(['green', 'one'], io, root, {})).toBe(1);
+    const dir = join(root, '.loopfactory', 'eval-failures', 'one');
+    const files = await readdir(dir);
+    expect(files).toHaveLength(1);
+    const kept = await Bun.file(join(dir, files[0] ?? '')).text();
+    expect(kept).toContain(answer);
+    expect(kept).toContain('mutate is listed, which unslop did not list');
+    const printed = lines.find((line) => line.includes('eval-failures'));
+    expect(printed).toContain(join('.loopfactory', 'eval-failures', 'one'));
+    expect(printed).toContain('mutate is listed');
+    // This repo never commits a kept answer (git check-ignore exits 0).
+    await git(
+      join(import.meta.dir, '..'),
+      'check-ignore',
+      '-q',
+      '.loopfactory/eval-failures/one/run.md',
+    );
   });
 
   test('`with` loads an opt-in plugin beside the root only for a case tagged with its skills', async () => {
