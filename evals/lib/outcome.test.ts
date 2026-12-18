@@ -50,6 +50,29 @@ describe('normalize', () => {
     expect(outcome.rejected).toBeUndefined();
   });
 
+  test('a failed check keeps its message, the check script stderr', () => {
+    const outcome = normalize(
+      {
+        provider: { label: 'with' },
+        gradingResult: {
+          componentResults: [
+            { pass: true, assertion: { metric: 'a' }, reason: 'a: exit 0' },
+            {
+              pass: false,
+              assertion: { metric: 'removal-list' },
+              reason: 'removal-list: exit 1: mutate is listed',
+            },
+          ],
+        },
+      },
+      'the answer',
+    );
+    expect(outcome.failed).toEqual(['removal-list']);
+    expect(outcome.messages).toEqual([
+      'removal-list: exit 1: mutate is listed',
+    ]);
+  });
+
   test('a provider error, a turn cap or a timeout rejects the run', () => {
     expect(
       normalize(

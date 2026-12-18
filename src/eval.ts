@@ -39,6 +39,7 @@ import { readCase } from './eval/case.ts';
 import type { EvalCase } from './eval/case.ts';
 import { DEFAULT_MODEL, promptfooConfig } from './eval/config.ts';
 import type { Arm } from './eval/config.ts';
+import { keepFailure } from './eval/failures.ts';
 import { dirtyInputs, inputsHash, runInputs } from './eval/inputs.ts';
 import { fixtureEnv, runnerEnv } from './eval/isolation.ts';
 import {
@@ -353,10 +354,21 @@ async function runInDir(
   };
   await appendRecord(root, record);
   io.log(summary(record));
-  for (const outcome of outcomes)
+  for (const [index, outcome] of outcomes.entries()) {
     io.log(
       `  ${outcome.arm}: ${outcome.pass ? 'pass' : `FAIL ${outcome.rejected ?? outcome.failed.join(', ')}`}; answer: ${outcome.answer.replaceAll('\n', ' ').slice(0, 160)}`,
     );
+    if (outcome.pass) continue;
+    const kept = await keepFailure(
+      root,
+      evalCase.name,
+      record.date,
+      index,
+      outcome,
+    );
+    const first = outcome.messages?.[0] ?? outcome.rejected ?? '';
+    io.log(`    kept in ${kept}: ${first.replaceAll('\n', ' ').slice(0, 300)}`);
+  }
   return record;
 }
 
@@ -468,10 +480,12 @@ function parseOutcomes(value: unknown): RunOutcome[] {
     const tokens = field('tokens');
     const cost = field('costUsd');
     const answer = field('answer');
+    const messages = field('messages');
     return {
       arm: item.arm,
       pass: item.pass,
       failed: item.failed.map(String),
+      ...(Array.isArray(messages) ? { messages: messages.map(String) } : {}),
       ...(typeof rejected === 'string' ? { rejected } : {}),
       ...(typeof turns === 'number' ? { turns } : {}),
       ...(typeof tokens === 'number' ? { tokens } : {}),
@@ -504,6 +518,7 @@ interface RunOutcome {
   readonly arm: string;
   readonly pass: boolean;
   readonly failed: readonly string[];
+  readonly messages?: readonly string[];
   readonly rejected?: string;
   readonly turns?: number;
   readonly tokens?: number;
