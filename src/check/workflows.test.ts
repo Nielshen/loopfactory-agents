@@ -117,10 +117,11 @@ describe('the pull_request_target gate', () => {
     expect(checkWorkflow(path, text)).toEqual([]);
   });
 
-  // The gate decides by the actor, who on `edited` is the editor, not the
-  // pusher: an owner's edit run would turn `trust-gate` green while the run of
-  // an untrusted push still waits (review of PR #40).
-  test('trust-gate never runs on an edit, so the actor is always the pusher', async () => {
+  // The gate decides by the actor, who on `edited` is the editor and on
+  // `reopened` the one who reopened, not the pusher: an owner's run would turn
+  // `trust-gate` green while the run of an untrusted push still waits (review
+  // of PR #40).
+  test('trust-gate never runs on an edit or a reopen, so the actor is the pusher', async () => {
     const path = '.github/workflows/trust-gate.yml';
     const parsed: unknown = Bun.YAML.parse(
       await Bun.file(new URL(path, ROOT)).text(),
@@ -130,7 +131,6 @@ describe('the pull_request_target gate', () => {
     expect(isRecord(target) ? target.types : undefined).toEqual([
       'opened',
       'synchronize',
-      'reopened',
     ]);
   });
 

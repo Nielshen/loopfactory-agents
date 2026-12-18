@@ -15,16 +15,17 @@
 # TRUSTED: the JSON list of user IDs in both `contains(fromJSON('[]'), ...)` calls below;
 # empty by default.
 #
-# No `edited` trigger: the gate decides by `github.actor_id`, which on an edit is the editor,
-# not the pusher of the head. An edit run by the owner would be the newest run of the head and
-# turn `trust-gate` green while the run of an untrusted push still waits. A stacked PR that is
-# retargeted to `main` therefore has no gate run until its next push (or a re-run).
+# No `edited` or `reopened` trigger: the gate decides by `github.actor_id`, which on an edit
+# is the editor and on a reopen the one who reopened, not the pusher of the head. Such a run by
+# the owner would be the newest run of the head and turn `trust-gate` green while the run of an
+# untrusted push still waits. The head's earlier push run keeps its result; a stacked PR that
+# is retargeted to `main` has no gate run until its next push (or a re-run).
 name: trust-gate
 
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize]
 
 permissions: {}
 
