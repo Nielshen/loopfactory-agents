@@ -2,7 +2,7 @@
  * The parts of a repo's `harness.config.ts` that the stack, handoff and
  * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
  * `trustedAccounts`, `private`, `publicFixtures`, `check`, `copies`,
- * `fileSize`, `generated`, `interfaces` and `rust`.
+ * `fileSize`, `generated`, `interfaces`, `rust` and `curated`.
  * The file's default export is a plain object; a missing file or key gives
  * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
  * in `defineConfig`; this reader takes the same object.
@@ -12,6 +12,8 @@ import { pathToFileURL } from 'node:url';
 import { isGlob } from './check/copies.ts';
 import type { CopyPair } from './check/copies.ts';
 import type { CrateLayers } from './check/crate-layers.ts';
+import { parseCuratedConfig } from './check/curated-deps.ts';
+import type { CuratedConfig } from './check/curated-deps.ts';
 import { DEFAULT_FILE_SIZE, isLanguage } from './check/file-size.ts';
 import type { FileSizeLimits } from './check/file-size.ts';
 import type { GeneratedTree } from './check/generated.ts';
@@ -70,6 +72,7 @@ export function parseHarnessConfig(value: unknown): HarnessConfig {
     generated: parseGenerated(config.generated),
     interfaces: parseInterfaces(config.interfaces),
     rust: parseRust(config.rust),
+    curated: parseCuratedConfig(config.curated),
   };
 }
 
@@ -469,7 +472,10 @@ export interface HarnessConfig {
   readonly generated: readonly GeneratedTree[];
   /** Interface snapshots that may only grow within a version (`src/check/interfaces.ts`). */
   readonly interfaces: readonly InterfaceSnapshot[];
+  /** The Rust boundary rules' settings (`src/check/crate-layers.ts`). */
   readonly rust: RustConfig;
+  /** The curated list direct dependencies must keep to (`src/check/curated-deps.ts`); undefined: no list. */
+  readonly curated?: CuratedConfig | undefined;
 }
 
 /** The `rust` section. */
