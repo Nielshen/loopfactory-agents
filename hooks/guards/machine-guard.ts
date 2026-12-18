@@ -28,7 +28,7 @@ import {
 import type { Sample, Thresholds, Verdict } from '../../src/machine/verdict.ts';
 
 /** The guard's own budget; the hook entry's timeout is the outer bound. */
-export const DEADLINE_MS = 250;
+const DEADLINE_MS = 250;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 
 /**
