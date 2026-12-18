@@ -88,6 +88,21 @@ export interface Toolchain {
    */
   readonly narrowable?: Readonly<Record<string, readonly string[]>>;
   /**
+   * Per config file, the dotted keys of lists a product may lengthen, which
+   * is stricter (one more banned crate or disallowed method); the
+   * `toolchain-config` rule takes a superset of the shape's list there, so
+   * the shape's entries stay.
+   */
+  readonly extendable?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Project-relative config files of a workspace member the shape knows
+   * (`crates/domain/clippy.toml`): the shape's copy sits under
+   * `shapes/<shape>/members/` when the shape does not render the member
+   * itself. Required, as the shape has it, when the project holds that
+   * member (its directory has a manifest of `markers`); otherwise absent.
+   */
+  readonly memberConfigs?: readonly string[];
+  /**
    * Project-relative globs of files the tools would read beside or instead
    * of `configs` (another spelling, a nested copy). The configuration is a
    * closed set the shape owns, so the `toolchain-config` rule reports any

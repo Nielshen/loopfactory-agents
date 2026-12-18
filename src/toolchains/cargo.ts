@@ -16,7 +16,10 @@
  * not give these flags to host units (build scripts, proc macros), so the
  * wasm step does not forbid there; the host step, which always runs with
  * it, does, and build scripts are a closed set (`cargo-workspace.ts`).
- * Every step that builds takes `--workspace`, so no member is left out.
+ * Every step that builds takes `--workspace`, so no member is left out,
+ * and so does `cargo deny`: under a root package it would otherwise check
+ * only that package's graph, and a member nothing depends on would pass
+ * its bans, licences and sources unseen.
  *
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.
@@ -54,6 +57,21 @@ const TOOL_CONFIGS = [
   '.rustfmt.toml',
 ];
 
+/** The `clippy.toml` lists of the architecture's rules, which a product may lengthen. */
+const DISALLOWED_LISTS = [
+  'disallowed-methods',
+  'disallowed-types',
+  'disallowed-macros',
+];
+/**
+ * The workspace members with lists of their own (`HashMap` in `domain` and
+ * `api`, `Rc` in `kit`). Clippy reads the `clippy.toml` nearest to a
+ * crate's manifest and merges nothing, so each repeats the root's settings.
+ */
+const MEMBER_CLIPPY = ['domain', 'api', 'kit'].map(
+  (crate) => `crates/${crate}/clippy.toml`,
+);
+
 export const cargo: Toolchain = {
   id: 'cargo',
   markers: ['Cargo.toml'],
@@ -83,6 +101,11 @@ export const cargo: Toolchain = {
     'deny.toml': ['licenses.allow', 'sources.allow-registry'],
     'clippy.toml': ['doc-valid-idents'],
   },
+  extendable: {
+    'deny.toml': ['bans.deny'],
+    'clippy.toml': DISALLOWED_LISTS,
+  },
+  memberConfigs: MEMBER_CLIPPY,
   strays: [
     '**/.clippy.toml',
     '**/clippy.toml',
@@ -214,7 +237,12 @@ export function cargoSteps(project: ProjectContext): Step[] {
         'deny',
         lock,
         ...(project.offline ? ['--offline'] : []),
+        '--workspace',
         'check',
+        // The shape's bans name every crate that may carry the frame or
+        // the bindings; a graph without one of them is no finding.
+        '--allow',
+        'unused-wrapper',
       ],
       cacheable: false,
       when: 'check',

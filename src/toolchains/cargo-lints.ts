@@ -170,14 +170,28 @@ export const GROUPS_WITH_DENY: ReadonlySet<string> = new Set([
 
 /**
  * The lints the rust-wasm shape denies in `[workspace.lints]`, by rustc's
- * name, except `unsafe_code`: the wit-bindgen bindings module needs its
- * `#[expect(unsafe_code, reason = …)]`, which a forbid would refuse. A test
- * compares this list with the shape's `Cargo.toml`.
+ * name, except those of `SHAPE_DENIED_EXPECTED`. A test compares both lists
+ * with the shape's `Cargo.toml`.
  */
 export const SHAPE_DENIED: readonly string[] = [
   'unsafe_op_in_unsafe_fn',
   'clippy::allow_attributes',
   'clippy::allow_attributes_without_reason',
+];
+
+/**
+ * The lints the shape denies that one place may expect, so a forbid would
+ * refuse what the architecture allows: `unsafe_code` for the wit-bindgen
+ * bindings module, and the `disallowed_*` lists for the one module that
+ * may use an item (`host.rs` reads the clock, `log.rs` writes stderr).
+ * Deny still fails them at both lint levels; each `#[expect]` has its
+ * reason, and the `loosened` rule lists it.
+ */
+export const SHAPE_DENIED_EXPECTED: readonly string[] = [
+  'unsafe_code',
+  'clippy::disallowed_methods',
+  'clippy::disallowed_types',
+  'clippy::disallowed_macros',
 ];
 
 /**

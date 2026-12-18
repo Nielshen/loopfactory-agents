@@ -7,10 +7,14 @@
  *
  * - the file must exist;
  * - a TOML file must set every key the shape sets to the shape's value, and
- *   no key the shape does not set. Two exceptions: a key under a
+ *   no key the shape does not set. Three exceptions: a key under a
  *   `# product:` comment in the shape is the product's own list, any value
- *   goes; a list the module names in `narrowable` may lose entries, which
- *   is stricter (fewer allowed licences, registries);
+ *   goes; a list the module names in `narrowable` may lose entries, and one
+ *   it names in `extendable` may gain entries, both stricter (fewer allowed
+ *   licences, one more banned crate);
+ * - a member config (`crates/domain/clippy.toml`) is held to the same when
+ *   the project has that member, from the shape's `members/` copy when the
+ *   shape does not render the member;
  * - any other file must equal the shape's text;
  * - no file of the module's `strays` may exist beside them (a `.clippy.toml`
  *   that clippy reads instead of `clippy.toml`, a nested `rustfmt.toml`):
@@ -48,7 +52,8 @@ export async function checkToolchainConfig(root: string): Promise<RuleResult> {
       ...strayConfigs(project.path, toolchain, files),
       ...strayArtifacts(project, toolchain),
     );
-    for (const config of toolchain.configs) {
+    const members = heldMembers(project.path, toolchain, files);
+    for (const config of [...toolchain.configs, ...members]) {
       const shaped = await shapeFile(project.shape, config, project.name);
       if (shaped === undefined) continue;
       const file = project.path === '.' ? config : `${project.path}/${config}`;
@@ -58,12 +63,20 @@ export async function checkToolchainConfig(root: string): Promise<RuleResult> {
       if (own === undefined) {
         findings.push({
           file,
-          message: `missing: the shape ${project.shape} writes it`,
+          message: members.includes(config)
+            ? `missing: the shape ${project.shape} has one for this crate; copy shapes/${project.shape}/members/${config}`
+            : `missing: the shape ${project.shape} writes it`,
         });
         continue;
       }
+      const name = posix.basename(config);
       findings.push(
-        ...configDrift(file, shaped, own, toolchain.narrowable?.[config] ?? []),
+        ...configDrift(file, shaped, own, {
+          narrowable:
+            toolchain.narrowable?.[config] ?? toolchain.narrowable?.[name],
+          extendable:
+            toolchain.extendable?.[config] ?? toolchain.extendable?.[name],
+        }),
       );
     }
   }
@@ -98,13 +111,15 @@ function strayConfigs(
 ): Finding[] {
   const prefix = path === '.' ? '' : `${path}/`;
   const globs = (toolchain.strays ?? []).map((glob) => new Bun.Glob(glob));
+  const owned = new Set([
+    ...toolchain.configs,
+    ...heldMembers(path, toolchain, files),
+  ]);
   return files
     .filter((file) => file.startsWith(prefix))
     .map((file) => file.slice(prefix.length))
     .filter(
-      (file) =>
-        !toolchain.configs.includes(file) &&
-        globs.some((glob) => glob.match(file)),
+      (file) => !owned.has(file) && globs.some((glob) => glob.match(file)),
     )
     .map((file) => ({
       file: `${prefix}${file}`,
@@ -112,8 +127,24 @@ function strayConfigs(
     }));
 }
 
+/** The toolchain's member configs whose member the project holds (a manifest in its directory). */
+function heldMembers(
+  path: string,
+  toolchain: Toolchain,
+  files: readonly string[],
+): string[] {
+  const prefix = path === '.' ? '' : `${path}/`;
+  const held = new Set(files);
+  return (toolchain.memberConfigs ?? []).filter((config) =>
+    toolchain.markers.some((marker) =>
+      held.has(`${prefix}${posix.join(posix.dirname(config), marker)}`),
+    ),
+  );
+}
+
 /**
- * A project file as the shape renders it for a project named `app`;
+ * A project file as the shape renders it for a project named `app`, or as
+ * the shape keeps it for a member it does not render (`members/`);
  * undefined when the shape has no such file.
  */
 export async function shapeFile(
@@ -121,13 +152,15 @@ export async function shapeFile(
   path: string,
   app: string,
 ): Promise<string | undefined> {
-  const dir = join(SHAPES_DIR, shape, 'project');
-  for (const candidate of [path, `${path}.tmpl`]) {
-    const text = await readFile(join(dir, candidate), 'utf8').catch(
-      () => undefined,
-    );
-    if (text !== undefined)
-      return render(text, { app }, `${shape}/project/${candidate}`);
+  for (const part of ['project', 'members']) {
+    const dir = join(SHAPES_DIR, shape, part);
+    for (const candidate of [path, `${path}.tmpl`]) {
+      const text = await readFile(join(dir, candidate), 'utf8').catch(
+        () => undefined,
+      );
+      if (text !== undefined)
+        return render(text, { app }, `${shape}/${part}/${candidate}`);
+    }
   }
   return undefined;
 }
@@ -137,8 +170,10 @@ export function configDrift(
   file: string,
   shaped: string,
   own: string,
-  narrowable: readonly string[],
+  lists: ConfigLists = {},
 ): Finding[] {
+  const narrowable = lists.narrowable ?? [];
+  const extendable = lists.extendable ?? [];
   if (!file.endsWith('.toml'))
     return shaped.trimEnd() === own.trimEnd()
       ? []
@@ -170,11 +205,12 @@ export function configDrift(
       });
     else if (
       show(given) !== show(value) &&
-      !(narrowable.includes(key) && isSubset(given, value))
+      !(narrowable.includes(key) && isSubset(given, value)) &&
+      !(extendable.includes(key) && isSubset(value, given))
     )
       findings.push({
         file,
-        message: `${key} is ${show(given)}; the shape sets ${show(value)}${narrowable.includes(key) ? ' (a product may only remove entries)' : ''}`,
+        message: `${key} is ${show(given)}; the shape sets ${show(value)}${listNote(key, narrowable, extendable)}`,
       });
   }
   for (const key of have.keys())
@@ -186,11 +222,36 @@ export function configDrift(
   return findings;
 }
 
-/** Both are lists, and every entry of `given` is one of `value`. */
-function isSubset(given: unknown, value: unknown): boolean {
-  if (!Array.isArray(given) || !Array.isArray(value)) return false;
-  const allowed = new Set(value.map(show));
-  return given.every((entry) => allowed.has(show(entry)));
+/** What a product may do with the list at `key`, as a note to its finding. */
+function listNote(
+  key: string,
+  narrowable: readonly string[],
+  extendable: readonly string[],
+): string {
+  if (narrowable.includes(key)) return ' (a product may only remove entries)';
+  if (extendable.includes(key))
+    return " (a product may only add entries; the shape's stay)";
+  return '';
+}
+
+/** Both are lists, and every entry of `part` is one of `whole`, key order inside an entry aside. */
+function isSubset(part: unknown, whole: unknown): boolean {
+  if (!Array.isArray(part) || !Array.isArray(whole)) return false;
+  const allowed = new Set(whole.map(canonical));
+  return part.every((entry) => allowed.has(canonical(entry)));
+}
+
+/** A value as JSON with the keys of every table sorted. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    isRecord(inner)
+      ? Object.fromEntries(
+          Object.entries(inner).toSorted(([left], [right]) =>
+            left < right ? -1 : 1,
+          ),
+        )
+      : inner,
+  );
 }
 
 /**
@@ -248,4 +309,10 @@ function unquote(key: string): string {
     .split('.')
     .map((part) => part.trim().replace(/^"(.*)"$/u, '$1'))
     .join('.');
+}
+
+/** The lists of a config a product may shorten or lengthen (the toolchain's `narrowable` and `extendable`). */
+interface ConfigLists {
+  readonly narrowable?: readonly string[] | undefined;
+  readonly extendable?: readonly string[] | undefined;
 }

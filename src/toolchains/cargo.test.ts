@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { shapeFile } from '../check/toolchain-config.ts';
 import { SHAPES_DIR } from '../harness-facts.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 import { shapeDefinition } from '../shape.ts';
-import { FORBIDDEN_LINTS, SHAPE_DENIED } from './cargo-lints.ts';
+import {
+  FORBIDDEN_LINTS,
+  SHAPE_DENIED,
+  SHAPE_DENIED_EXPECTED,
+} from './cargo-lints.ts';
 import { RUST_CHANNEL, WASM_TARGET, cargo, cargoSteps } from './cargo.ts';
 import { effectiveLint, missingGates, stepKey } from './toolchain.ts';
 import type { ProjectContext } from './toolchain.ts';
@@ -46,7 +51,10 @@ describe('the cargo toolchain', () => {
       'deny',
       '--frozen',
       '--offline',
+      '--workspace',
       'check',
+      '--allow',
+      'unused-wrapper',
     ]);
     expect(deny?.cacheable).toBe(false);
   });
@@ -149,12 +157,13 @@ describe('the cargo toolchain', () => {
         expect(forbidden).toContain('arithmetic_overflow');
         expect(forbidden).toContain('clippy::allow_attributes');
         expect(forbidden).not.toContain('unsafe_code');
+        expect(forbidden).not.toContain('clippy::disallowed_types');
         expect(forbidden).not.toContain('test_unstable_lint');
         expect(stepKey(step)).toContain('clippy::eq_op');
       }
   });
 
-  test("the shape's denied lints are forbidden, all but unsafe_code, which the bindings expect", async () => {
+  test("the shape's denied lints are forbidden, all but unsafe_code and the disallowed lists, which one module may expect", async () => {
     const manifest = Bun.TOML.parse(
       await readFile(join(SHAPE_PROJECT, 'Cargo.toml.tmpl'), 'utf8'),
     ) as { workspace: { lints: Record<string, Record<string, unknown>> } };
@@ -164,9 +173,14 @@ describe('the cargo toolchain', () => {
           .filter(([, level]) => level === 'deny' || level === 'forbid')
           .map(([name]) => (tool === 'rust' ? name : `${tool}::${name}`)),
     );
-    expect(denied.filter((name) => name !== 'unsafe_code')).toEqual([
-      ...SHAPE_DENIED,
-    ]);
+    expect(
+      denied.filter((name) => !SHAPE_DENIED_EXPECTED.includes(name)),
+    ).toEqual([...SHAPE_DENIED]);
+    expect(
+      denied.filter((name) => SHAPE_DENIED_EXPECTED.includes(name)),
+    ).toEqual([...SHAPE_DENIED_EXPECTED]);
+    for (const lint of SHAPE_DENIED_EXPECTED)
+      expect(FORBIDDEN_LINTS).not.toContain(lint);
   });
 
   test('a component is read where cargo builds it, also when the target directory moved', () => {
@@ -286,8 +300,8 @@ describe('the rust-wasm shape and the cargo module agree', () => {
     expect(shapeDefinition('rust-wasm').toolchain).toBe('cargo');
     expect(toolchainById('cargo')).toBe(cargo);
     await readFile(join(SHAPE_PROJECT, 'Cargo.toml.tmpl'), 'utf8');
-    for (const config of cargo.configs)
-      expect(await readFile(join(SHAPE_PROJECT, config), 'utf8')).not.toBe('');
+    for (const config of [...cargo.configs, ...(cargo.memberConfigs ?? [])])
+      expect(await shapeFile('rust-wasm', config, 'app')).toBeString();
   });
 
   test('Cargo.toml denies #[allow] at every level, so a deny-by-default lint is loosened only by #[expect] with a reason', async () => {
@@ -301,7 +315,7 @@ describe('the rust-wasm shape and the cargo module agree', () => {
   });
 
   test('deny.toml ships an empty build-script allow list, as an absent one allows every build script', async () => {
-    const policy = await readFile(join(SHAPE_PROJECT, 'deny.toml'), 'utf8');
+    const policy = (await shapeFile('rust-wasm', 'deny.toml', 'app')) ?? '';
     expect(policy).toMatch(/^allow-build-scripts = \[\]$/mu);
     for (const target of [
       WASM_TARGET,
