@@ -44,6 +44,7 @@ import type { Baseline } from './check/baseline.ts';
 import { branchName, checkBranch, pinnedBranch } from './check/branch.ts';
 import { checkCausedBy } from './check/caused-by.ts';
 import { checkContextBudget } from './check/context-budget.ts';
+import { checkCopies } from './check/copies.ts';
 import { checkDocs } from './check/docs.ts';
 import { checkFixedTests } from './check/fixed-tests.ts';
 import { checkFrozen } from './check/frozen.ts';
@@ -295,6 +296,7 @@ async function runRules(
     safely('stubs', async () => checkStubs(root)),
     safely('pins', async () => checkPins(root)),
     safely('lessons', async () => checkLessons(root, config.check.lint, env)),
+    safely('copies', async () => checkCopies(root, config.copies)),
   ]);
 }
 
