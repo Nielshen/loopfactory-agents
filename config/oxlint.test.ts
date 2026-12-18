@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'oxc-parser';
 import { exec, isRecord, toolBin, tsgolintPath } from '../src/check/shared.ts';
 import { verifyLintConfig } from '../src/lint-rules/config-test.ts';
 import plugin from '../src/lint-rules/index.ts';
+import { testTempDir } from '../src/machine/test-temp.ts';
 import { BOUNDARY_RULES, web } from './oxlint.ts';
 
 const EXPORT = fileURLToPath(new URL('oxlint.ts', import.meta.url));
 
 /** Lints a product whose `oxlint.config.ts` is `configSource`; returns the reported files under `dist/` and `src/`. */
 async function lintProduct(configSource: string): Promise<string[]> {
-  const root = await mkdtemp(join(tmpdir(), 'oxlint-'));
+  const root = await testTempDir('oxlint-');
   await mkdir(join(root, 'dist'));
   await mkdir(join(root, 'src'));
   await writeFile(
@@ -76,7 +76,7 @@ async function productWith(
   configBody: string,
   files: Record<string, string>,
 ): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'oxlint-product-'));
+  const root = await testTempDir('oxlint-product-');
   await mkdir(join(root, 'src'));
   await writeFile(
     join(root, 'package.json'),

@@ -3,24 +3,18 @@
  * and commit helpers, and an output capture. Nothing here reaches the
  * network.
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Io } from '../check.ts';
 import { exec } from '../check/shared.ts';
-import { testPrefix } from '../machine/temp-prefixes.ts';
-
-const made: string[] = [];
+import { testTempDir } from '../machine/test-temp.ts';
 
 /** A git repo with `files` committed on `main`. */
 export async function fixtureRepo(
   prefix: string,
   files: Readonly<Record<string, string>> = {},
 ): Promise<FixtureRepo> {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), testPrefix(prefix))),
-  );
-  made.push(root);
+  const root = await realpath(await testTempDir(prefix));
   const env: Record<string, string | undefined> = {
     PATH: process.env.PATH,
     HOME: root,
@@ -66,13 +60,6 @@ export async function fixtureRepo(
     ...files,
   });
   return { root, env, git, write, commit };
-}
-
-/** Removes every repo `fixtureRepo` made; call it in `afterAll`. */
-export async function removeFixtures(): Promise<void> {
-  await Promise.all(
-    made.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
-  );
 }
 
 export function capture(): Captured {

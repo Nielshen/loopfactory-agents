@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from './check/shared.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { parseUnslopArgs, unslop, useCounts } from './unslop.ts';
 import { count } from './usage/state.ts';
 import type { Counts } from './usage/state.ts';
@@ -67,8 +67,8 @@ describe('parseUnslopArgs', () => {
 
 describe('unslop', () => {
   test('prints removal, insurance, the model table and the patterns, never transcript text', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-unslop-repo-'));
-    const outside = await mkdtemp(join(tmpdir(), 'lf-test-unslop-outside-'));
+    const root = await testTempDir('unslop-repo-');
+    const outside = await testTempDir('unslop-outside-');
     await exec(['git', 'init', '-q', '-b', 'main'], { cwd: root });
     await put(root, '.claude-plugin/plugin.json', '{"name":"loopfactory"}\n');
     await put(root, 'skills/process/keep/SKILL.md', 'keep\n');
@@ -163,8 +163,8 @@ async function commitOn(root: string, day: string): Promise<void> {
 
 describe('unslop and CLI verbs', () => {
   test('lists a verb unused in the window, not one shipped inside it or run by a workflow', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-unslop-verbs-'));
-    const outside = await mkdtemp(join(tmpdir(), 'lf-test-unslop-outside-'));
+    const root = await testTempDir('unslop-verbs-');
+    const outside = await testTempDir('unslop-outside-');
     await exec(['git', 'init', '-q', '-b', 'main'], { cwd: root });
     await put(root, '.claude-plugin/plugin.json', '{"name":"loopfactory"}\n');
     await put(
@@ -250,8 +250,8 @@ describe('unslop and CLI verbs', () => {
 
 describe('unslop --model', () => {
   test('runs the ablation of every case on the new model, then compares', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-unslop-model-'));
-    const outside = await mkdtemp(join(tmpdir(), 'lf-test-unslop-outside-'));
+    const root = await testTempDir('unslop-model-');
+    const outside = await testTempDir('unslop-outside-');
     await exec(['git', 'init', '-q', '-b', 'main'], { cwd: root });
     const lines: string[] = [];
     const io = {

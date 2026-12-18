@@ -1,17 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { snapshot } from './snapshot.ts';
 import { WORKTREE, atCommit } from './targets.ts';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map(async (dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 async function git(root: string, ...args: string[]): Promise<string> {
   const result = await exec(
@@ -28,8 +21,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 }
 
 async function temp(prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), `lf-test-${prefix}`));
-  made.push(dir);
+  const dir = await testTempDir(prefix);
   return dir;
 }
 
@@ -53,6 +45,7 @@ describe('snapshot', () => {
       'committed\n',
     );
     expect(await readdir(join(atHead, 'skills'))).toEqual(['x']);
+    expect(await Bun.file(`${atHead}.tar`).exists()).toBe(false);
 
     const now = await temp('snap-now-');
     await snapshot(root, WORKTREE, ['skills'], now);

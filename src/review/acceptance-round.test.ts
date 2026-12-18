@@ -1,16 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import { draftReview, reviewUrl } from './acceptance-round.ts';
 import { reviewConfig } from './config.ts';
 import { mediaInside } from './guard.ts';
 import { listRounds, readRound } from './store.ts';
 
-const base = realpathSync(
-  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-review-')),
-);
+const base = realpathSync(testTempDirSync('acceptance-review-'));
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

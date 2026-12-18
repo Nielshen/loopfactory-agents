@@ -1,9 +1,9 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { EvalRecord, RunResult } from '../eval/records.ts';
 import { WORKTREE, atCommit, hashCase, hashTargets } from '../eval/targets.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { checkPromptTdd } from './prompt-tdd.ts';
 import { exec } from './shared.ts';
 
@@ -12,13 +12,6 @@ const fail: RunResult = { pass: false, failed: ['no-sleep'] };
 const SKILL = 'skills/tests-under-load/SKILL.md';
 const TARGET = 'skill:tests-under-load';
 const CASE = 'no-foreground-sleep';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map(async (dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 async function git(root: string, ...args: string[]): Promise<string> {
   const result = await exec(
@@ -36,8 +29,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 
 /** `main` holds one skill and nothing else; HEAD is a feature branch. */
 async function repo(): Promise<{ root: string; base: string }> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-prompt-tdd-'));
-  made.push(root);
+  const root = await testTempDir('prompt-tdd-');
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.claude-plugin/plugin.json', '{"name":"p"}\n');
   await put(root, SKILL, '---\nname: tests-under-load\n---\n\nNever sleep.\n');
@@ -335,8 +327,7 @@ describe('checkPromptTdd: cases and records', () => {
   });
 
   test('skips with a notice when there is no base', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-prompt-tdd-'));
-    made.push(root);
+    const root = await testTempDir('prompt-tdd-');
     await git(root, 'init', '-q', '-b', 'trunk');
     const result = await checkPromptTdd(root, {});
     expect(result.findings).toEqual([]);

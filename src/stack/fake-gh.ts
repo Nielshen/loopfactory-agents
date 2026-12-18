@@ -5,9 +5,9 @@
  * squash merge writes a real squash commit to the origin's `main`. Every
  * call is appended to `$FAKE_GH_STATE.calls`. It never reaches the network.
  */
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 
 const statePath = process.env.FAKE_GH_STATE ?? '';
 /** The repo owner when the state names none; every PR's author and pusher by default. */
@@ -84,7 +84,7 @@ async function merge(state: FakeState): Promise<number> {
   ]);
   if (head !== flag('--match-head-commit'))
     return fail('head commit does not match');
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-fake-gh-'));
+  const dir = await testTempDir('fake-gh-');
   try {
     await git(dir, ['clone', '--quiet', state.origin, 'repo']);
     const repo = join(dir, 'repo');

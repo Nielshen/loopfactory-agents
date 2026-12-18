@@ -1,13 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import {
   clip,
   durationOf,
@@ -134,7 +128,7 @@ const FRAME = Buffer.from(
   'base64',
 );
 describe('clip', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lf-test-review-clip-'));
+  const dir = testTempDirSync('review-clip-');
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
   });

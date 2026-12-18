@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from './machine/test-temp.ts';
 import { metrics, parseMetricsArgs } from './metrics.ts';
 
 /** Recorded `gh api graphql` output, scrubbed; its bodies and titles hold markers. */
@@ -16,16 +16,8 @@ const NOW = new Date('2026-11-28T12:00:00Z');
 /** A working directory that does not exist, in an `app.worktrees` folder: repo `app`. */
 const APP_CWD = '/nonexistent-metrics-test/app.worktrees/t1';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-metrics-'));
-  made.push(dir);
+  const dir = await testTempDir('metrics-');
   return dir;
 }
 

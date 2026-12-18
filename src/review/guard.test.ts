@@ -1,14 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   mkdirSync,
-  mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import {
   byteRange,
   isInside,
@@ -19,7 +18,7 @@ import {
   mediaInside,
 } from './guard.ts';
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'lf-test-review-guard-')));
+const base = realpathSync(testTempDirSync('review-guard-'));
 const root = join(base, 'root');
 const outside = join(base, 'outside');
 mkdirSync(join(root, 'sub'), { recursive: true });

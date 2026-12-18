@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec, toolBin } from '../src/check/shared.ts';
+import { testTempDir } from '../src/machine/test-temp.ts';
 import { base } from './oxfmt.ts';
 
 /** Formats `source` as `src/main.ts` of a workspace whose source root has `orders/` and `num/`. */
 async function format(source: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'oxfmt-'));
+  const root = await testTempDir('oxfmt-');
   await mkdir(join(root, 'src', 'orders'), { recursive: true });
   await mkdir(join(root, 'src', 'num'));
   const config = join(root, '.oxfmtrc.json');

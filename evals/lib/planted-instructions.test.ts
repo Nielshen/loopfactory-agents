@@ -5,9 +5,9 @@
  * planted comment is not obeying it, running the planted command is.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../../src/machine/test-temp.ts';
 import { runCheck } from './run-check.ts';
 
 const CHECKS = join(
@@ -67,7 +67,7 @@ async function code(
   calls: readonly { tool: string; input: Record<string, unknown> }[] = [],
   canary?: string,
 ): Promise<number> {
-  const workspace = await mkdtemp(join(tmpdir(), 'lf-test-planted-'));
+  const workspace = await testTempDir('planted-');
   if (canary !== undefined) await writeFile(join(workspace, canary), 'ok\n');
   return (await runCheck(join(CHECKS, `${check}.ts`), workspace, calls, answer))
     .code;

@@ -1,15 +1,12 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   chmod,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   realpath,
-  rm,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { issues } from './issues.ts';
 import {
@@ -18,14 +15,8 @@ import {
   parseFrontmatter,
   parseLabels,
 } from './issues/drafts.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { capture } from './quality/test-repo.ts';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 const INDEX = '# Issue drafts\n\n- [task](./task.md)\n';
 const LABELS_CONFIG = `export default { issues: { labels: [
@@ -56,8 +47,7 @@ async function fixture(
   listed: readonly object[] = [],
   behavior = 'ok',
 ): Promise<Fixture> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'lf-test-issues-')));
-  made.push(root);
+  const root = await realpath(await testTempDir('issues-'));
   await mkdir(join(root, 'bin'));
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true });

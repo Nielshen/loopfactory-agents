@@ -1,0 +1,88 @@
+/**
+ * The `bun test` preload (`bunfig.toml`): gives the run a temp root of its
+ * own, `lf-test-run-…`, so parallel runs never see each other's dirs, and
+ * fails the run when a test leaves an entry of the harness's prefixes in it
+ * (`./temp-prefixes.ts`). The root goes at the end either way, with what
+ * tools left in it (Playwright profiles), and on SIGINT or SIGTERM. A root a
+ * killed run left behind is swept by the next run once it is an hour old
+ * and its owner process is gone (`sweepRunRoots`).
+ *
+ * Under `bun test --parallel` Bun evaluates the preload once per test file:
+ * root, hooks and the leftover check are then per file.
+ */
+import { afterAll, afterEach, beforeEach } from 'bun:test';
+import { readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { HARNESS_TEMP_PREFIXES } from './temp-prefixes.ts';
+import {
+  enterTest,
+  leaveRun,
+  leaveTest,
+  makeRunRoot,
+  sweepRunRoots,
+} from './test-temp.ts';
+
+/** Marks a `Bun` whose spawns already inherit `process.env`. */
+const INHERITS = Symbol.for('loopfactory.test-preload.inherit-env');
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
+
+sweepRunRoots(tmpdir());
+const root = makeRunRoot(tmpdir());
+const removeRoot = (): void => rmSync(root, { recursive: true, force: true });
+process.env.TMPDIR = root;
+inheritEnv();
+const onSignal = (signal: NodeJS.Signals): void => {
+  removeRoot();
+  process.exit(SIGNAL_EXIT[signal as keyof typeof SIGNAL_EXIT]);
+};
+process.once('exit', removeRoot);
+for (const signal of Object.keys(SIGNAL_EXIT)) process.once(signal, onSignal);
+
+beforeEach(enterTest);
+afterEach(leaveTest);
+afterAll(async () => {
+  await leaveRun();
+  const left = readdirSync(root).filter((name) =>
+    HARNESS_TEMP_PREFIXES.some((prefix) => name.startsWith(prefix)),
+  );
+  removeRoot();
+  process.off('exit', removeRoot);
+  for (const signal of Object.keys(SIGNAL_EXIT)) process.off(signal, onSignal);
+  if (left.length > 0)
+    throw new Error(
+      `tests left ${left.length} temp entries behind: ${left.sort().join(', ')}. Make dirs with testTempDir (src/machine/test-temp.ts), which removes them.`,
+    );
+});
+
+/**
+ * `Bun.spawn` without `env` passes the environment the process started
+ * with, not `process.env`: without this, children would still write to the
+ * shared temp dir.
+ */
+function inheritEnv(): void {
+  if (INHERITS in Bun) return;
+  const { spawn, spawnSync } = Bun;
+  type SpawnArgs = Parameters<typeof spawn>;
+  type SpawnSyncArgs = Parameters<typeof spawnSync>;
+  Object.assign(Bun, {
+    [INHERITS]: true,
+    spawn: (...args: SpawnArgs) => spawn(...(withEnv(args) as SpawnArgs)),
+    spawnSync: (...args: SpawnSyncArgs) =>
+      spawnSync(...(withEnv(args) as SpawnSyncArgs)),
+  });
+}
+
+/** The arguments of a `Bun.spawn` call, `process.env` filled in as `env`. */
+function withEnv(args: readonly unknown[]): unknown[] {
+  const [first, second] = args;
+  if (Array.isArray(first)) {
+    const options = (second ?? {}) as SpawnOptions;
+    return [first, { ...options, env: options.env ?? process.env }];
+  }
+  const options = first as SpawnOptions;
+  return [{ ...options, env: options.env ?? process.env }];
+}
+
+interface SpawnOptions {
+  readonly env?: Record<string, string | undefined>;
+}

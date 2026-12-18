@@ -1,20 +1,12 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { CLI_SCRIPT } from './cli-verbs.ts';
 import { NO_REPO, repoResolver, verbScripts } from './repo.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function temp(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-repo-'));
-  made.push(dir);
+  const dir = await testTempDir('usage-repo-');
   return dir;
 }
 

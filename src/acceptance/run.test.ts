@@ -1,22 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import type { Adapter, AdapterFactory } from './adapter.ts';
 import { parseAcceptanceSection } from './config.ts';
 import { runAcceptance, sentenceNumber, suiteLine } from './run.ts';
 import type { RunOptions } from './run.ts';
 
 const SUITE = join(import.meta.dir, 'suite.ts');
-const base = realpathSync(
-  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-run-')),
-);
+const base = realpathSync(testTempDirSync('acceptance-run-'));
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

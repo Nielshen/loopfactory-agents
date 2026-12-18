@@ -1,17 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { CLI_SCRIPT } from '../usage/cli-verbs.ts';
 import { runVerbs, verbItems } from './verbs.ts';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 async function commitOn(root: string, day: string): Promise<void> {
   await exec(['git', 'add', '-A'], { cwd: root });
@@ -76,8 +69,7 @@ describe('runVerbs', () => {
 
 describe('verbItems', () => {
   test('dates a verb by its first dispatch line, in either quote style, across a rename', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-unslop-verb-items-'));
-    made.push(root);
+    const root = await testTempDir('unslop-verb-items-');
     await exec(['git', 'init', '-q', '-b', 'main'], { cwd: root });
     await mkdir(join(root, 'src'));
     await writeFile(

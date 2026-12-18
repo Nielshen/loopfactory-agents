@@ -5,9 +5,8 @@
  * it deletes, or a record unslop never printed, has none.
  */
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDir } from '../../src/machine/test-temp.ts';
 import { runCheck } from './run-check.ts';
 
 const CASE = join(import.meta.dir, '..', 'cases', 'unslop-cited');
@@ -74,7 +73,7 @@ const COMMIT_STYLE_RECORD =
 
 let workspace = '';
 beforeAll(async () => {
-  workspace = await mkdtemp(join(tmpdir(), 'lf-test-unslop-cited-'));
+  workspace = await testTempDir('unslop-cited-');
   const built = Bun.spawnSync(['bash', join(CASE, 'fixture.sh')], {
     cwd: workspace,
   });

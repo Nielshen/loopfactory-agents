@@ -1,13 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  appendFileSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import { isAnswered, latestOf, parseAnswer } from './answers.ts';
 import { reviewConfig } from './config.ts';
 import {
@@ -19,7 +13,7 @@ import {
 } from './store.ts';
 import type { ReviewRound } from './types.ts';
 
-const repo = mkdtempSync(join(tmpdir(), 'lf-test-review-store-'));
+const repo = testTempDirSync('review-store-');
 const config = reviewConfig({ root: 'review' }, repo);
 afterAll(() => {
   rmSync(repo, { recursive: true, force: true });

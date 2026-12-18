@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { planChanged } from './affected.ts';
@@ -13,7 +13,7 @@ import {
   parseNewAppArgs,
 } from './new-app.ts';
 import type { NewAppDeps } from './new-app.ts';
-import { fixtureRepos, removeFixtures } from './placement/test-repos.ts';
+import { fixtureRepos } from './placement/test-repos.ts';
 import { project, shape } from './shape.ts';
 
 const HARNESS = join(import.meta.dir, '..');
@@ -77,7 +77,6 @@ beforeAll(async () => {
   if (code !== 0) throw new Error(`new-app failed: ${made.lines.join('\n')}`);
   status = join(repos, 'status');
 }, 60_000);
-afterAll(removeFixtures);
 
 describe('new-app, own repo', () => {
   test('one command yields a repo whose check is green, with the pieces of the plan', async () => {

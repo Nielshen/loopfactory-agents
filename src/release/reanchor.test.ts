@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import { readCase } from '../eval/case.ts';
 import { readHistory } from '../eval/records.ts';
 import type { EvalRecord, RunResult } from '../eval/records.ts';
 import { WORKTREE, hashCase, hashTargets } from '../eval/targets.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { parseReleaseArgs, release } from '../release.ts';
 import { reanchorPlan } from './reanchor.ts';
 import { caseFindings } from './suite.ts';
@@ -69,7 +69,7 @@ async function oldAndFresh(
   edit?: (fresh: string) => Promise<void>,
   runsOfTwo: readonly RunResult[] = [pass, pass, pass],
 ): Promise<{ readonly old: string; readonly fresh: string }> {
-  const old = await mkdtemp(join(tmpdir(), 'lf-test-reanchor-old-'));
+  const old = await testTempDir('reanchor-old-');
   await git(old, 'init', '-q', '-b', 'main');
   await put(
     old,
@@ -93,7 +93,7 @@ async function oldAndFresh(
     records.map((record) => `${JSON.stringify(record)}\n`).join(''),
   );
   await git(old, 'commit', '-q', '-am', 'records');
-  const fresh = await mkdtemp(join(tmpdir(), 'lf-test-reanchor-fresh-'));
+  const fresh = await testTempDir('reanchor-fresh-');
   await cp(old, fresh, { recursive: true });
   await rm(join(fresh, '.git'), { recursive: true });
   await edit?.(fresh);

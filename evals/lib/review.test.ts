@@ -1,12 +1,12 @@
 /** The reviewer graders over hand-written review files: no model, no runner. */
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../../src/machine/test-temp.ts';
 import { falseAlarm, missedBug, readReviews } from './review.ts';
 
 async function workspace(review?: unknown): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-review-grader-'));
+  const dir = await testTempDir('review-grader-');
   if (review !== undefined) {
     await mkdir(join(dir, '.loopfactory', 'reviews', 'feat', 'x'), {
       recursive: true,
@@ -80,7 +80,7 @@ describe('reviewer graders', () => {
   });
 
   test('a review outside the contract path is not read', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-review-grader-'));
+    const dir = await testTempDir('review-grader-');
     await writeFile(join(dir, 'review.json'), JSON.stringify(review([])));
     expect(readReviews(dir)).toEqual([]);
   });

@@ -1,26 +1,12 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from './machine/test-temp.ts';
 import { parseUsageArgs, usage } from './usage.ts';
 
 const NOW = new Date('2026-12-02T12:00:00Z');
 const SECRET = 'PROMPT-TEXT-MARKER';
 const UNSAFE = ['/home/user/private/notes', 'tok_Ab12Cd34Ef56Gh78Ij90Kl12Mn34'];
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 function skillLine(id: string, skill: string, cwd: string): string {
   return JSON.stringify({
@@ -45,8 +31,7 @@ function skillLine(id: string, skill: string, cwd: string): string {
 }
 
 async function setup(): Promise<Setup> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-usage-verb-'));
-  made.push(dir);
+  const dir = await testTempDir('usage-verb-');
   const repo = join(dir, 'app');
   await mkdir(join(repo, '.git'), { recursive: true });
   await writeFile(

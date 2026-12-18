@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   machine,
   machineNotices,
@@ -7,7 +7,7 @@ import {
 } from './machine.ts';
 import { DEFAULT_THRESHOLDS } from './machine/verdict.ts';
 import type { Sample } from './machine/verdict.ts';
-import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
+import { capture, fixtureRepo } from './quality/test-repo.ts';
 
 const SLOW = 30_000;
 const SAMPLE: Sample = {
@@ -24,8 +24,6 @@ const SAMPLE: Sample = {
   disk: { path: '/work', freeBytes: 85e9, totalBytes: 1000e9 },
   processes: { claude: 6, bunTest: 2, cargo: 0, rustc: 0 },
 };
-
-afterAll(removeFixtures);
 
 describe('parseMachineArgs', () => {
   test('the flags, and --clean or --scratch only with --leftovers', () => {

@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { testPrefix } from '../machine/temp-prefixes.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   DEFAULT_FILE_SIZE,
   cfgTestLines,
@@ -34,7 +33,7 @@ async function run(
     env?: Record<string, string | undefined>;
   } = {},
 ): Promise<Awaited<ReturnType<typeof checkFileSize>>> {
-  const root = await mkdtemp(join(tmpdir(), testPrefix('file-size-')));
+  const root = await testTempDir('file-size-');
   dirs.push(root);
   await Promise.all(
     Object.entries(files).map(async ([path, text]) => {

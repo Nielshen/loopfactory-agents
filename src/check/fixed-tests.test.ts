@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import type { RedRecord } from '../red/record.ts';
 import { checkFixedTests } from './fixed-tests.ts';
 import { exec } from './shared.ts';
@@ -11,13 +11,6 @@ const SNAPSHOT = 'tests/__snapshots__/sum.test.ts.snap';
 const HELPER = 'tests/helpers/values.ts';
 const RECORDS = 'docs/specs/sums.red.jsonl';
 const CLEAN = { rule: 'fixed-tests', findings: [], notices: [] };
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map(async (dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 async function git(root: string, ...args: string[]): Promise<string> {
   const result = await exec(
@@ -48,8 +41,7 @@ async function commit(
 
 /** `main` holds a stub and a test helper; HEAD is a feature branch. */
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-fixed-tests-'));
-  made.push(root);
+  const root = await testTempDir('fixed-tests-');
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, 'src/sum.ts', 'export const sum = (): number => 0;\n');
   await put(root, HELPER, 'export const pair = [1, 2];\n');
@@ -314,8 +306,7 @@ describe('checkFixedTests', () => {
   });
 
   test('skips with a notice when there is no base branch', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-test-fixed-tests-'));
-    made.push(root);
+    const root = await testTempDir('fixed-tests-');
     await git(root, 'init', '-q', '-b', 'feat/x');
     const result = await checkFixedTests(root, {});
     expect(result.findings).toEqual([]);

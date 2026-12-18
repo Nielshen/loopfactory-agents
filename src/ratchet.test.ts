@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
+import { describe, expect, test } from 'bun:test';
+import { capture, fixtureRepo } from './quality/test-repo.ts';
 import {
   CoverageInputError,
   coverageOf,
@@ -8,8 +8,6 @@ import {
   parseMinimums,
   ratchet,
 } from './ratchet.ts';
-
-afterAll(removeFixtures);
 
 const RULES = 'src/rules/score.ts';
 const STORE = 'src/store/items.ts';

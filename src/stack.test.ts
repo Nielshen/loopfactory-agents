@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pinnedBranch } from './check/branch.ts';
 import { exec } from './check/shared.ts';
@@ -51,16 +51,8 @@ const PLAN = `tasks:
     covers: [AC-2]
 `;
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function shop(plan = PLAN): Promise<TempRepo> {
   const repo = await tempRepo('lf-stack-');
-  made.push(repo.root);
   await mkdir(join(repo.repo, 'docs', 'specs'), { recursive: true });
   await writeFile(join(repo.repo, 'docs', 'specs', 'shop.md'), SPEC);
   await writeFile(join(repo.repo, 'docs', 'specs', 'shop.plan.yaml'), plan);
@@ -459,7 +451,6 @@ describe('stack delete-branch', () => {
   /** `feat/a` with PR #1 on main and `feat/b` with PR #2 stacked on it, on a fake GitHub. */
   async function stackedPair(): Promise<FakeGithub> {
     const gh = await fakeGithub('lf-stack-delete-');
-    made.push(gh.root);
     await gh.git(['branch', 'feat/a']);
     await gh.git(['branch', 'feat/b']);
     await gh.git(['push', '--quiet', 'origin', 'feat/a', 'feat/b']);

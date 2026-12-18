@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { testTempDirSync } from '../machine/test-temp.ts';
 import {
   DEFAULT_PORT,
   parseReviewSection,
@@ -10,9 +10,7 @@ import {
 } from './config.ts';
 
 function base(): string {
-  return realpathSync(
-    mkdtempSync(path.join(tmpdir(), 'lf-test-review-config-')),
-  );
+  return realpathSync(testTempDirSync('review-config-'));
 }
 
 describe('parseReviewSection', () => {

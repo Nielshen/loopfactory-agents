@@ -1,19 +1,12 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import { causedByResult, checkCausedBy } from './caused-by.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function bodyFile(body: string): Promise<Record<string, string>> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-caused-by-'));
-  made.push(dir);
+  const dir = await testTempDir('caused-by-');
   const file = join(dir, 'body.md');
   await writeFile(file, body);
   return { LOOPFACTORY_PR_BODY_FILE: file };

@@ -3,20 +3,13 @@
  * managed host, a never-host that holds private data, an unmanaged one) and
  * a stub `gh` that records its calls. Nothing here reaches the network.
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import type { PlacementDeps } from '../placement.ts';
 
 const SHAPE_MODULE = join(import.meta.dir, '..', 'shape.ts');
-const made: string[] = [];
-
-export async function removeFixtures(): Promise<void> {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-}
 
 /** Three local repos (a managed host, a never-host and an unmanaged one) and a stub gh. */
 export async function fixtureRepos(): Promise<{
@@ -25,10 +18,7 @@ export async function fixtureRepos(): Promise<{
   deps: PlacementDeps;
   calls: string[][];
 }> {
-  const base = await realpath(
-    await mkdtemp(join(tmpdir(), 'lf-test-placement-')),
-  );
-  made.push(base);
+  const base = await realpath(await testTempDir('placement-'));
   const repos = join(base, 'repos');
   const env = gitEnv(base);
   const config = (product: string): string =>

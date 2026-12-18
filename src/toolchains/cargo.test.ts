@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SHAPES_DIR } from '../harness-facts.ts';
+import { testTempDir } from '../machine/test-temp.ts';
 import { shapeDefinition } from '../shape.ts';
 import { RUST_CHANNEL, WASM_TARGET, cargo, cargoSteps } from './cargo.ts';
 import { effectiveLint, missingGates, stepKey } from './toolchain.ts';
@@ -188,7 +188,7 @@ describe('effectiveLint', () => {
 
 describe('toolchainsAt', () => {
   test('finds cargo by its Cargo.toml and nothing in an empty directory', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-toolchains-'));
+    const dir = await testTempDir('toolchains-');
     try {
       expect(toolchainsAt(dir)).toEqual([]);
       await writeFile(join(dir, 'Cargo.toml'), '[package]\n');

@@ -1,20 +1,18 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { lookup } from 'node:dns/promises';
 import {
   chmod,
   cp,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   rename,
-  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exec } from './check/shared.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { parseReviewArgs, reviewExternal } from './review-external.ts';
 import { agentEnv, agentOptions, toolPolicy } from './review-external/agent.ts';
 import type { AgentPaths } from './review-external/agent.ts';
@@ -42,16 +40,8 @@ const OCI: Runtime = { cli: 'docker', kind: 'oci' };
 /** A runtime whose probe always succeeds, for tests that stop before a sandbox runs. */
 const NO_SANDBOX: Runtime = { cli: 'true', kind: 'oci' };
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-test-review-test-'));
-  made.push(dir);
+  const dir = await testTempDir('review-test-');
   return dir;
 }
 

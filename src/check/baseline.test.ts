@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   checkBaseline,
   compareCounts,
@@ -99,7 +99,7 @@ async function repo(
   pin: string,
   files: Record<string, string> = {},
 ): Promise<{ root: string; git: (...args: string[]) => Promise<void> }> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-baseline-'));
+  const root = await testTempDir('baseline-');
   const git = async (...args: string[]): Promise<void> => {
     const result = await exec(['git', ...args], { cwd: root });
     if (result.code !== 0) throw new Error(result.stderr);

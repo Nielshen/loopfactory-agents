@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   GH_TIMEOUT_MS,
   TIMED_OUT,
@@ -49,7 +50,7 @@ describe('exec', () => {
       timeoutMs: undefined,
       env: {},
     });
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-exec-gh-'));
+    const dir = await testTempDir('exec-gh-');
     await writeFile(
       join(dir, 'gh'),
       '#!/bin/sh\necho "$GH_PROMPT_DISABLED"\n',
@@ -77,7 +78,7 @@ describe('exec', () => {
   });
 
   test('reads the whole output of Oxlint above 64 KiB while the parent is busy', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-exec-'));
+    const dir = await testTempDir('exec-');
     const files = 100;
     const perFile = 50;
     await Promise.all(

@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { testTempDir } from '../machine/test-temp.ts';
 import {
   filesKey,
   passedBefore,
@@ -12,13 +12,6 @@ import {
 } from './result-cache.ts';
 import { exec } from './shared.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function git(root: string, ...args: string[]): Promise<void> {
   const result = await exec(
     ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
@@ -28,8 +21,7 @@ async function git(root: string, ...args: string[]): Promise<void> {
 }
 
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-test-result-cache-'));
-  made.push(root);
+  const root = await testTempDir('result-cache-');
   await git(root, 'init', '-q', '-b', 'main');
   await writeFile(join(root, '.gitignore'), 'ignored/\n');
   await writeFile(join(root, 'a.ts'), 'a\n');
@@ -72,8 +64,7 @@ describe('filesKey', () => {
   });
 
   test('undefined outside git', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-test-result-cache-none-'));
-    made.push(dir);
+    const dir = await testTempDir('result-cache-none-');
     expect(await filesKey(dir)).toBeUndefined();
     expect(await stateDir(dir)).toBeUndefined();
   });
