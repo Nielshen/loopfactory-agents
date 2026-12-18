@@ -30,6 +30,29 @@ export async function pullRequest(
   return toPullRequest(JSON.parse(result.stdout));
 }
 
+/**
+ * Deletes `branch` on GitHub unless open PRs are stacked on it, and returns
+ * those PRs; empty means it is deleted. GitHub closes every open PR whose
+ * base branch is deleted, and a closed PR cannot be reopened onto a branch
+ * that is gone (docs/lessons/2026-12-18-deleted-base-closes-stack.md).
+ */
+export async function deleteBranchUnlessStacked(
+  branch: string,
+  gh: Gh,
+): Promise<PullRequest[]> {
+  const stacked = await openPullRequestsOnto(branch, gh);
+  if (stacked.length > 0) return stacked;
+  const ref = branch.split('/').map(encodeURIComponent).join('/');
+  await runOk(gh, [
+    'api',
+    '-X',
+    'DELETE',
+    `repos/{owner}/{repo}/git/refs/heads/${ref}`,
+    '--silent',
+  ]);
+  return [];
+}
+
 /** Open PRs whose base is `branch`: the PRs stacked on it. */
 export async function openPullRequestsOnto(
   branch: string,

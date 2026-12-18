@@ -2,8 +2,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pinnedBranch } from './check/branch.ts';
+import { exec } from './check/shared.ts';
 import type { PlanTask } from './plan.ts';
 import { planStack, prBody, prTitle, stack } from './stack.ts';
+import { parseDeleteArgs } from './stack/delete-branch.ts';
+import { fakeGithub } from './stack/fake-github.ts';
+import type { FakeGithub } from './stack/fake-github.ts';
 import { tempRepo } from './stack/test-repo.ts';
 import type { TempRepo } from './stack/test-repo.ts';
 import { addWorktree } from './worktree.ts';
@@ -449,4 +453,131 @@ describe('titles, bodies and stack shape', () => {
       },
     ]);
   });
+});
+
+describe('stack delete-branch', () => {
+  /** `feat/a` with PR #1 on main and `feat/b` with PR #2 stacked on it, on a fake GitHub. */
+  async function stackedPair(): Promise<FakeGithub> {
+    const gh = await fakeGithub('lf-stack-delete-');
+    made.push(gh.root);
+    await gh.git(['branch', 'feat/a']);
+    await gh.git(['branch', 'feat/b']);
+    await gh.git(['push', '--quiet', 'origin', 'feat/a', 'feat/b']);
+    const body = '## Summary\n\nx\n';
+    await gh.addPr({
+      title: 'a',
+      body,
+      baseRefName: 'main',
+      headRefName: 'feat/a',
+    });
+    await gh.addPr({
+      title: 'b',
+      body,
+      baseRefName: 'feat/a',
+      headRefName: 'feat/b',
+    });
+    return gh;
+  }
+
+  async function onOrigin(gh: FakeGithub, branch: string): Promise<boolean> {
+    return gh
+      .git(
+        ['rev-parse', '--verify', `refs/heads/${branch}`],
+        join(gh.root, 'origin.git'),
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+  }
+
+  test('refuses a base with an open PR stacked on it until that PR is retargeted', async () => {
+    const gh = await stackedPair();
+    const refused = capture();
+    expect(
+      await stack(['delete-branch', 'feat/a'], refused.io, gh.repo, gh.env),
+    ).toBe(1);
+    expect(refused.err.join('\n')).toContain('refusing to delete feat/a');
+    expect(refused.err.join('\n')).toContain(
+      '#2 (feat/b): gh pr edit 2 --base main',
+    );
+    expect(await onOrigin(gh, 'feat/a')).toBe(true);
+    expect((await gh.state()).prs.map((pr) => pr.state)).toEqual([
+      'OPEN',
+      'OPEN',
+    ]);
+    expect((await gh.calls()).some((call) => call.includes('DELETE'))).toBe(
+      false,
+    );
+
+    await gh.update({ number: 2, pr: { baseRefName: 'main' } });
+    const deleted = capture();
+    expect(
+      await stack(['delete-branch', 'feat/a'], deleted.io, gh.repo, gh.env),
+    ).toBe(0);
+    expect(deleted.out).toEqual([
+      'stack delete-branch: deleted feat/a on GitHub',
+    ]);
+    expect(await onOrigin(gh, 'feat/a')).toBe(false);
+    expect((await gh.state()).prs[1]?.state).toBe('OPEN');
+  }, 30_000);
+
+  test('a raw delete closes the stacked PR, as on GitHub: what the guard prevents', async () => {
+    const gh = await stackedPair();
+    const deleted = await exec(
+      [
+        'gh',
+        'api',
+        '-X',
+        'DELETE',
+        'repos/{owner}/{repo}/git/refs/heads/feat/a',
+      ],
+      { cwd: gh.repo, env: gh.env },
+    );
+    expect(deleted.code).toBe(0);
+    expect(await onOrigin(gh, 'feat/a')).toBe(false);
+    expect((await gh.state()).prs[1]?.state).toBe('CLOSED');
+  }, 30_000);
+
+  test('never deletes main, and refuses bad arguments or a branch GitHub lacks', async () => {
+    const gh = await stackedPair();
+    const main = capture();
+    expect(
+      await stack(['delete-branch', 'main'], main.io, gh.repo, gh.env),
+    ).toBe(1);
+    expect(main.err).toEqual(['stack delete-branch: main is never deleted']);
+    const missing = capture();
+    expect(
+      await stack(['delete-branch', 'feat/gone'], missing.io, gh.repo, gh.env),
+    ).toBe(1);
+    expect(missing.err.join('\n')).toContain('Reference does not exist');
+    expect(await onOrigin(gh, 'main')).toBe(true);
+    const trunk = capture();
+    await gh.update({ state: { defaultBranch: 'feat/b' } });
+    expect(
+      await stack(['delete-branch', 'feat/b'], trunk.io, gh.repo, gh.env),
+    ).toBe(1);
+    expect(trunk.err).toEqual(['stack delete-branch: feat/b is never deleted']);
+    for (const name of ['a/../b', 'x.lock', 'a//b', 'a/.b'])
+      expect(
+        await stack(['delete-branch', name], capture().io, gh.repo, gh.env),
+      ).toBe(2);
+    expect(
+      (await gh.calls()).some(
+        (call) =>
+          call.includes('DELETE') && !call.join(' ').includes('feat/gone'),
+      ),
+    ).toBe(false);
+    expect(parseDeleteArgs(['..'])).toBeUndefined();
+    expect(parseDeleteArgs(['.hidden'])).toBeUndefined();
+    expect(parseDeleteArgs(['123'])).toBeUndefined();
+    expect(parseDeleteArgs(['@{-1}'])).toBeUndefined();
+    expect(parseDeleteArgs(['feat/a', '--repo', 'o/r'])).toEqual({
+      branch: 'feat/a',
+      repo: 'o/r',
+    });
+    expect(parseDeleteArgs(['--force'])).toBeUndefined();
+    expect(parseDeleteArgs(['feat/a', '--repo'])).toBeUndefined();
+    expect(parseDeleteArgs([])).toBeUndefined();
+  }, 30_000);
 });

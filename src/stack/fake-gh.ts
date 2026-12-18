@@ -18,6 +18,9 @@ const GREEN_CHECK = {
   conclusion: 'SUCCESS',
 };
 const args = process.argv.slice(2);
+// The wrapper starts Bun in `/` (fast) and names the caller's directory.
+if (process.env.FAKE_GH_CWD !== undefined)
+  process.chdir(process.env.FAKE_GH_CWD);
 await appendFile(`${statePath}.calls`, `${JSON.stringify(args)}\n`);
 process.exit(await main());
 
@@ -115,9 +118,15 @@ async function merge(state: FakeState): Promise<number> {
 
 async function api(state: FakeState): Promise<number> {
   if (args[1] === '-X' && args[2] === 'PATCH') return patch(state);
+  if (args[1] === '-X' && args[2] === 'DELETE') return deleteRef(state);
   const path = args[1] ?? '';
   if (path === 'repos/{owner}/{repo}') {
-    console.log(JSON.stringify({ owner: owner(state) }));
+    console.log(
+      JSON.stringify({
+        owner: owner(state),
+        default_branch: state.defaultBranch ?? 'main',
+      }),
+    );
     return 0;
   }
   const pull = /^repos\/\{owner\}\/\{repo\}\/pulls\/(\d+)$/.exec(path)?.[1];
@@ -149,6 +158,29 @@ async function patch(state: FakeState): Promise<number> {
   if (field?.startsWith('body=@') !== true)
     return fail('fake gh: PATCH takes -F body=@<file>');
   pr.body = await readFile(field.slice('body=@'.length), 'utf8');
+  await save(state);
+  return 0;
+}
+
+/**
+ * `api -X DELETE repos/{owner}/{repo}/git/refs/heads/<branch>`: deletes the
+ * branch on the origin and, as GitHub does, closes every open PR based on it.
+ */
+async function deleteRef(state: FakeState): Promise<number> {
+  const encoded = /^repos\/\{owner\}\/\{repo\}\/git\/refs\/heads\/(.+)$/.exec(
+    args[3] ?? '',
+  )?.[1];
+  if (encoded === undefined) return fail('fake gh: unknown DELETE path');
+  const branch = encoded.split('/').map(decodeURIComponent).join('/');
+  const ref = `refs/heads/${branch}`;
+  const exists = await git(state.origin, ['rev-parse', '--verify', ref]).then(
+    () => true,
+    () => false,
+  );
+  if (!exists) return fail('gh: Reference does not exist (HTTP 422)');
+  await git(state.origin, ['update-ref', '-d', ref]);
+  for (const pr of state.prs)
+    if (pr.state === 'OPEN' && pr.baseRefName === branch) pr.state = 'CLOSED';
   await save(state);
   return 0;
 }
@@ -253,6 +285,8 @@ export interface FakeState {
   readonly prs: FakePr[];
   /** Whether a merge retargets the PRs stacked on it to `main`. */
   readonly retarget?: boolean;
+  /** The repo's default branch; default `main`. */
+  readonly defaultBranch?: string;
   /** The repo owner; default `octo`, ID 1001. */
   readonly owner?: FakeUser;
   /** `pr merge` hangs this long after merging, or before with `mergeHangsBefore`. */

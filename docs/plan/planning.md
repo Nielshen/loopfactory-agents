@@ -51,6 +51,9 @@ back the others on the same laptop.
 **Conflicts.** A merge conflict between parallel tasks means the plan's `files` were wrong. The
 work stops, the planner corrects the plan (usually one task now depends on the other), and
 `plan check` runs again. Restacking is by merge, never rebase; `stack merge` lands the stack
-bottom-up when the owner says so.
+bottom-up when the owner says so. When another pull request merged since a branch's base, it
+first runs `check` on the branch merged into the current `main` and stops if that fails. A
+branch is deleted on GitHub through `stack delete-branch`, which refuses while open pull
+requests are stacked on it, since GitHub would close them.
 
 Up: [plan](index.md).

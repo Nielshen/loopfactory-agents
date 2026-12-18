@@ -13,9 +13,10 @@
  * clean worktree not pinned to another branch. Then, per PR from the bottom:
  * wait until its checks have finished (up to 30 minutes after a push),
  * squash-merge it only when at least one check ran, all are green, GitHub
- * calls it clean and a trusted user pushed its head
- * (`gh pr merge --squash --match-head-commit`), and restack the PR above it
- * in its own worktree, by merge only:
+ * calls it clean, a trusted user pushed its head and, when another PR merged
+ * since its base, `check` passes on its head merged into `origin/main`
+ * (`src/stack/merge-check.ts`; `gh pr merge --squash --match-head-commit`),
+ * and restack the PR above it in its own worktree, by merge only:
  *
  *   1. the merged PR's last head is merged in unless it is already there;
  *   2. `main` up to the squash commit (`<squash>^`) is merged in;
@@ -42,6 +43,7 @@ import type { Gh } from './handoff/gh.ts';
 import { listedStack } from './handoff/stack-section.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import type { HarnessConfig } from './harness-config.ts';
+import { DEFAULT_MERGE_CHECK, checkMergeResult } from './stack/merge-check.ts';
 import {
   StackStop,
   listWorktrees,
@@ -49,6 +51,8 @@ import {
   mergeInto,
   worktreeOf,
 } from './stack/merge-git.ts';
+import { parseView } from './stack/pr-view.ts';
+import type { PrView } from './stack/pr-view.ts';
 import {
   refuseForeignAuthor,
   refuseForeignPusher,
@@ -72,15 +76,6 @@ const VIEW_FIELDS =
   'number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,mergeCommit,body,statusCheckRollup';
 /** The merge states in which GitHub merges without a red or pending check. */
 const MERGE_READY = new Set(['CLEAN', 'HAS_HOOKS']);
-const FAILED = new Set([
-  'FAILURE',
-  'ERROR',
-  'CANCELLED',
-  'TIMED_OUT',
-  'ACTION_REQUIRED',
-  'STARTUP_FAILURE',
-  'STALE',
-]);
 
 export async function stackMerge(
   args: readonly string[],
@@ -107,6 +102,7 @@ export async function stackMerge(
     deps.sleep ?? ((ms) => Bun.sleep(ms)),
     io,
     deps.mergeTimeoutMs ?? MERGE_TIMEOUT_MS,
+    deps.mergeCheck ?? DEFAULT_MERGE_CHECK,
   );
   let current: Step | undefined;
   try {
@@ -188,63 +184,9 @@ export function parseMergeArgs(
   return pr === undefined ? undefined : { pr, dryRun, repo };
 }
 
-/** A PR as `gh pr view --json` describes it; throws on an invalid answer. */
-export function parseView(json: string): PrView {
-  const view: unknown = JSON.parse(json);
-  if (!isRecord(view) || typeof view.number !== 'number')
-    throw new StackStop('gh returned an invalid PR');
-  const text = (value: unknown, key: string): string => {
-    const field = isRecord(value) ? value[key] : undefined;
-    return typeof field === 'string' ? field : '';
-  };
-  const squash = text(view.mergeCommit, 'oid');
-  return {
-    number: view.number,
-    state: text(view, 'state'),
-    isDraft: view.isDraft === true,
-    isCrossRepository: view.isCrossRepository === true,
-    baseRefName: text(view, 'baseRefName'),
-    headRefName: text(view, 'headRefName'),
-    headRefOid: text(view, 'headRefOid'),
-    mergeable: text(view, 'mergeable'),
-    mergeStateStatus: text(view, 'mergeStateStatus'),
-    mergeCommit: squash === '' ? undefined : squash,
-    body: text(view, 'body'),
-    checks: checksOf(view.statusCheckRollup),
-    checkCount: Array.isArray(view.statusCheckRollup)
-      ? view.statusCheckRollup.length
-      : 0,
-  };
-}
-
-/**
- * The checks of a PR head in one word: `failure` when any check failed,
- * `pending` while any runs or waits, `success` otherwise (none counts).
- */
-export function checksOf(rollup: unknown): Checks {
-  const items = Array.isArray(rollup) ? rollup.filter(isRecord) : [];
-  const word = (item: Record<string, unknown>, key: string): string => {
-    const value = item[key];
-    return typeof value === 'string' ? value.toUpperCase() : '';
-  };
-  if (
-    items.some(
-      (item) =>
-        FAILED.has(word(item, 'conclusion')) || FAILED.has(word(item, 'state')),
-    )
-  )
-    return 'failure';
-  const pending = items.some((item) =>
-    'status' in item
-      ? word(item, 'status') !== 'COMPLETED'
-      : ['PENDING', 'EXPECTED', ''].includes(word(item, 'state')),
-  );
-  return pending ? 'pending' : 'success';
-}
-
 function describe(step: Step): string {
   return step.kind === 'merge'
-    ? `merge #${step.pr.number} (${step.pr.headRefName}) into ${MAIN} as a squash`
+    ? `merge #${step.pr.number} (${step.pr.headRefName}) into ${MAIN} as a squash, after check on the merge result if ${MAIN} moved`
     : `restack #${step.pr.number} (${step.pr.headRefName}) in ${step.worktree} onto the squash of #${step.below}`;
 }
 
@@ -258,6 +200,7 @@ class MergeRun {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly io: Io;
   private readonly mergeTimeoutMs: number;
+  private readonly mergeCheck: readonly (readonly string[])[];
 
   constructor(
     gh: Gh,
@@ -265,19 +208,21 @@ class MergeRun {
     sleep: (ms: number) => Promise<void>,
     io: Io,
     mergeTimeoutMs: number,
+    mergeCheck: readonly (readonly string[])[],
   ) {
     this.gh = gh;
     this.config = config;
     this.sleep = sleep;
     this.io = io;
     this.mergeTimeoutMs = mergeTimeoutMs;
+    this.mergeCheck = mergeCheck;
   }
 
   /** Every check that needs no change, then the steps in order. */
   async plan(target: number): Promise<Plan> {
     await this.gitOk(this.gh.cwd, ['fetch', '--quiet', 'origin']);
     const { below, chain, next } = await this.walk(target);
-    if (chain.length > 0)
+    if (chain.length > 0 || next !== undefined)
       this.trusted = await trustedIds(this.gh, this.config.trustedAccounts);
     for (const view of chain)
       await refuseForeignAuthor(this.gh, view.number, this.trusted);
@@ -313,6 +258,9 @@ class MergeRun {
         this.gh.env,
       );
       await this.refuseUnpushed(worktree, view, from);
+      // Restack pushes this head on and the merge check may run it: its
+      // pusher must be trusted too, not only the pusher of the restack.
+      await this.refusePusher(view.number, view.headRefName, view.headRefOid);
       steps.push({ kind: 'restack', pr: view, below: from.number, worktree });
     };
     if (pending) await restack(first, below);
@@ -342,15 +290,15 @@ class MergeRun {
       );
     });
     this.mergeable(ready, true);
-    await refuseForeignPusher({
-      gh: this.gh,
-      number,
-      branch: ready.headRefName,
+    await this.refusePusher(number, ready.headRefName, head);
+    // Only now, with author and pusher trusted, may the PR's code run.
+    await checkMergeResult({
+      root: this.gh.cwd,
+      env: this.gh.env,
       head,
-      trusted: this.trusted,
-      sleep: this.sleep,
-      tries: POLL_TRIES,
-      pollMs: POLL_MS,
+      number,
+      commands: this.mergeCheck,
+      log: (line) => this.io.log(line),
     });
     const merged = await runGh(
       this.gh,
@@ -644,6 +592,24 @@ class MergeRun {
       );
   }
 
+  /** Refuses `head` of PR `number` unless a trusted account pushed it. */
+  private async refusePusher(
+    number: number,
+    branch: string,
+    head: string,
+  ): Promise<void> {
+    await refuseForeignPusher({
+      gh: this.gh,
+      number,
+      branch,
+      head,
+      trusted: this.trusted,
+      sleep: this.sleep,
+      tries: POLL_TRIES,
+      pollMs: POLL_MS,
+    });
+  }
+
   /** `number` once `ready` holds for it, polling a few times. */
   private async settled(
     number: number,
@@ -748,6 +714,8 @@ export interface MergeDeps {
   readonly sleep?: (ms: number) => Promise<void>;
   /** How long `gh pr merge` may take; default `MERGE_TIMEOUT_MS`. */
   readonly mergeTimeoutMs?: number;
+  /** The check of a merge result, command by command; default `bun run check` after an install. */
+  readonly mergeCheck?: readonly (readonly string[])[];
 }
 
 interface MergeOptions {
@@ -776,25 +744,3 @@ interface RestackStep {
   readonly below: number;
   readonly worktree: string;
 }
-
-export interface PrView {
-  readonly number: number;
-  readonly state: string;
-  readonly isDraft: boolean;
-  /** The head branch lives in a fork. */
-  readonly isCrossRepository: boolean;
-  readonly baseRefName: string;
-  readonly headRefName: string;
-  readonly headRefOid: string;
-  readonly mergeable: string;
-  /** CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, UNKNOWN… */
-  readonly mergeStateStatus: string;
-  /** The squash commit of a merged PR. */
-  readonly mergeCommit: string | undefined;
-  readonly body: string;
-  readonly checks: Checks;
-  /** How many checks and statuses the head has. */
-  readonly checkCount: number;
-}
-
-type Checks = 'success' | 'pending' | 'failure';
