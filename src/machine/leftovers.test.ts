@@ -47,6 +47,7 @@ const MERGED: WorktreeFacts = {
   branch: 'feat/a',
   ownCommits: true,
   absorbed: true,
+  stranded: false,
   gone: false,
   ignored: [],
   touched: false,
@@ -240,6 +241,8 @@ describe('leftovers in a git repo', () => {
     for (const name of [
       'skipped',
       'submod',
+      'strand',
+      'untracked',
       'merged',
       'dirty',
       'recent',
@@ -250,6 +253,32 @@ describe('leftovers in a git repo', () => {
       'pushed',
     ])
       await add(name);
+    await repo.git('-C', tree('strand'), 'checkout', '--quiet', '--detach');
+    await writeFile(
+      join(tree('strand'), 'lost.txt'),
+      'only in the HEAD reflog',
+    );
+    await repo.git('-C', tree('strand'), 'add', '-A');
+    await repo.git('-C', tree('strand'), 'commit', '--quiet', '-m', 'lost');
+    await repo.git('-C', tree('strand'), 'checkout', '--quiet', 'feat/strand');
+    await repo.git(
+      'worktree',
+      'add',
+      '--quiet',
+      '--detach',
+      tree('detached'),
+      'origin/main',
+    );
+    await writeFile(join(tree('detached'), 'detached.txt'), 'on no branch');
+    await repo.git('-C', tree('detached'), 'add', '-A');
+    await repo.git(
+      '-C',
+      tree('detached'),
+      'commit',
+      '--quiet',
+      '-m',
+      'detached',
+    );
     const base = (await repo.git('rev-parse', 'HEAD')).trim();
     await mkdir(join(tree('submod'), 'sub'));
     await repo.git(
@@ -273,6 +302,8 @@ describe('leftovers in a git repo', () => {
     for (const name of [
       'skipped',
       'submod',
+      'strand',
+      'untracked',
       'merged',
       'dirty',
       'recent',
@@ -293,6 +324,8 @@ describe('leftovers in a git repo', () => {
     for (const name of [
       'skipped',
       'submod',
+      'strand',
+      'untracked',
       'merged',
       'dirty',
       'recent',
@@ -317,6 +350,7 @@ describe('leftovers in a git repo', () => {
     await mkdir(join(tree('touched'), 'node_modules'), { recursive: true });
     await writeFile(join(tree('touched'), 'node_modules', 'y.js'), 'y');
     await writeFile(join(tree('dirty'), 'dirty.txt'), 'changed');
+    await writeFile(join(tree('untracked'), 'precious.txt'), 'not in git');
     await repo.git(
       '-C',
       tree('skipped'),
@@ -385,6 +419,12 @@ describe('leftovers in a git repo', () => {
     made.push(links);
     link = join(links, 'tmp');
     await symlink(temp, link);
+    // Hides untracked and ignored files from a plain git status; at repo
+    // level and globally, so neither may make a worktree look clean.
+    await repo.git('config', 'status.showUntrackedFiles', 'no');
+    const global = join(links, 'gitconfig');
+    await writeFile(global, '[status]\n\tshowUntrackedFiles = no\n');
+    repo.env.GIT_CONFIG_GLOBAL = global;
     options = {
       cwd: repo.root,
       env: repo.env,
@@ -429,12 +469,18 @@ describe('leftovers in a git repo', () => {
       expect(byPath.get(tree('touched'))?.reason).toContain(
         'a file changed in the last 2 h',
       );
+      for (const name of ['strand', 'detached'])
+        expect(byPath.get(tree(name))).toMatchObject({
+          safe: false,
+          reason: expect.stringContaining('commits on no branch') as string,
+        });
       expect(byPath.get(tree('submod'))).toMatchObject({
         safe: false,
         reason: expect.stringContaining('holds submodules') as string,
       });
       for (const name of [
         'skipped',
+        'untracked',
         'dirty',
         'recent',
         'fresh',
@@ -537,9 +583,12 @@ describe('leftovers in a git repo', () => {
         expect(await exists(gone)).toBe(false);
       for (const kept of [
         join(tree('dirty'), 'dirty.txt'),
+        join(tree('untracked'), 'precious.txt'),
         tree('recent'),
         tree('touched'),
         tree('submod'),
+        tree('strand'),
+        tree('detached'),
         tree('gone'),
         tree('fresh'),
         tree('pushed'),

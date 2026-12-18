@@ -114,7 +114,17 @@ export async function sweep(
   let ok = true;
   for (const { entry, verdict } of rows) {
     if (verdict.action !== 'remove') continue;
-    const removed = await git(['worktree', 'remove', entry.path], root, env);
+    const removed = await git(
+      [
+        '-c',
+        'status.showUntrackedFiles=normal',
+        'worktree',
+        'remove',
+        entry.path,
+      ],
+      root,
+      env,
+    );
     if (removed.code !== 0) {
       io.error(
         `sweep: could not remove ${entry.path}: ${removed.stderr.trim()}`,
@@ -155,7 +165,16 @@ export async function inspect(
     return result.stdout;
   };
   const [status, remote, time, gitDir] = await Promise.all([
-    run(['--no-optional-locks', 'status', '--porcelain', '-z', '--ignored']),
+    // An explicit mode: `status.showUntrackedFiles=no` in any config would
+    // hide untracked and ignored files, and the worktree would look clean.
+    run([
+      '--no-optional-locks',
+      'status',
+      '--porcelain',
+      '-z',
+      '--ignored',
+      '--untracked-files=normal',
+    ]),
     run(['branch', '-r', '--contains', 'HEAD']),
     run(['log', '-1', '--format=%ct', 'HEAD']),
     run(['rev-parse', '--absolute-git-dir']),

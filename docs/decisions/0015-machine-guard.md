@@ -78,10 +78,13 @@ agents.
    changes nothing, which covers a squash merge). It is clean (no change to a tracked file, no
    untracked file, no file marked skip-worktree or assume-unchanged in `git ls-files -v`, whose
    edits git status hides; a sparse checkout's files outside the cone count too), holds no
-   submodule (`git worktree remove` refuses one), not locked, not the working directory of a
+   submodule (`git worktree remove` refuses one), holds no commit that only its own HEAD reflog
+   reaches (a detached HEAD: neither HEAD nor any commit in that reflog may be off every branch,
+   tag and remote; such a worktree is listed for review), not locked, not the working directory of a
    running process, holds no ignored files beyond build output, and neither its last commit, index or HEAD nor any file in it
    changed for `leftoverHours`. It is removed by `git worktree remove` without force, so git
-   refuses anything unclean, and its branch stays: `git worktree add <path> <branch>` brings it
+   refuses anything unclean (status runs with untracked files shown whatever
+   `status.showUntrackedFiles` says, which could otherwise hide untracked and ignored files), and its branch stays: `git worktree add <path> <branch>` brings it
    back.
 2. A temp dir under one of the prefixes the harness itself creates (`src/machine/temp-prefixes.ts`:
    `lf-test-` for every test, and the CLI's own scratch folders), owned by the user, with no

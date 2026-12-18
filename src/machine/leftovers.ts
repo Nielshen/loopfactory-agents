@@ -54,6 +54,8 @@ const BUILD_DIRS = [
 const SCRATCH_MIN_BYTES = 100e6;
 const FIND_TIMEOUT_MS = 120_000;
 const BATCH = 4;
+/** HEAD reflog entries checked for commits on no ref. */
+const MAX_REFLOG = 1000;
 /** How many of a walk's recent paths are timed to tell the hour from the window. */
 const RECENCY_SAMPLE = 200;
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
@@ -190,6 +192,10 @@ export function classifyWorktree(
   if (facts.dirty) return keep('uncommitted changes');
   if (facts.hidden) return keep(HIDDEN);
   if (facts.touched === 'unreadable') return keep(UNREADABLE);
+  if (facts.stranded)
+    return review(
+      'holds commits on no branch, tag or remote (a detached HEAD); removing it would lose them',
+    );
   const idle = options.now - facts.lastActive;
   if (idle < RECENT_MS || facts.touched === true)
     return keep('modified in the last hour');
@@ -247,6 +253,7 @@ async function worktreeFacts(
       entry.branch !== undefined &&
       (await hasOwnCommits(entry.branch, repo.root, env)),
     absorbed: await absorbed(entry.head, repo.defaultRef, repo.root, env),
+    stranded: await hasStrandedCommits(entry.path, entry.head, env),
     gone: branch?.gone ?? false,
     ignored: worktree.ignored,
     touched: undefined,
@@ -286,6 +293,38 @@ async function hasOwnCommits(
   );
   if (log.code !== 0) return false;
   return log.stdout.split('\n').some((line) => OWN_COMMIT.test(line));
+}
+
+/**
+ * The worktree's HEAD, or a commit in its own HEAD reflog (a detached HEAD
+ * left behind), is on no branch, tag or remote: `git worktree remove`
+ * deletes that reflog, so those commits would be lost. True when git
+ * cannot tell.
+ */
+async function hasStrandedCommits(
+  path: string,
+  head: string,
+  env: Env,
+): Promise<boolean> {
+  const log = await git(['log', '-g', '--format=%H', 'HEAD', '--'], path, env);
+  const commits = [
+    ...new Set([head, ...log.stdout.split('\n').filter((line) => line !== '')]),
+  ].slice(0, MAX_REFLOG);
+  const left = await git(
+    [
+      'rev-list',
+      '-n',
+      '1',
+      ...commits,
+      '--not',
+      '--branches',
+      '--tags',
+      '--remotes',
+    ],
+    path,
+    env,
+  );
+  return left.code !== 0 || left.stdout.trim() !== '';
 }
 
 /**
@@ -634,6 +673,8 @@ export interface WorktreeFacts {
   readonly ownCommits: boolean;
   /** Every change of HEAD is in the default branch. */
   readonly absorbed: boolean;
+  /** HEAD or a commit in the worktree's HEAD reflog is on no branch, tag or remote. */
+  readonly stranded: boolean;
   /** The branch's upstream is gone on the remote. */
   readonly gone: boolean;
   /** Ignored paths a removal would delete beyond build output. */

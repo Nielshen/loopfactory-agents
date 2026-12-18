@@ -84,7 +84,13 @@ async function removeWorktree(
     return { outcome: 'kept', reason: 'git could not read it' };
   if (!verdict.safe) return { outcome: 'kept', reason: verdict.reason };
   const removed = await git(
-    ['worktree', 'remove', leftover.path],
+    [
+      '-c',
+      'status.showUntrackedFiles=normal',
+      'worktree',
+      'remove',
+      leftover.path,
+    ],
     repo.root,
     options.env,
   );
