@@ -12,7 +12,12 @@
  * current repo, `repo#12` the current owner's `repo`, `owner/repo#12` and a
  * URL are taken as written.
  *
- * Exit codes: 0 listed (also when some are open); 1 `gh` failed; 2 usage error.
+ * A merged pull request named in `docs/lessons/` is listed too: the
+ * lesson should name the rule's path now, which `check` can keep checking.
+ * Only pull requests count; an issue shows as `MISSING`.
+ *
+ * Exit codes: 0 listed (also when some are open); 1 `gh` failed (other
+ * than a pull request it cannot find); 2 usage error.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -26,6 +31,9 @@ import { readSection } from './handoff/sections.ts';
 const USAGE = 'usage: loopfactory lessons --open [--limit <n>]';
 const DEFAULT_LIMIT = 100;
 const PULL_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
+/** What `gh` says for a number that is no pull request, or a repository it cannot see. */
+const NOT_FOUND =
+  /no pull requests? found|could not resolve to a pullrequest|could not resolve to a repository|not found/i;
 const SHORT_REF = /^(?:(?:([\w.-]+)\/)?([\w.-]+))?#(\d+)$/;
 
 export async function lessons(
@@ -42,11 +50,10 @@ export async function lessons(
   }
   try {
     const repo = await currentRepo(run);
-    const pending = [
-      ...(await fileLessons(root)),
-      ...(await mergedLessons(run, limit)),
-    ];
+    const merged = await mergedLessons(run, limit);
+    const pending = [...(await fileLessons(root)), ...merged.lessons];
     const open: string[] = [];
+    const replace: string[] = [];
     const states = new Map<string, Promise<string>>();
     for (const lesson of pending) {
       const target = resolveRef(lesson.ref, repo);
@@ -61,14 +68,21 @@ export async function lessons(
         states.set(key, state);
       }
       const known = await state;
-      if (known !== 'MERGED')
+      if (known === 'MERGED' && lesson.file)
+        replace.push(
+          `MERGED  ${key}  ${lesson.text}  (${lesson.from}): replace it with the rule's path`,
+        );
+      else if (known !== 'MERGED')
         open.push(`${known}  ${key}  ${lesson.text}  (${lesson.from})`);
     }
-    for (const line of open) io.log(line);
+    for (const line of [...open, ...replace]) io.log(line);
     io.log(
       open.length === 0
         ? `every rule pull request of ${pending.length} lessons is merged`
         : `${open.length} of ${pending.length} lessons wait for their rule's pull request`,
+    );
+    io.log(
+      `read docs/lessons/ and the handoffs of the last ${merged.scanned} merged pull requests (--limit ${limit}); an older handoff's lesson belongs in docs/lessons/`,
     );
     return 0;
   } catch (error) {
@@ -107,16 +121,25 @@ async function fileLessons(root: string): Promise<PendingLesson[]> {
     })),
   );
   return read.flatMap(({ file, source }) =>
-    readLesson(root, file, source, '0000-00-00').pullRequests.map((ref) => ({
+    readLesson(
+      root,
+      file,
+      source,
+      new Date().toISOString().slice(0, 10),
+    ).pullRequests.map((ref) => ({
       ref,
       text: titleOf(source) ?? file,
       from: file,
+      file: true,
     })),
   );
 }
 
 /** The rule pull requests of the `Lesson:` lines of the last `limit` merged pull requests. */
-async function mergedLessons(run: Gh, limit: number): Promise<PendingLesson[]> {
+async function mergedLessons(
+  run: Gh,
+  limit: number,
+): Promise<{ lessons: PendingLesson[]; scanned: number }> {
   const listed = await run([
     'pr',
     'list',
@@ -129,7 +152,7 @@ async function mergedLessons(run: Gh, limit: number): Promise<PendingLesson[]> {
   ]);
   const parsed: unknown = JSON.parse(ok(listed, 'gh pr list'));
   if (!Array.isArray(parsed)) throw new Error('gh pr list gave no list');
-  return parsed.flatMap((pr: unknown) => {
+  const lessons = parsed.flatMap((pr: unknown): PendingLesson[] => {
     if (
       !isRecord(pr) ||
       typeof pr.number !== 'number' ||
@@ -145,10 +168,16 @@ async function mergedLessons(run: Gh, limit: number): Promise<PendingLesson[]> {
     }
     return lessonsOf(section ?? '').flatMap((lesson) =>
       lesson.form === 'rule'
-        ? lesson.refs.map((ref) => ({ ref, text: lesson.text, from }))
+        ? lesson.refs.map((ref) => ({
+            ref,
+            text: lesson.text,
+            from,
+            file: false,
+          }))
         : [],
     );
   });
+  return { lessons, scanned: parsed.length };
 }
 
 /** `owner/repo` and number of a reference; undefined when it names no repository. */
@@ -181,7 +210,12 @@ async function stateOf(
     '--json',
     'state',
   ]);
-  if (viewed.code !== 0) return 'MISSING';
+  if (viewed.code !== 0) {
+    if (NOT_FOUND.test(viewed.stderr)) return 'MISSING';
+    throw new Error(
+      `gh pr view ${target.repo}#${target.number}: ${(viewed.stderr || viewed.stdout).trim()}`,
+    );
+  }
   const parsed: unknown = JSON.parse(viewed.stdout);
   return isRecord(parsed) && typeof parsed.state === 'string'
     ? parsed.state
@@ -205,4 +239,6 @@ interface PendingLesson {
   readonly ref: string;
   readonly text: string;
   readonly from: string;
+  /** From a `docs/lessons/` file, whose merged pull request should become a path. */
+  readonly file: boolean;
 }

@@ -5,18 +5,24 @@
  *
  * - `type: Lesson`, `kind` (one of `LESSON_KINDS`) and `scope` (`generic`,
  *   `template`, `cluster` or `app`), and either
- * - `enforced_by`: the rules that hold it, each a repo-relative path that
- *   must exist, `<path>#<text>` whose file must contain the text (a rule id
- *   in a config, a test name), or a pull request (`#12`, `repo#12`,
- *   `owner/repo#12`, its URL) whose rule is not merged yet; or
- * - `not_enforced: true` with a `reason` and a `recheck` date
- *   (`YYYY-MM-DD`) that has not passed.
+ * - `enforced_by`: the rules that hold it, each a repo-relative file that
+ *   must exist (not a directory, and no doc: nothing under `docs/lessons/`,
+ *   no `.md` under `docs/`), `<path>#<text>` whose file must contain the
+ *   text (a rule id in a config, a test name), or a pull request (`#12`,
+ *   `repo#12`, `owner/repo#12`, its URL) whose rule is not merged yet; or
+ * - `not_enforced: true` with a `reason` of at least three words and a
+ *   `recheck` date (`YYYY-MM-DD`, UTC) that has not passed and lies at most
+ *   a year ahead.
  *
  * So a rule that is deleted later, or loses the text its lesson names,
  * takes the lesson red with it, and a lesson no rule could hold is looked at
- * again. A pull request cannot be checked without the network: it is
- * counted in a notice, and `loopfactory lessons --open` asks GitHub which of
- * them are still open.
+ * again. The text match is a substring: name text that occurs only where
+ * the rule is defined, not in a comment or a test name elsewhere. A pull
+ * request cannot be checked without the network: a lesson naming one needs
+ * a `date`, and once that date is `PULL_REQUEST_DAYS` days old the rule
+ * warns to replace the pull request with the rule's path, since a merged
+ * pull request proves nothing about the rule staying. `loopfactory lessons
+ * --open` asks GitHub which are still open and which are merged.
  *
  * At `check.lint: 'warn'` the findings are printed as warnings; an agent's
  * run is always `error` (`effectiveLint`). Pure code: it reads the files,
@@ -26,6 +32,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { isAbsolute, join, normalize } from 'node:path';
 import { readFrontmatter } from '../frontmatter.ts';
+import { isReason } from '../handoff/body-check.ts';
 import type { LintLevel } from '../harness-config.ts';
 import { effectiveLint } from '../toolchains/toolchain.ts';
 import type { Finding, RuleResult } from './shared.ts';
@@ -59,7 +66,11 @@ const LESSON_SCOPES = ['generic', 'template', 'cluster', 'app'] as const;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const PULL_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 /** `#12`, `repo#12`, `owner/repo#12`: an entry whose text after `#` is a number names a pull request. */
-const PULL_REF = /^(?:[\w-]+\/)?[\w.-]*#\d+$/;
+const PULL_REF = /^((?:[\w-]+\/)?[\w.-]*)#\d+$/;
+/** A lesson that names a pull request warns after this many days: replace it with the rule's path. */
+const PULL_REQUEST_DAYS = 14;
+/** A `recheck` date lies at most this many days ahead. */
+const MAX_RECHECK_DAYS = 366;
 
 export async function checkLessons(
   root: string,
@@ -77,12 +88,14 @@ export async function checkLessons(
   );
   const findings = lessons.flatMap((lesson) => lesson.findings);
   const waiting = lessons.filter((lesson) => lesson.pullRequests.length > 0);
-  const notices =
-    waiting.length === 0
+  const notices = [
+    ...(waiting.length === 0
       ? []
       : [
           `${waiting.length} of ${lessons.length} lessons name a pull request for their rule; \`loopfactory lessons --open\` lists those not merged yet`,
-        ];
+        ]),
+    ...lessons.flatMap((lesson) => lesson.warnings),
+  ];
   if (effectiveLint(lint, env) === 'error')
     return { rule: RULE, findings, notices };
   return {
@@ -128,15 +141,22 @@ export function readLesson(
       file,
       findings: [finding(`the frontmatter does not parse: ${error ?? ''}`)],
       pullRequests: [],
+      warnings: [],
     };
+  const pullRequests = entriesOf(meta.enforced_by).filter(
+    (entry): entry is string =>
+      typeof entry === 'string' && isPullRequestRef(root, entry),
+  );
   const problems = [
     ...fieldProblems(meta),
     ...enforcementProblems(root, meta, today),
+    ...datedProblems(meta, pullRequests),
   ];
   return {
     file,
     findings: problems.map(finding),
-    pullRequests: listOf(meta.enforced_by).filter(isPullRequestRef),
+    pullRequests,
+    warnings: agedWarnings(file, meta, pullRequests, today),
   };
 }
 
@@ -163,12 +183,18 @@ function enforcementProblems(
       'a lesson has `enforced_by` or `not_enforced`, not both: keep the rule',
     ];
   if (enforced) {
-    const entries = listOf(meta.enforced_by);
+    const entries = entriesOf(meta.enforced_by);
     if (entries.length === 0)
       return [
         '`enforced_by` is a path, `<path>#<text>` or a pull request, or a list of them',
       ];
-    return entries.flatMap((entry) => entryProblems(root, entry));
+    return entries.flatMap((entry) =>
+      typeof entry === 'string' && entry.trim() !== ''
+        ? entryProblems(root, entry)
+        : [
+            `enforced_by ${String(entry)}: an entry is a path, \`<path>#<text>\` or a pull request, as text`,
+          ],
+    );
   }
   if (notEnforced) return reasonProblems(meta, today);
   return [
@@ -178,7 +204,7 @@ function enforcementProblems(
 
 /** What is wrong with one `enforced_by` entry; a pull request is not checked here. */
 function entryProblems(root: string, entry: string): string[] {
-  if (isPullRequestRef(entry)) return [];
+  if (isPullRequestRef(root, entry)) return [];
   const hash = entry.indexOf('#');
   const path = hash === -1 ? entry : entry.slice(0, hash);
   const text = hash === -1 ? undefined : entry.slice(hash + 1);
@@ -188,15 +214,25 @@ function entryProblems(root: string, entry: string): string[] {
     normalize(path).split(/[\\/]/).includes('..')
   )
     return [`enforced_by "${entry}": the path must be inside the repo`];
+  const relative = normalize(path).replaceAll('\\', '/');
+  if (
+    relative.startsWith(`${LESSONS_DIR}/`) ||
+    (relative.startsWith('docs/') && relative.endsWith('.md'))
+  )
+    return [
+      `enforced_by "${entry}": a doc holds no rule; name the check, lint config, test or skill that does`,
+    ];
   const full = join(root, path);
   if (!existsSync(full))
     return [
       `enforced_by "${entry}": ${path} does not exist; the rule that held this lesson is gone, so restore it or name the rule that holds it now`,
     ];
+  if (!statSync(full).isFile())
+    return [
+      `enforced_by "${entry}": ${path} is a directory; name the file that holds the rule`,
+    ];
   if (text === undefined) return [];
   if (text === '') return [`enforced_by "${entry}": the text after # is empty`];
-  if (!statSync(full).isFile())
-    return [`enforced_by "${entry}": ${path} is not a file`];
   return readFileSync(full, 'utf8').includes(text)
     ? []
     : [
@@ -213,8 +249,10 @@ function reasonProblems(
     problems.push(
       '`not_enforced` is `true`; for a rule write `enforced_by` instead',
     );
-  if (typeof meta.reason !== 'string' || meta.reason.trim() === '')
-    problems.push('`not_enforced` needs a `reason` why no rule can hold it');
+  if (typeof meta.reason !== 'string' || !isReason(meta.reason))
+    problems.push(
+      '`not_enforced` needs a `reason` of at least three words why no rule can hold it',
+    );
   const recheck = meta.recheck;
   if (typeof recheck !== 'string' || !isDate(recheck))
     problems.push(
@@ -224,18 +262,65 @@ function reasonProblems(
     problems.push(
       `the recheck date ${recheck} has passed: look again whether a rule can hold the lesson now, then write \`enforced_by\`, or a new reason and date`,
     );
+  else if (recheck > addDays(today, MAX_RECHECK_DAYS))
+    problems.push(
+      `the recheck date ${recheck} is more than a year ahead: pick a date within ${MAX_RECHECK_DAYS} days`,
+    );
   return problems;
 }
 
-function isPullRequestRef(entry: string): boolean {
-  return PULL_REF.test(entry) || PULL_URL.test(entry);
+/** A lesson that names a pull request needs a `date`, so its age can be told. */
+function datedProblems(
+  meta: Record<string, unknown>,
+  pullRequests: readonly string[],
+): string[] {
+  if (pullRequests.length === 0) return [];
+  return typeof meta.date === 'string' && isDate(meta.date)
+    ? []
+    : [
+        '`enforced_by` names a pull request: give the lesson a `date` (YYYY-MM-DD), so its age can be told',
+      ];
 }
 
-function listOf(value: unknown): string[] {
-  const items = Array.isArray(value) ? value : [value];
-  return items.filter(
-    (item): item is string => typeof item === 'string' && item.trim() !== '',
+/** A warning per pull request named for `PULL_REQUEST_DAYS` days or more. */
+function agedWarnings(
+  file: string,
+  meta: Record<string, unknown>,
+  pullRequests: readonly string[],
+  today: string,
+): string[] {
+  const date = meta.date;
+  if (typeof date !== 'string' || !isDate(date)) return [];
+  if (addDays(date, PULL_REQUEST_DAYS) > today) return [];
+  return pullRequests.map(
+    (ref) =>
+      `warning: ${file}: enforced_by "${ref}" is a pull request named since ${date}: once it is merged, replace it with the path of the rule (see \`loopfactory lessons --open\`)`,
   );
+}
+
+/**
+ * Whether an entry names a pull request: a URL, or `<name>#<number>` whose
+ * name is no path of the repo and has no file extension (`src/a.ts#12` is
+ * a path with text).
+ */
+function isPullRequestRef(root: string, entry: string): boolean {
+  if (PULL_URL.test(entry)) return true;
+  const name = PULL_REF.exec(entry)?.[1];
+  if (name === undefined) return false;
+  if (name === '') return true;
+  return !/\.[a-z]{1,4}$/i.test(name) && !existsSync(join(root, name));
+}
+
+/** The entries of `enforced_by`, one or a list, as written. */
+function entriesOf(value: unknown): unknown[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+/** `date` plus `days`, as `YYYY-MM-DD` in UTC. */
+function addDays(date: string, days: number): string {
+  const time = Date.parse(`${date}T00:00:00Z`) + days * 86_400_000;
+  return new Date(time).toISOString().slice(0, 10);
 }
 
 function oneOf<T extends string>(
@@ -260,4 +345,6 @@ export interface LessonFile {
   readonly findings: readonly Finding[];
   /** The pull requests of `enforced_by`, as written. */
   readonly pullRequests: readonly string[];
+  /** Warnings that do not fail: a pull request named for `PULL_REQUEST_DAYS` days or more. */
+  readonly warnings: readonly string[];
 }

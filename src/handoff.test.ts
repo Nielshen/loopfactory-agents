@@ -159,6 +159,42 @@ describe('handoff --init', () => {
 
 describe('handoff against a fake GitHub', () => {
   test(
+    'a lesson without a rule: refused for an agent in a warn repo, a warning for a person',
+    async () => {
+      const gh = await shopStack();
+      await writeFile(
+        join(gh.repo, 'harness.config.ts'),
+        "export default { check: { lint: 'warn' } };\n",
+      );
+      const file = join(gh.root, 'handoff.md');
+      await writeFile(
+        file,
+        '## Handoff\n\nState: T2 green.\nFriction: none\nLesson: x leaks\n',
+      );
+      const person = { ...gh.env, CLAUDECODE: '0', LOOPFACTORY_AGENT: '0' };
+      const agent = { ...person, CLAUDECODE: '1' };
+      const refused = capture();
+      expect(await handoff(['--write', file], refused.io, gh.repo, agent)).toBe(
+        1,
+      );
+      expect(refused.err.join('\n')).toContain(
+        'the lesson "x leaks" names no rule',
+      );
+      const warned = capture();
+      expect(await handoff(['--write', file], warned.io, gh.repo, person)).toBe(
+        0,
+      );
+      expect(warned.err.join('\n')).toContain(
+        'warning: PR #2: the lesson "x leaks"',
+      );
+      const checked = capture();
+      expect(await handoff(['--check'], checked.io, gh.repo, agent)).toBe(1);
+      expect(await handoff(['--check'], capture().io, gh.repo, person)).toBe(0);
+    },
+    SLOW,
+  );
+
+  test(
     'writes the handoff through a body file and prints it',
     async () => {
       const gh = await shopStack();

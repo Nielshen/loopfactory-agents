@@ -78,7 +78,9 @@ describe('lessons --open', () => {
     expect(run.out).toEqual([
       'OPEN  other/tool#9  Merges collide  (docs/lessons/a.md)',
       'CLOSED  acme/app#4  y  (#7)',
+      "MERGED  acme/kit#31  Merges collide  (docs/lessons/a.md): replace it with the rule's path",
       "2 of 4 lessons wait for their rule's pull request",
+      "read docs/lessons/ and the handoffs of the last 3 merged pull requests (--limit 20); an older handoff's lesson belongs in docs/lessons/",
     ]);
     expect(
       calls.filter((args) => args[0] === 'pr' && args[1] === 'view'),
@@ -100,6 +102,16 @@ describe('lessons --open', () => {
     });
     expect(await lessons(['--open'], failing.io, '.', gh)).toBe(1);
     expect(failing.err).toEqual(['lessons: gh repo view: not logged in']);
+    const limited = capture();
+    const rateLimited = fakeGh({}, []);
+    const gh403 = async (args: readonly string[]): Promise<ExecResult> =>
+      args[0] === 'pr' && args[1] === 'view'
+        ? { code: 1, stdout: '', stderr: 'API rate limit exceeded' }
+        : rateLimited(args);
+    expect(await lessons(['--open'], limited.io, '.', gh403)).toBe(1);
+    expect(limited.err[0]).toStartWith(
+      'lessons: gh pr view acme/kit#31: API rate limit exceeded',
+    );
   });
 
   test('resolves each reference form against the current repo', () => {

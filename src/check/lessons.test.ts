@@ -49,12 +49,12 @@ describe('lessons rule', () => {
     const root = await repo({
       'a.md': lesson('enforced_by: src/check/private.ts'),
       'b.md': lesson(
-        'enforced_by:\n  - "src/check/private.ts#\'private\'"\n  - src/check/',
+        'enforced_by:\n  - "src/check/private.ts#\'private\'"\n  - src/check/private.ts',
       ),
       'c.md': lesson(
         'not_enforced: true\nreason: only a real cluster shows it\nrecheck: 2027-03-01',
       ),
-      'd.md': lesson('enforced_by: owner/repo#12'),
+      'd.md': lesson('date: 2026-12-10\nenforced_by: owner/repo#12'),
     });
     const result = await checkLessons(root, 'error', {}, TODAY);
     expect(result.findings).toEqual([]);
@@ -100,7 +100,7 @@ describe('lessons rule', () => {
       'docs/lessons/b.md: `kind` is one of boundary, contract, error-path, async, authz, secret, state, test-gap, perf, a11y, duplication, naming, docs, process, tooling, other',
       'docs/lessons/b.md: `scope` is one of generic, template, cluster, app',
       'docs/lessons/b.md: `not_enforced` is `true`; for a rule write `enforced_by` instead',
-      'docs/lessons/b.md: `not_enforced` needs a `reason` why no rule can hold it',
+      'docs/lessons/b.md: `not_enforced` needs a `reason` of at least three words why no rule can hold it',
       'docs/lessons/b.md: `not_enforced` needs a `recheck` date (YYYY-MM-DD) to look again',
       'docs/lessons/c.md: a lesson has `enforced_by` or `not_enforced`, not both: keep the rule',
     ]);
@@ -109,6 +109,56 @@ describe('lessons rule', () => {
     });
     expect(await messages(outside)).toEqual([
       'docs/lessons/a.md: enforced_by "../outside.ts": the path must be inside the repo',
+    ]);
+  });
+
+  test('a doc, the lesson itself, a directory, a non-text entry or a missing path with numeric text holds no rule', async () => {
+    const root = await repo({
+      'a.md': lesson('enforced_by: "docs/lessons/a.md#A lesson"'),
+      'b.md': lesson('enforced_by: src/check'),
+      'c.md': lesson('enforced_by:\n  - src/check/private.ts\n  - 12'),
+      'd.md': lesson('enforced_by: "src/check/nope.ts#12"'),
+    });
+    await mkdir(join(root, 'docs/guides'), { recursive: true });
+    await writeFile(join(root, 'docs/guides/x.md'), 'the rule\n');
+    await writeFile(
+      join(root, 'docs/lessons/e.md'),
+      lesson('enforced_by: "docs/guides/x.md#the rule"'),
+    );
+    expect(await messages(root)).toEqual([
+      'docs/lessons/a.md: enforced_by "docs/lessons/a.md#A lesson": a doc holds no rule; name the check, lint config, test or skill that does',
+      'docs/lessons/b.md: enforced_by "src/check": src/check is a directory; name the file that holds the rule',
+      'docs/lessons/c.md: enforced_by 12: an entry is a path, `<path>#<text>` or a pull request, as text',
+      'docs/lessons/d.md: enforced_by "src/check/nope.ts#12": src/check/nope.ts does not exist; the rule that held this lesson is gone, so restore it or name the rule that holds it now',
+      'docs/lessons/e.md: enforced_by "docs/guides/x.md#the rule": a doc holds no rule; name the check, lint config, test or skill that does',
+    ]);
+  });
+
+  test('a short reason, a recheck over a year ahead and an undated pull request fail', async () => {
+    const root = await repo({
+      'a.md': lesson('not_enforced: true\nreason: x\nrecheck: 2027-01-01'),
+      'b.md': lesson(
+        'not_enforced: true\nreason: a tool limit for now\nrecheck: 2028-01-01',
+      ),
+      'c.md': lesson('enforced_by: kit#31'),
+    });
+    expect(await messages(root)).toEqual([
+      'docs/lessons/a.md: `not_enforced` needs a `reason` of at least three words why no rule can hold it',
+      'docs/lessons/b.md: the recheck date 2028-01-01 is more than a year ahead: pick a date within 366 days',
+      'docs/lessons/c.md: `enforced_by` names a pull request: give the lesson a `date` (YYYY-MM-DD), so its age can be told',
+    ]);
+  });
+
+  test("a pull request named for 14 days or more warns to replace it with the rule's path", async () => {
+    const root = await repo({
+      'a.md': lesson('date: 2026-12-04\nenforced_by: kit#31'),
+      'b.md': lesson('date: 2026-12-05\nenforced_by: "#7"'),
+    });
+    const result = await checkLessons(root, 'error', {}, TODAY);
+    expect(result.findings).toEqual([]);
+    expect(result.notices).toEqual([
+      '2 of 2 lessons name a pull request for their rule; `loopfactory lessons --open` lists those not merged yet',
+      'warning: docs/lessons/a.md: enforced_by "kit#31" is a pull request named since 2026-12-04: once it is merged, replace it with the path of the rule (see `loopfactory lessons --open`)',
     ]);
   });
 

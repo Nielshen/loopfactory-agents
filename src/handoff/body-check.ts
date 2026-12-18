@@ -39,12 +39,21 @@ const LESSON =
 const LESSON_FORM =
   /^(.*?)[ \t]*(?:→|->)[ \t]*(rule|no[- ]rule(?:[ \t]+possible)?)[ \t]*:[ \t]*(.*)$/i;
 /**
- * A place a rule can be named by: a pull request or issue (`#12`,
- * `repo#12`, `owner/repo#12`, a URL), a path or rule id in backticks, or a
- * bare path with a file name (`src/check/lessons.ts`) or a trailing slash.
+ * Places a rule can be named by: a pull request or issue (`#12`, `repo#12`,
+ * `owner/repo#12`, a URL), a path or rule id in backticks, or a bare path
+ * with a file name (`src/check/lessons.ts`). `isPlace` refuses the
+ * placeholders among them.
  */
-const RULE_PLACE =
-  /(?<![\w&])(?:[\w.-]+\/)?[\w.-]*#\d+\b|https?:\/\/\S+|`[^`\s][^`]*`|(?<![\w/])[\w.-]+(?:\/[\w.-]+)*(?:\/[\w-]+\.\w+|\/)(?![\w/])/;
+const RULE_PLACES =
+  /(?<![\w&])(?:[\w.-]+\/)?[\w.-]*#\d+\b|https?:\/\/\S+|`[^`]*`|(?<![\w/])[\w.-]+(?:\/[\w.-]+)*\/[\w-]+\.\w+(?![\w/])/g;
+/** Text that stands in for a rule or a reason not written yet. */
+const PLACEHOLDER =
+  /^(?:tbd|tba|todo|fixme|wip|later|soon|n\/?a|none|nothing|unknown|placeholder|xxx+|\?+|-+|\.+|…)$/i;
+/** A rule or reason that starts with a placeholder word (`TODO, see a/b.c`). */
+const PLACEHOLDER_START =
+  /^(?:tbd|tba|todo|fixme|wip|later|n\/a|placeholder|xxx+)\b/i;
+/** A reason has at least this many words with letters in them. */
+const MIN_REASON_WORDS = 3;
 const LESSON_FILL =
   '"→ rule: <where>" (a pull request such as #12 or repo#12, open counts; a path; a rule id in backticks), or "→ no rule possible: <why>, and what catches it instead"';
 const FRICTION_FILL =
@@ -204,26 +213,51 @@ export function parseLesson(raw: string): Lesson {
       `the lesson "${value}" names no rule: append ${LESSON_FILL}`,
     );
   const [, text = '', form = '', rest = ''] = match;
-  if (text === '')
+  if (!/\p{L}/u.test(text) || PLACEHOLDER.test(text))
     return invalid(
       value,
       `the "Lesson:" line "${value}" names no lesson before the arrow: say what was learned`,
     );
-  if (/^rule$/i.test(form)) {
-    const place = RULE_PLACE.exec(rest)?.[0];
-    return place === undefined
-      ? invalid(
+  if (/^rule$/i.test(form))
+    return namesPlace(rest)
+      ? { form: 'rule', text, rule: rest, refs: pullRequestRefs(rest) }
+      : invalid(
           text,
-          `the lesson "${text}" says where its rule is, but names no place: after "rule:" give a pull request (#12, repo#12 or its URL), a path, or a rule id in backticks`,
-        )
-      : { form: 'rule', text, rule: rest, refs: pullRequestRefs(rest) };
-  }
-  return rest === ''
-    ? invalid(
+          `the lesson "${text}" says where its rule is, but names no place: after "rule:" give a pull request (#12, repo#12 or its URL), a path with a file name, or a rule id in backticks, not a placeholder`,
+        );
+  return isReason(rest)
+    ? { form: 'no-rule', text, reason: rest }
+    : invalid(
         text,
-        `the lesson "${text}" says no rule is possible but not why: give the reason, and what catches it instead`,
-      )
-    : { form: 'no-rule', text, reason: rest };
+        `the lesson "${text}" says no rule is possible but not why: give the reason in at least ${MIN_REASON_WORDS} words, and what catches it instead`,
+      );
+}
+
+/** Whether the text after `rule:` names a real place, and does not start with a placeholder. */
+function namesPlace(rest: string): boolean {
+  if (PLACEHOLDER_START.test(rest)) return false;
+  return [...rest.matchAll(RULE_PLACES)].some((match) => isPlace(match[0]));
+}
+
+function isPlace(place: string): boolean {
+  if (place.startsWith('`')) {
+    const inner = place.slice(1, -1).trim();
+    return /\p{L}/u.test(inner) && !PLACEHOLDER.test(inner);
+  }
+  const number = /#(\d+)$/.exec(place)?.[1];
+  return number === undefined || Number(number) > 0;
+}
+
+/**
+ * Whether a text gives a reason: at least `MIN_REASON_WORDS` words with
+ * letters, not a placeholder and not starting with one.
+ */
+export function isReason(text: string): boolean {
+  const trimmed = text.trim();
+  if (PLACEHOLDER.test(trimmed) || PLACEHOLDER_START.test(trimmed))
+    return false;
+  const words = trimmed.split(/\s+/).filter((word) => /\p{L}/u.test(word));
+  return words.length >= MIN_REASON_WORDS;
 }
 
 /**
