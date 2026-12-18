@@ -1,9 +1,10 @@
 /**
  * Structure checks of a pull request description: the generated sections'
  * markers, the required headings with content under them and above the
- * handoff, the handoff
- * section and GitHub's length limit. A write checks only what it would break
- * (`writeProblems`); `bodyProblems` checks a whole body.
+ * handoff, the handoff section with its `Friction:` line (`none`, or a lesson
+ * draft of what cost extra rounds) and GitHub's length limit. A write checks
+ * only what it would break (`writeProblems`); `bodyProblems` checks a whole
+ * body.
  */
 import { closingKeywordProblems } from './closing-keywords.ts';
 import { fencedRanges, inRanges, readSection } from './sections.ts';
@@ -14,6 +15,18 @@ const BODY_LIMIT = 65_536;
 /** A body longer than this gets a warning before it hits the limit. */
 const BODY_WARN = 60_000;
 const SHORTEN = 'shorten what is done to "as built"';
+
+/**
+ * The handoff's `Friction:` line, in any case: plain, quoted, as a list item,
+ * or bold (`- **Friction:** none`); group 1 is its value.
+ */
+const FRICTION =
+  /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?friction(?:\*\*|__)?[ \t]*:(?:\*\*|__)?(.*)$/i;
+/** A `Friction` heading, whose value is the text under it. */
+const FRICTION_HEADING = /^[ \t]*#{2,6}[ \t]+friction:?[ \t]*$/i;
+const ANY_HEADING = /^[ \t]*#{1,6}[ \t]/;
+const FRICTION_FILL =
+  'a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link';
 
 /** Without a `prBody` block in `harness.config.ts`. */
 export const DEFAULT_BODY_RULES: BodyRules = {
@@ -42,7 +55,14 @@ export function bodySkeleton(rules: BodyRules): string {
   return [
     ...rules.headings.flatMap((heading) => [`## ${heading}`, '']),
     ...(rules.handoff
-      ? ['<!-- handoff:start -->', '## Handoff', '', '<!-- handoff:end -->', '']
+      ? [
+          '<!-- handoff:start -->',
+          '## Handoff',
+          '',
+          'Friction: none',
+          '<!-- handoff:end -->',
+          '',
+        ]
       : []),
   ].join('\n');
 }
@@ -187,14 +207,33 @@ function handoffProblem(body: string, required: boolean): string | undefined {
     return required
       ? 'the body has no handoff section: write it with `loopfactory handoff --write <file>`'
       : undefined;
-  return handoffContent(section) === undefined
-    ? 'the handoff section is empty: write it with `loopfactory handoff --write <file>`'
+  if (handoffContent(section) === undefined)
+    return 'the handoff section is empty: write it with `loopfactory handoff --write <file>`';
+  const friction = frictionOf(section);
+  if (friction === undefined)
+    return `the handoff section has no "Friction:" line: write "Friction: none", or ${FRICTION_FILL}`;
+  return friction === ''
+    ? 'the "Friction:" line of the handoff is empty: write "none", or a short lesson draft of what cost extra rounds with an evidence link'
     : undefined;
 }
 
 /**
+ * The value of the first `Friction:` line or `Friction` heading of a handoff
+ * outside fenced code and HTML comments, without comments and bold marks;
+ * undefined without one.
+ */
+export function frictionOf(section: string): string | undefined {
+  const entry = frictionEntries(section)[0];
+  if (entry === undefined) return undefined;
+  return withoutComments(entry.value)
+    .replaceAll(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
+    .trim();
+}
+
+/**
  * The handoff text without its `## Handoff` heading; undefined when nothing
- * but HTML comments (a template placeholder) and whitespace remain.
+ * but HTML comments (a template placeholder), the `Friction:` line and
+ * whitespace remain.
  */
 export function handoffContent(
   section: string | undefined,
@@ -204,7 +243,55 @@ export function handoffContent(
     .trim()
     .replace(/^## Handoff[ \t]*(?:\r?\n|$)/, '')
     .trim();
-  return withoutComments(text) === '' ? undefined : text;
+  const rest = frictionEntries(text)
+    .toReversed()
+    .reduce(
+      (kept, entry) =>
+        kept.slice(0, entry.index) + kept.slice(entry.index + entry.length),
+      text,
+    );
+  return withoutComments(rest) === '' ? undefined : text;
+}
+
+/**
+ * The handoff's `Friction:` lines and `Friction` headings (each up to the
+ * next heading) outside fenced code and HTML comments, with their offsets,
+ * lengths and values.
+ */
+function frictionEntries(section: string): FrictionEntry[] {
+  const skipped = [...fencedRanges(section), ...commentRanges(section)];
+  const lines = [...section.matchAll(/^.*$/gm)].filter(
+    (match) => !inRanges(match.index, skipped),
+  );
+  const entries: FrictionEntry[] = [];
+  for (const [at, line] of lines.entries()) {
+    const last = entries.at(-1);
+    if (last !== undefined && line.index < last.index + last.length) continue;
+    const value = FRICTION.exec(line[0])?.[1];
+    if (value !== undefined) {
+      entries.push({ index: line.index, length: line[0].length, value });
+      continue;
+    }
+    if (!FRICTION_HEADING.test(line[0])) continue;
+    const next = lines
+      .slice(at + 1)
+      .find((later) => ANY_HEADING.test(later[0]));
+    const end = next?.index ?? section.length;
+    entries.push({
+      index: line.index,
+      length: end - line.index,
+      value: section.slice(line.index + line[0].length, end),
+    });
+  }
+  return entries;
+}
+
+/** `[start, end)` offsets of HTML comments. */
+export function commentRanges(text: string): [number, number][] {
+  return [...text.matchAll(/<!--[\s\S]*?(?:-->|$(?![\s\S]))/g)].map((match) => [
+    match.index,
+    match.index + match[0].length,
+  ]);
 }
 
 /** The `##` and `###` headings outside fenced code and generated sections. */
@@ -282,6 +369,12 @@ export interface BodyRules {
   readonly headings: readonly string[];
   /** Whether the handoff section is required (default); a present one is never empty. */
   readonly handoff: boolean;
+}
+
+interface FrictionEntry {
+  readonly index: number;
+  readonly length: number;
+  readonly value: string;
 }
 
 interface BodyLine {

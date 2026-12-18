@@ -58,7 +58,7 @@ skills ship.
 | Not used for 30 days (in a repo with sessions on at least 10 of those days, and shipped for at least 30) | Removal PR |
 | Rarely or never used, **but** tagged `insurance` with a reason (the failure is rare and costly: untrusted content, the release flow, data loss) | Stays. Listed once per self-check as "insurance, n uses" |
 | An MCP server or tool of the product with no call in 30 days | PR against the product's `.mcp.json` |
-| A CLI verb with no call in 30 days and not in the CI list | Removal PR for the verb and its module |
+| A CLI verb with no call in 30 days, shipped for at least 30 and run by no workflow (`loopfactory unslop` lists it; `src/unslop/verbs.ts`) | Removal PR for the verb and its module |
 
 "Unused" alone leads to a removal PR even when the case would fail without the item; only an
 explicit `insurance` tag with a reason exempts it. The owner can decline a removal PR by adding

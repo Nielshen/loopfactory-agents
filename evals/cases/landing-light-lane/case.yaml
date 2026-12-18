@@ -1,0 +1,12 @@
+name: landing-light-lane
+tags:
+  [
+    skill:plan-first,
+    skill:plan,
+    skill:parallel-dispatch,
+    skill:frontend-design,
+    lesson:landing-page-ceremony,
+  ]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill, Agent]
+timeout_seconds: 720

@@ -29,10 +29,11 @@ import { join } from 'node:path';
  * every case tagged with it is tagged with the other too and none is
  * insurance, and one of them, tagged with it already at the base (under its
  * old name if its folder was renamed), changed and has valid red (base
- * text) and green (current text) records. A change that only removes,
- * narrows or reformats, named in the PR body as a narrowing, is covered by
- * green records alone (`./narrowing.ts`). Pure code: it reads git, the case
- * files, the records and the PR body, never a model or the runner.
+ * text) and green (current text) records. A same-behaviour change (body
+ * byte-identical, frontmatter the same object once repaired), named in the
+ * PR body as a narrowing, with no tagged case changed, is covered by a
+ * green record of 3 of 3 alone (`./narrowing.ts`). Pure code: it reads git,
+ * the case files, the records and the PR body, never a model or the runner.
  */
 import { readCase } from '../eval/case.ts';
 import { DEFAULT_MODEL } from '../eval/config.ts';
@@ -146,6 +147,7 @@ export async function checkPromptTdd(
           paths,
           tagged,
           records,
+          changedCases,
         );
         problem =
           narrowing === undefined
@@ -201,8 +203,9 @@ async function bodyNarrowings(
 
 /**
  * Why a change named as a narrowing is not covered as one, `undefined`
- * when every changed file narrows and every tagged case has green records
- * as good as the last ones on the base text.
+ * when every changed file is a same-behaviour change, no tagged case
+ * changed in this diff, and every tagged case has a green record of 3 of 3
+ * on the new text (`./narrowing.ts`).
  */
 async function narrowingProblem(
   root: string,
@@ -210,6 +213,7 @@ async function narrowingProblem(
   paths: readonly string[],
   tagged: readonly TaggedCase[],
   records: readonly EvalRecord[],
+  changedCases: ReadonlySet<string>,
 ): Promise<string | undefined> {
   for (const path of paths) {
     const shown = await exec(['git', 'show', `${base}:${path}`], { cwd: root });
@@ -222,9 +226,11 @@ async function narrowingProblem(
     if (reason !== undefined) return reason;
   }
   if (tagged.length === 0) return 'no case is tagged with it';
+  const changed = tagged.find((entry) => changedCases.has(entry.name));
+  if (changed !== undefined)
+    return `its case ${changed.name} changed in this PR, which needs red and green`;
   for (const entry of tagged) {
     const reason = narrowingRecordProblem(records, entry.name, {
-      base: await hashTargets(root, entry.targets, atCommit(base)),
       head: await hashTargets(root, entry.targets, WORKTREE),
       caseHash: await hashCase(root, entry.name, WORKTREE),
     });

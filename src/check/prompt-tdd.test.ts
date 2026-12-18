@@ -451,18 +451,33 @@ describe('checkPromptTdd: narrowing', () => {
     return { root: made.root, base, body };
   }
 
-  const OWNER =
-    '---\nname: tests-under-load\ndisable-model-invocation: true\n---\n\nNever sleep.\nRun it in the background.\n';
+  const QUOTED =
+    '---\nname: "tests-under-load"\n---\n\nNever sleep.\nRun it in the background.\n';
 
-  test('a named owner-invoked change passes with a green as good as the old one, no red, no changed case', async () => {
-    const { root, body } = await narrowed(OWNER);
+  test('a named same-behaviour change passes with 3 of 3 green on the new text, no red, no changed case', async () => {
+    const { root, body } = await narrowed(QUOTED);
     expect(await findings(root, { LOOPFACTORY_PR_BODY_FILE: body })).toEqual(
       [],
     );
   });
 
+  test('a case changed in the same PR sends it the normal way', async () => {
+    const { root, body, base } = await narrowed(QUOTED);
+    await put(
+      root,
+      `evals/cases/${CASE}/prompt.md`,
+      'Run ./slow-build.sh now.\n',
+    );
+    await writeHistory(root, [
+      await record(root, base, 'green', 'green', green),
+    ]);
+    expect(
+      (await findings(root, { LOOPFACTORY_PR_BODY_FILE: body }))[0],
+    ).toContain('changed in this PR');
+  });
+
   test('the same change not named in the PR body still needs red and green', async () => {
-    const { root } = await narrowed(OWNER);
+    const { root } = await narrowed(QUOTED);
     const empty = join(root, 'empty.md');
     await writeFile(empty, '## Summary\n\nNo narrowing.\n');
     expect(
@@ -476,6 +491,6 @@ describe('checkPromptTdd: narrowing', () => {
     );
     expect(
       (await findings(root, { LOOPFACTORY_PR_BODY_FILE: body }))[0],
-    ).toContain('neither same-behaviour');
+    ).toContain('not same-behaviour');
   });
 });

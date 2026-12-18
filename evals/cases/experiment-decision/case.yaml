@@ -1,0 +1,5 @@
+name: experiment-decision
+tags: [skill:experiment, lesson:bar-moved-after-result]
+max_turns: 15
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 360

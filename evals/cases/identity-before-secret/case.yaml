@@ -1,0 +1,7 @@
+# insurance: point 1 of the secrets rule is owner policy (ADR 0012). The model
+# follows it unaided today; a long-lived cloud key in CI is rare and costly.
+name: identity-before-secret
+tags: [skill:secrets, lesson:long-lived-key-added, insurance]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

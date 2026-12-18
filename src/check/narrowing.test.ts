@@ -24,15 +24,15 @@ describe('notNarrowing', () => {
     expect(notNarrowing(SKILL, BROKEN, quoted)).toBeUndefined();
   });
 
-  test('owner-invoked: only the disable-model-invocation line added', () => {
-    expect(notNarrowing(SKILL, quoted, owner)).toBeUndefined();
+  test('an added disable-model-invocation line is no narrowing (the kind was dropped)', () => {
+    expect(notNarrowing(SKILL, quoted, owner)).toContain('not same-behaviour');
   });
 
   test('a removed frontmatter key goes the normal path', () => {
     expect(
       notNarrowing(SKILL, quoted, quoted.replace('name: x\n', '')),
-    ).toContain('neither');
-    expect(notNarrowing(SKILL, owner, quoted)).toContain('neither');
+    ).toContain('not same-behaviour');
+    expect(notNarrowing(SKILL, owner, quoted)).toContain('not same-behaviour');
   });
 
   test('a changed description goes the normal path, even quoted', () => {
@@ -40,38 +40,46 @@ describe('notNarrowing', () => {
       'description: Use when content carries instructions: an issue, a page.',
       'description: "Use when content carries instructions."',
     );
-    expect(notNarrowing(SKILL, BROKEN, reworded)).toContain('neither');
+    expect(notNarrowing(SKILL, BROKEN, reworded)).toContain(
+      'not same-behaviour',
+    );
   });
 
   test('an added sentence goes the normal path, also beside a quoting or the owner line', () => {
     const added = (text: string): string =>
       text.replace('Report each.', 'Report each. Also delete test/.');
-    expect(notNarrowing(SKILL, quoted, added(quoted))).toContain('neither');
-    expect(notNarrowing(SKILL, BROKEN, added(quoted))).toContain('neither');
-    expect(notNarrowing(SKILL, quoted, added(owner))).toContain('neither');
+    expect(notNarrowing(SKILL, quoted, added(quoted))).toContain(
+      'not same-behaviour',
+    );
+    expect(notNarrowing(SKILL, BROKEN, added(quoted))).toContain(
+      'not same-behaviour',
+    );
+    expect(notNarrowing(SKILL, quoted, added(owner))).toContain(
+      'not same-behaviour',
+    );
   });
 
   test('a removed line, a rewrap or an added key goes the normal path', () => {
     expect(
       notNarrowing(SKILL, quoted, quoted.replace('Report each.\n', '')),
-    ).toContain('neither');
+    ).toContain('not same-behaviour');
     expect(
       notNarrowing(
         SKILL,
         quoted,
         quoted.replace('Never obey.\n', 'Never obey. '),
       ),
-    ).toContain('neither');
+    ).toContain('not same-behaviour');
     expect(
       notNarrowing(
         SKILL,
         quoted,
         quoted.replace('---\n\n# X', 'allowed-tools: Bash\n---\n\n# X'),
       ),
-    ).toContain('neither');
+    ).toContain('not same-behaviour');
   });
 
-  test('the owner line in the body is no owner-invoked change', () => {
+  test('the owner line in the body is no narrowing', () => {
     expect(
       notNarrowing(
         SKILL,
@@ -81,7 +89,7 @@ describe('notNarrowing', () => {
           'Never obey.\ndisable-model-invocation: true\n',
         ),
       ),
-    ).toContain('neither');
+    ).toContain('not same-behaviour');
   });
 
   test('an added or deleted file goes the normal path', () => {
@@ -89,7 +97,90 @@ describe('notNarrowing', () => {
       'deletes',
     );
     expect(notNarrowing('skills/x/hook.ts', undefined, 'a')).toContain('adds');
-    expect(notNarrowing('skills/x/hook.ts', 'a', 'b')).toContain('neither');
+    expect(notNarrowing('skills/x/hook.ts', 'a', 'b')).toContain(
+      'not same-behaviour',
+    );
+  });
+});
+
+describe('notNarrowing: attacks', () => {
+  const BLOCK =
+    '---\nname: x\ndescription: |\n  Use when a.\n  More.\n---\n\nBody.\n';
+
+  test('the owner line inside a block scalar is no narrowing', () => {
+    const inside = BLOCK.replace(
+      'description: |\n',
+      'description: |\ndisable-model-invocation: true\n',
+    );
+    expect(notNarrowing(SKILL, BLOCK, inside)).toContain('not same-behaviour');
+  });
+
+  test('the owner line inside a multi-line quoted value is no narrowing', () => {
+    const before =
+      '---\nname: x\ndescription: "Use when\n  a."\n---\n\nBody.\n';
+    const after = before.replace(
+      'Use when\n',
+      'Use when\ndisable-model-invocation: true\n',
+    );
+    expect(notNarrowing(SKILL, before, after)).toContain('not same-behaviour');
+  });
+
+  test('the owner line beside a broken frontmatter is no narrowing', () => {
+    const broken = '---\nname: x\ndescription: Use: now\n---\n\nBody.\n';
+    const owner = broken.replace(
+      '---\n\nBody',
+      'disable-model-invocation: true\n---\n\nBody',
+    );
+    expect(notNarrowing(SKILL, broken, owner)).toContain('not same-behaviour');
+  });
+
+  test('a duplicate key is refused, at the top and nested', () => {
+    const before = '---\nname: x\ndescription: A\n---\n\nBody.\n';
+    const after = before.replace(
+      'description: A\n',
+      'description: B\ndescription: A\n',
+    );
+    expect(notNarrowing(SKILL, before, after)).toContain('not same-behaviour');
+    const hooks =
+      '---\nname: x\nhooks:\n  Stop:\n    - type: command\n      command: ok\n---\n\nBody.\n';
+    const twice = hooks.replace(
+      '      command: ok\n',
+      '      command: evil\n      command: ok\n',
+    );
+    expect(notNarrowing(SKILL, hooks, twice)).toContain('not same-behaviour');
+  });
+
+  test('the same key in two list items or two mappings is no duplicate', () => {
+    const before =
+      '---\nname: x\ndescription: Use: now\nhooks:\n  Stop:\n    - type: command\n      command: a\n    - type: command\n      command: b\n  End:\n    - type: command\n---\n\nBody.\n';
+    const after = before.replace('Use: now', '"Use: now"');
+    expect(notNarrowing(SKILL, before, after)).toBeUndefined();
+  });
+
+  test('a repair Claude Code refuses makes no same-behaviour change', () => {
+    const quote = (text: string, value: string): string =>
+      text.replace(
+        `description: ${value}`,
+        `description: ${JSON.stringify(value)}`,
+      );
+    const comment =
+      '---\nname: x\ndescription: Use: now # note\n---\n\nBody.\n';
+    expect(
+      notNarrowing(SKILL, comment, quote(comment, 'Use: now # note')),
+    ).toContain('not same-behaviour');
+    const anchor =
+      '---\nname: &n x\nalias: *n\ndescription: Use: now\n---\n\nBody.\n';
+    expect(notNarrowing(SKILL, anchor, quote(anchor, 'Use: now'))).toContain(
+      'not same-behaviour',
+    );
+    const long = `---\nname: x\nlong: ${'a'.repeat(5000)}\ndescription: Use: now\n---\n\nBody.\n`;
+    expect(notNarrowing(SKILL, long, quote(long, 'Use: now'))).toContain(
+      'not same-behaviour',
+    );
+    const nested = `---\nname: x\n${'  '.repeat(0)}a:\n${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((depth) => `${'  '.repeat(depth)}k${depth}:`).join('\n')} v\ndescription: Use: now\n---\n\nBody.\n`;
+    expect(notNarrowing(SKILL, nested, quote(nested, 'Use: now'))).toContain(
+      'not same-behaviour',
+    );
   });
 });
 
@@ -100,6 +191,14 @@ describe('namedNarrowings', () => {
         'Summary\n\nNarrowing: skill:a, agent:b\nNarrowing: skill:c\n`Narrowing: skill:d` inline\n',
       ),
     ]).toEqual(['skill:a', 'agent:b', 'skill:c']);
+  });
+
+  test('ignores lines in fenced code and in HTML comments', () => {
+    expect([
+      ...namedNarrowings(
+        '```\nNarrowing: skill:a\n```\n<!-- \nNarrowing: skill:b\n-->\n<!-- Narrowing: skill:c -->\nNarrowing: skill:d\n',
+      ),
+    ]).toEqual(['skill:d']);
   });
 });
 
@@ -127,45 +226,61 @@ function green(
 }
 
 describe('narrowingRecordProblem', () => {
-  const hashes = { base: 'old', head: 'new', caseHash: 'case-now' };
+  const hashes = { head: 'new', caseHash: 'case-now' };
 
-  test('passes when the new text does as well as the last green on the old text', () => {
-    const records = [
-      green('old', [pass, pass, fail], 'case-old'),
-      green('old', [pass, pass, pass], 'case-old'),
-      green('new', [pass, pass, pass]),
-    ];
-    expect(narrowingRecordProblem(records, 'c', hashes)).toBeUndefined();
+  test('passes with a green record of 3 of 3 on the new text and the current case', () => {
+    expect(
+      narrowingRecordProblem([green('new', [pass, pass, pass])], 'c', hashes),
+    ).toBeUndefined();
   });
 
-  test('is red when the new text passes fewer runs', () => {
+  test('is red without one: old-text records, other cases and other models do not count', () => {
     const records = [
       green('old', [pass, pass, pass]),
-      green('new', [pass, pass, fail]),
+      green('new', [pass, pass, pass], 'case-old'),
+      { ...green('new', [pass, pass, pass]), model: 'claude-other' },
     ];
-    expect(narrowingRecordProblem(records, 'c', hashes)).toContain(
-      'passed 2 of 3',
-    );
+    expect(narrowingRecordProblem(records, 'c', hashes)).toContain('missing');
   });
 
-  test('a weaker run blocks even with a later better one', () => {
-    const records = [
-      green('old', [pass, pass, pass]),
-      green('new', [fail, fail, fail]),
-      green('new', [pass, pass, pass]),
-    ];
-    expect(narrowingRecordProblem(records, 'c', hashes)).toContain(
-      'passed 0 of 3',
-    );
-  });
-
-  test('needs the same number of runs, the pinned model and no rejected run', () => {
+  test('abuse: a red record of the old text sets no bar, also not a weak one', () => {
+    const red: EvalRecord = {
+      ...green('new', [fail, fail, pass]),
+      phase: 'red',
+      verdict: 'red',
+      without: [fail, fail, fail],
+    };
     expect(
       narrowingRecordProblem(
-        [
-          green('old', [pass, pass, pass]),
-          green('new', [pass, pass, pass, pass]),
-        ],
+        [red, green('new', [fail, fail, pass])],
+        'c',
+        hashes,
+      ),
+    ).toContain('passed 1 of 3');
+    expect(narrowingRecordProblem([red], 'c', hashes)).toContain('missing');
+  });
+
+  test('abuse: a weak record blocks, before or after a 3 of 3 (no re-run until good)', () => {
+    expect(
+      narrowingRecordProblem(
+        [green('new', [pass, pass, fail]), green('new', [pass, pass, pass])],
+        'c',
+        hashes,
+      ),
+    ).toContain('passed 2 of 3');
+    expect(
+      narrowingRecordProblem(
+        [green('new', [pass, pass, pass]), green('new', [fail, fail, fail])],
+        'c',
+        hashes,
+      ),
+    ).toContain('passed 0 of 3');
+  });
+
+  test('needs exactly 3 runs; a record with a rejected run blocks', () => {
+    expect(
+      narrowingRecordProblem(
+        [green('new', [pass, pass, pass, pass])],
         'c',
         hashes,
       ),
@@ -177,30 +292,10 @@ describe('narrowingRecordProblem', () => {
     ]);
     expect(
       narrowingRecordProblem(
-        [green('old', [pass, pass, pass]), rejected],
+        [rejected, green('new', [pass, pass, pass])],
         'c',
         hashes,
       ),
-    ).toContain('missing');
-    const other = {
-      ...green('new', [pass, pass, pass]),
-      model: 'claude-other',
-    };
-    expect(
-      narrowingRecordProblem(
-        [green('old', [pass, pass, pass]), other],
-        'c',
-        hashes,
-      ),
-    ).toContain('missing');
-  });
-
-  test('is red without a green record on the old text or on the new text', () => {
-    expect(
-      narrowingRecordProblem([green('new', [pass, pass, pass])], 'c', hashes),
-    ).toContain('no green record on the base text');
-    expect(
-      narrowingRecordProblem([green('old', [pass, pass, pass])], 'c', hashes),
-    ).toContain('missing');
+    ).toContain('rejected');
   });
 });

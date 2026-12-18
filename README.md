@@ -42,6 +42,26 @@ GitHub offers none.
 The plugin needs [Bun](https://bun.sh) on the `PATH`: its CLI and its one hook (the report cap of
 the agents `implementer`, `test-implementer` and `reviewer`) run with it.
 
+## The startup plugin
+
+The same marketplace carries a second plugin, `loopfactory-startup`, for running the company
+around the code: `experiment`, `offer`, `positioning`, `weekly-review`, `growth`,
+`support-reply`, and the read-only `analyst` agent that keeps business data out of coding
+sessions. It is opt-in; the harness never turns it on. In a repo where you want it:
+
+```
+/plugin install loopfactory-startup@loopfactory
+```
+
+or enable it for everyone in the repo's `.claude/settings.json`:
+
+```json
+{ "enabledPlugins": { "loopfactory-startup@loopfactory": true } }
+```
+
+Every skill is guidance in the flow, never a gate. What it will not do is in
+[ADR 0011](docs/decisions/0011-opt-in-startup-plugin.md).
+
 To try the plugin from a local clone while it is built:
 
 ```

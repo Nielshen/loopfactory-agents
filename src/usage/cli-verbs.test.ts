@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { VERBS, cliVerbs } from './cli-verbs.ts';
+import { CLI_SCRIPT, VERBS, cliVerbs } from './cli-verbs.ts';
 
 describe('cliVerbs', () => {
   test('finds the verbs of every form', () => {
@@ -49,6 +49,18 @@ describe('cliVerbs', () => {
     expect(cliVerbs('bun run check', scripts)).toEqual(['check']);
     expect(cliVerbs('bun run lint', scripts)).toEqual([]);
     expect(cliVerbs('bun run check')).toEqual([]);
+  });
+
+  test('reads the verb after a script that runs the bare CLI', () => {
+    const scripts = new Map([['loopfactory', CLI_SCRIPT]]);
+    expect(cliVerbs('bun run loopfactory release verify', scripts)).toEqual([
+      'release',
+    ]);
+    expect(cliVerbs('bun run --silent loopfactory handoff', scripts)).toEqual([
+      'handoff',
+    ]);
+    expect(cliVerbs('bun run loopfactory --help', scripts)).toEqual([]);
+    expect(cliVerbs('bun run loopfactory', scripts)).toEqual([]);
   });
 
   test('skips heredoc bodies and quoted strings', () => {
