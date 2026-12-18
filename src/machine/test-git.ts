@@ -1,11 +1,13 @@
 /**
- * Git without automatic maintenance, for the repos tests make. A newer git
- * (2.54 and 2.56 do, 2.46 does not) has `git commit`, `merge` and `fetch`
- * start `git maintenance run --auto --detach`: it takes
+ * Git without automatic maintenance, for the repos tests make. `git
+ * commit`, `merge` and `fetch` run `git maintenance run --auto` (git 2.29
+ * on); a newer git detaches it (2.54 and 2.56 do, 2.46 does not): it takes
  * `.git/objects/maintenance.lock`, detaches, and deletes the lock after the
- * command returned, while the test may already be removing the repo
- * (`./test-temp.ts`). The `bun test` preload sets this on `process.env`; a
- * test helper that builds an env of its own passes it through here.
+ * command returned, while the test may already be removing the repo. The
+ * `bun test` preload sets this on `process.env`, and the fixture helpers
+ * that build an env of their own pass it through here; an env built from
+ * scratch elsewhere goes without it. Removal itself copes either way
+ * (`removeTree` in `./test-temp.ts`); this only spares the race.
  */
 const SETTINGS: readonly (readonly [string, string])[] = [
   ['maintenance.auto', 'false'],

@@ -52,7 +52,16 @@ test('a commit in a test starts no git maintenance, which would outlive it', asy
   ): Promise<string> => {
     const trace = join(traces, name);
     const result = await exec(
-      ['git', 'commit', '--quiet', '--allow-empty', '-m', name],
+      [
+        'git',
+        '-c',
+        'core.hooksPath=/dev/null',
+        'commit',
+        '--quiet',
+        '--allow-empty',
+        '-m',
+        name,
+      ],
       { cwd: repo.root, env: { ...env, GIT_TRACE: trace } },
     );
     expect(result.code).toBe(0);
@@ -70,7 +79,13 @@ test('a commit in a test starts no git maintenance, which would outlive it', asy
   // The control: without the settings, git starts it (git 2.29 and later).
   expect(await commit('bare', bare)).toContain('maintenance run --auto');
   expect(await commit('fixture', repo.env)).not.toContain('maintenance run');
-  expect(
-    await commit('inherited', { ...process.env, ...identity }),
-  ).not.toContain('maintenance run');
+  // process.env carries the preload's settings; the rest keeps it hermetic.
+  const inherited = {
+    ...process.env,
+    ...identity,
+    HOME: repo.root,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
+  expect(await commit('inherited', inherited)).not.toContain('maintenance run');
 });

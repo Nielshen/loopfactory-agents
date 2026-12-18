@@ -38,8 +38,9 @@ const RUN_ROOT_PREFIX = testPrefix('run-');
 export const OWNER_FILE = '.owner-pid';
 /** A run root whose owner is gone is removed once its marker is this old. */
 const STALE_MS = 3_600_000;
-/** Walks of a tree `removeTree` tries before it gives up. */
+/** Walks of a tree `removeTree` tries before it gives up, and the pause between. */
 const REMOVE_ATTEMPTS = 5;
+const REMOVE_PAUSE_MS = 20;
 
 const madeInTest: string[] = [];
 const madeInRun: string[] = [];
@@ -88,6 +89,7 @@ async function removeAll(paths: string[]): Promise<void> {
  */
 export async function removeTree(path: string): Promise<void> {
   for (let attempt = 1; attempt <= REMOVE_ATTEMPTS; attempt++) {
+    if (attempt > 1) await Bun.sleep(REMOVE_PAUSE_MS);
     await rm(path, { recursive: true, force: true });
     if (!existsSync(path)) return;
   }
@@ -154,6 +156,7 @@ function isAlive(pid: number): boolean {
 /** `removeTree` for a synchronous caller. */
 export function removeTreeSync(path: string): void {
   for (let attempt = 1; attempt <= REMOVE_ATTEMPTS; attempt++) {
+    if (attempt > 1) Bun.sleepSync(REMOVE_PAUSE_MS);
     rmSync(path, { recursive: true, force: true });
     if (!existsSync(path)) return;
   }
