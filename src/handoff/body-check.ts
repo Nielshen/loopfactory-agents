@@ -70,7 +70,12 @@ const LESSON_FILL =
 const INTERFACE =
   /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?interface(?:\*\*|__)?[ \t]*:(?:\*\*|__)?(.*)$/i;
 const INTERFACE_FILL =
-  'for example "Interface: adds GET /api/v1/alerts; no route removed"';
+  'write "Interface: <what was added, changed or removed, and who must follow>" with your own words in place of the angle brackets';
+/** An `Interface:` value that denies a change the snapshot shows. */
+const NO_CHANGE =
+  /^(?:none|unchanged|no(?:thing)?(?:[ \t]+\w+)?[ \t]+changes?d?)\.?$/i;
+/** A template slot left in: `<what changed>` or `[what changed]`, with a space inside. */
+const SLOT = /<[a-z][a-z ,]* [a-z ,]*>|\[[a-z][a-z ,]* [a-z ,]*\]/i;
 const FRICTION_FILL =
   'a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link';
 
@@ -284,15 +289,15 @@ export function interfaceProblems(
     return [
       `the interface snapshot ${snapshots} changed: add an "Interface:" line to the body that says what changed and who must follow (${INTERFACE_FILL})`,
     ];
-  const said = values.find((value) => /^none\.?$/i.test(value));
+  const said = values.find((value) => NO_CHANGE.test(value));
   if (said !== undefined)
     return [
       `the body says "Interface: ${said}", but the interface snapshot ${snapshots} changed: say what changed (${INTERFACE_FILL})`,
     ];
-  return values.some((value) => isReason(value))
+  return values.some((value) => isReason(value) && !SLOT.test(value))
     ? []
     : [
-        `the "Interface:" line "${values[0] ?? ''}" does not say what changed in ${snapshots}: give it in at least ${MIN_REASON_WORDS} words (${INTERFACE_FILL})`,
+        `the "Interface:" line "${values[0] ?? ''}" does not say what changed in ${snapshots}: give it in at least ${MIN_REASON_WORDS} words of your own (${INTERFACE_FILL})`,
       ];
 }
 

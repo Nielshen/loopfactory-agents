@@ -20,7 +20,11 @@
  *   `'always'` on every run; the default `'never'` does not run it, so
  *   `check` stays fast and offline. The run is red when the command fails
  *   or rewrites a file under `path`; the rewritten files are left in place
- *   to commit.
+ *   to commit. Recommended: `'changed'` wherever CI has the generator's
+ *   toolchain. Without a run, any change to a source excuses every change
+ *   under the tree, so a source edit followed by a hand edit of the output
+ *   passes; the run costs the generator's time, on those pull requests
+ *   only.
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';

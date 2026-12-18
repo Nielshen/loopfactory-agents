@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { interfaceLinesOf, interfaceProblems } from '../handoff/body-check.ts';
 import { fixtureRepo, removeFixtures } from '../quality/test-repo.ts';
 import type { FixtureRepo } from '../quality/test-repo.ts';
-import { checkInterfaces, parseSnapshot, versionLine } from './interfaces.ts';
+import { prBody as stackBody } from '../stack.ts';
+import { checkInterfaces } from './interfaces.ts';
 import type { InterfaceSnapshot } from './interfaces.ts';
 
 afterAll(removeFixtures);
@@ -98,7 +99,10 @@ describe('interfaces', () => {
     });
     const { messages, notices } = await run(made, `${LINE}\n${BODY}`);
     expect(messages).toEqual([]);
-    expect(notices).toEqual([`interface changed: ${ROUTES} (routes)`]);
+    expect(notices).toEqual([
+      `interface changed: ${ROUTES} (routes)`,
+      `${ROUTES}: adds GET /api/v1/deployments; GET /api/v1/deployments role admin`,
+    ]);
   });
 
   test('an added route fails without the Interface line', async () => {
@@ -122,7 +126,7 @@ describe('interfaces', () => {
       `Interface: removes the health route for good\n${BODY}`,
     );
     expect(messages).toEqual([
-      'removed within version 1: GET /api/v1/health. Keep them, or move to a new version',
+      'removed within version 1: GET /api/v1/health. Keep them; a breaking change moves to a new version, with an Interface: line that says "breaking" and names it',
     ]);
   });
 
@@ -137,19 +141,99 @@ describe('interfaces', () => {
     });
     const { messages } = await run(made, `${LINE}${BODY}`);
     expect(messages).toEqual([
-      'removed within version 1: GET /api/v1/alerts role member. Keep them, or move to a new version',
-      'type changed within version 1: GET /api/v1/alerts: {"request":"AlertsQuery","response":"AlertPage"} → {"request":"AlertsQuery","response":"AlertList"}. Add a new entry instead, or move to a new version',
+      containing(
+        'removed within version 1: GET /api/v1/alerts role member. Keep them;',
+      ),
+      containing(
+        'type changed within version 1: GET /api/v1/alerts: {"request":"AlertsQuery","response":"AlertPage"} → {"request":"AlertsQuery","response":"AlertList"}. Add a new entry instead.',
+      ),
     ]);
   });
 
-  test('a new major version may remove; the change is still listed', async () => {
+  test('a new major version may remove only when the Interface line says breaking and names it', async () => {
     const made = await repo();
     await made.commit('v2', { [ROUTES]: routes('2', ALERTS) });
-    const { messages, notices } = await run(made, `${LINE}${BODY}`);
-    expect(messages).toEqual([]);
-    expect(notices).toEqual([
+    const quiet = await run(made, `${LINE}${BODY}`);
+    expect(quiet.messages).toEqual([
+      'moves to version 2 and removes or changes GET /api/v1/health: say so on the Interface: line with the word "breaking" and the version 2',
+    ]);
+    expect(quiet.notices).toEqual([
       `interface changed: ${ROUTES} (routes)`,
-      `${ROUTES}: version 1 → 2, removals allowed`,
+      `${ROUTES}: version 1 → 2`,
+      `${ROUTES}: breaking in 2: GET /api/v1/health`,
+    ]);
+    const said = await run(
+      made,
+      `Interface: breaking, v2 drops the health route; clients poll /alerts\n${BODY}`,
+    );
+    expect(said.messages).toEqual([]);
+  });
+
+  test('a move back to a lower version, or a version added or dropped, fails', async () => {
+    const made = await fixtureRepo('interfaces-', {
+      [ROUTES]: routes('2', ALERTS, HEALTH),
+      'bare.json': `${JSON.stringify({ routes: [ALERTS] })}\n`,
+    });
+    await made.git('switch', '--quiet', '-c', 'feat/x');
+    await made.commit('versions', {
+      [ROUTES]: routes('1', ALERTS, HEALTH, DEPLOYS),
+      'bare.json': routes('1', ALERTS),
+    });
+    const { messages } = await run(made, `${LINE}${BODY}`, [
+      SNAPSHOT,
+      { snapshot: 'bare.json', kind: 'routes' },
+    ]);
+    expect(messages).toEqual([
+      'moves back from version 2 to 1: a version only goes up',
+      containing('adds the version 1 to a snapshot that had none'),
+    ]);
+  });
+
+  test('leading zeros do not move the version', async () => {
+    const made = await repo();
+    await made.commit('zero', { [ROUTES]: routes('01', ALERTS) });
+    const { messages } = await run(made, `${LINE}${BODY}`);
+    expect(messages).toEqual([
+      containing('removed within version 01: GET /api/v1/health.'),
+    ]);
+  });
+
+  test('a WASI patch bump passes with the Interface line; a move to another line is a removal', async () => {
+    const wit = (http: string): string =>
+      `package root:component;\n\nworld root {\n  import wasi:http/types@${http};\n  export wasi:http/handler@0.3.2;\n}\n`;
+    const file = 'test/component.wit.snapshot';
+    const snapshot: InterfaceSnapshot = { snapshot: file, kind: 'wit' };
+    const made = await fixtureRepo('interfaces-', { [file]: wit('0.3.2') });
+    await made.git('switch', '--quiet', '-c', 'feat/x');
+    await made.commit('patch', { [file]: wit('0.3.3') });
+    const body = `Interface: wasi:http/types moves to 0.3.3, a patch\n${BODY}`;
+    expect(await run(made, body, [snapshot])).toEqual({
+      messages: [],
+      notices: [`interface changed: ${file} (wit)`],
+    });
+    expect((await run(made, BODY, [snapshot])).messages).toEqual([
+      containing('add an "Interface:" line'),
+    ]);
+    await made.commit('line', { [file]: wit('0.4.0') });
+    expect((await run(made, body, [snapshot])).messages).toEqual([
+      containing('removed within version (none): import wasi:http/types@0.3.'),
+    ]);
+  });
+
+  test('a field added to a spelled-out response passes; a removed one fails', async () => {
+    const shaped = (fields: Record<string, string>): string =>
+      routes('1', { ...HEALTH, response: fields });
+    const made = await fixtureRepo('interfaces-', {
+      [ROUTES]: shaped({ status: 'string' }),
+    });
+    await made.git('switch', '--quiet', '-c', 'feat/x');
+    await made.commit('add', {
+      [ROUTES]: shaped({ status: 'string', build: 'string' }),
+    });
+    expect((await run(made, `${LINE}${BODY}`)).messages).toEqual([]);
+    await made.commit('remove', { [ROUTES]: shaped({ build: 'string' }) });
+    expect((await run(made, `${LINE}${BODY}`)).messages).toEqual([
+      containing('removed within version 1: GET /api/v1/health response.'),
     ]);
   });
 
@@ -202,90 +286,6 @@ describe('interfaces', () => {
   });
 });
 
-describe('parseSnapshot', () => {
-  test('wit: each import and export is an entry; a new interface version is a removal', () => {
-    const wit = (http: string): string =>
-      `package root:component;\n\nworld root {\n  import wasi:clocks/monotonic-clock@0.3.2;\n  import wasi:http/types@${http};\n  export wasi:http/handler@0.3.2;\n}\n`;
-    const before = parseSnapshot('wit', wit('0.3.2'));
-    expect([...before.entries.keys()]).toEqual([
-      'import wasi:clocks/monotonic-clock@0.3.2',
-      'import wasi:http/types@0.3.2',
-      'export wasi:http/handler@0.3.2',
-    ]);
-    expect(before.version).toBeUndefined();
-    const after = parseSnapshot('wit', wit('0.3.3'));
-    expect(after.entries.has('import wasi:http/types@0.3.2')).toBe(false);
-    expect(
-      parseSnapshot(
-        'wit',
-        'package a:b@1.2.0;\nworld w { export run: func() -> u32; }\n',
-      ),
-    ).toEqual({ version: '1.2.0', entries: new Map() });
-    expect(
-      parseSnapshot('wit', 'package a:b@1.2.0;\nexport run: func() -> u32;\n')
-        .entries,
-    ).toEqual(new Map([['export run', 'func() -> u32']]));
-  });
-
-  test('ops: ops by id without status and prose, error codes and capabilities', () => {
-    const surface = parseSnapshot(
-      'ops',
-      JSON.stringify({
-        protocol: 'v1',
-        capabilities: ['identity'],
-        errors: [{ code: 'forbidden', httpStatus: 403 }],
-        ops: [
-          {
-            id: 'identity.session.get',
-            status: 'stable',
-            session: true,
-            request: 'SessionRequest',
-            value: 'Session',
-            summary: 'The current session.',
-          },
-        ],
-      }),
-    );
-    expect(surface).toEqual({
-      version: 'v1',
-      entries: new Map([
-        [
-          'op identity.session.get',
-          '{"request":"SessionRequest","session":true,"value":"Session"}',
-        ],
-        ['error forbidden', '{"httpStatus":403}'],
-        ['capability identity', 'provided'],
-      ]),
-    });
-  });
-
-  test('exports: names with their types; a bad shape throws', () => {
-    expect(
-      parseSnapshot(
-        'exports',
-        JSON.stringify({ version: '0.4.1', exports: { Button: 'Component' } }),
-      ),
-    ).toEqual({
-      version: '0.4.1',
-      entries: new Map([['export Button', '"Component"']]),
-    });
-    expect(() => parseSnapshot('exports', '{"Button":"x"}')).toThrow('exports');
-    expect(() => parseSnapshot('routes', '[{"path":"/x"}]')).toThrow('method');
-    expect(() => parseSnapshot('ops', '{}')).toThrow('ops');
-  });
-});
-
-describe('versionLine', () => {
-  test('the major, the minor below 1, or the text', () => {
-    expect(versionLine('v1')).toBe('1');
-    expect(versionLine('1.4.0')).toBe('1');
-    expect(versionLine('0.3.2')).toBe('0.3');
-    expect(versionLine('0.4.0')).toBe('0.4');
-    expect(versionLine('beta')).toBe('beta');
-    expect(versionLine(undefined)).toBeUndefined();
-  });
-});
-
 describe('the Interface line', () => {
   test('is read in any case, as a list item or bold, outside code and comments', () => {
     expect(
@@ -312,6 +312,61 @@ describe('the Interface line', () => {
     ]);
     expect(interfaceProblems('Interface: routes', ['r'])).toEqual([
       containing('at least 3 words'),
+    ]);
+  });
+
+  test('refuses a denial, a template slot and the example as written', () => {
+    for (const value of [
+      'none',
+      'no interface change',
+      'No changes.',
+      'nothing changed',
+      'unchanged',
+    ])
+      expect(interfaceProblems(`Interface: ${value}`, ['r'])).toEqual([
+        containing(`the body says "Interface: ${value}"`),
+      ]);
+    for (const value of [
+      '<what was added, changed or removed, and who must follow>',
+      '[what changed and who]',
+    ])
+      expect(interfaceProblems(`Interface: ${value}`, ['r'])).toEqual([
+        containing('words of your own'),
+      ]);
+    expect(
+      interfaceProblems(
+        'Interface: no breaking change; adds GET /api/v1/alerts with Page<Alert>',
+        ['r'],
+      ),
+    ).toEqual([]);
+  });
+
+  test('the planned interface a stacked draft names is no Interface line', () => {
+    const body = stackBody(
+      'keys',
+      'docs/specs/keys.plan.yaml',
+      {
+        id: 'T3',
+        goal: 'Keys rotate',
+        interface: 'rotate(keys: Key[]): Key[]',
+        files: ['src/a.ts'],
+        dependsOn: [],
+        covers: [],
+      },
+      {
+        id: 'T3',
+        branch: 'feat/keys-t3',
+        base: 'main',
+        stacked: false,
+        worktree: '/w',
+        pr: undefined,
+      },
+      undefined,
+    );
+    expect(body).toContain('**Planned interface:**');
+    expect(interfaceLinesOf(body)).toEqual([]);
+    expect(interfaceProblems(body, ['r'])).toEqual([
+      containing('add an "Interface:" line'),
     ]);
   });
 });

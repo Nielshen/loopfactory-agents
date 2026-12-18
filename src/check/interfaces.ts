@@ -1,43 +1,38 @@
 /**
  * The `interfaces` rule, modelled on `frozen`: an interface does not change
  * by accident. `interfaces` in `harness.config.ts` lists snapshot files,
- * each `{ snapshot, kind }`:
+ * each `{ snapshot, kind }` with a kind of `INTERFACE_KINDS`; what each
+ * kind's entries and version are is in `./interface-surface.ts`.
  *
- * - `routes`: JSON, `{ version?, routes: [{ method, path, request?,
- *   response?, roles?, … }] }` or the bare list. A route is keyed by method
- *   and path; its fields other than the roles and the prose (`summary`,
- *   `description`, `doc`) are its type; each role is an entry of its own.
- * - `ops`: JSON, `{ protocol? | version?, ops: [{ id, … }], errors?: [{
- *   code, … }], capabilities?: [name] }` (`ops.v1.json`). An op is keyed by
- *   `id`, its fields other than the prose and `status` are its type; error
- *   codes and capabilities are entries too.
- * - `wit`: the WIT world text (`component.wit.snapshot`). Each `import` and
- *   `export` line is an entry; `package x:y@1.2.0;` gives the version. An
- *   interface at a new version is a removal and an addition.
- * - `exports`: JSON, `{ version?, exports: { name: signature } }`: a
- *   package's exports and their types.
+ * - A snapshot that differs from the base is listed as "interface
+ *   changed", with the entries it adds, and the pull request body needs an
+ *   `Interface:` line saying what changed (`interfaceProblems`).
+ * - Within one version line (the same major; `0.x` counts its minor), a
+ *   removed entry or a changed type is red; an added entry passes.
+ * - A move to a new version line may remove and change, but only in the
+ *   open: the `Interface:` line must say "breaking" and name the new
+ *   version, and the notice lists what broke. A move back to a lower
+ *   version, and adding a version to a snapshot that had none or dropping
+ *   one, are red.
+ * - A missing or unreadable snapshot is red.
  *
- * A snapshot that differs from the base is listed as "interface changed",
- * and the pull request body needs an `Interface:` line saying what changed
- * (`interfaceProblems`). Within one version (the same major; `0.x` counts
- * its minor), a removed entry or a changed type is red and an added entry
- * passes; a new version may remove. A missing or unreadable snapshot is
- * red. Pure code: git and the files, and the body only when a snapshot
- * changed (from `LOOPFACTORY_PR_BODY_FILE`, the CI event or `gh`).
+ * Pure code: git and the files, and the body only when a snapshot changed
+ * (from `LOOPFACTORY_PR_BODY_FILE`, the CI event or `gh`).
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { interfaceProblems } from '../handoff/body-check.ts';
+import { interfaceLinesOf, interfaceProblems } from '../handoff/body-check.ts';
+import { parseSnapshot, versionLine } from './interface-surface.ts';
+import type { InterfaceKind, Surface } from './interface-surface.ts';
 import { prBody } from './pr-body.ts';
-import { baseCommit, exec, isRecord, passed } from './shared.ts';
+import { baseCommit, exec, passed } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'interfaces';
-export const INTERFACE_KINDS = ['routes', 'wit', 'ops', 'exports'] as const;
-/** Fields that document an entry and are not part of its type. */
-const PROSE = new Set(['summary', 'description', 'doc', 'docs', 'title']);
 /** Entries a finding names before it says how many more there are. */
 const NAMED = 8;
+const KEEP =
+  'Keep them; a breaking change moves to a new version, with an Interface: line that says "breaking" and names it';
 
 export async function checkInterfaces(
   root: string,
@@ -52,20 +47,25 @@ export async function checkInterfaces(
       : [];
   const findings: Finding[] = [];
   const changed: string[] = [];
+  const breaking: Breaking[] = [];
   for (const entry of snapshots) {
     const result = await compareSnapshot(root, entry, base);
     findings.push(...result.findings);
     notices.push(...result.notices);
     if (result.changed) changed.push(entry.snapshot);
+    if (result.breaking !== undefined) breaking.push(result.breaking);
   }
   if (changed.length === 0) return { rule: RULE, findings, notices };
   const body = await prBody(root, env);
-  if (body === undefined)
+  if (body === undefined) {
     notices.push('no pull request body: the Interface: line is not checked');
-  else
-    findings.push(
-      ...interfaceProblems(body.body, changed).map((message) => ({ message })),
-    );
+    return { rule: RULE, findings, notices };
+  }
+  const lines = interfaceLinesOf(body.body);
+  findings.push(
+    ...interfaceProblems(body.body, changed).map((message) => ({ message })),
+    ...breaking.flatMap((move) => breakingProblem(lines, move)),
+  );
   return { rule: RULE, findings, notices };
 }
 
@@ -104,10 +104,40 @@ async function compareSnapshot(
     notices.push(`${file} could not be read at the base: not compared`);
     return { changed: true, notices, findings: [] };
   }
+  return { changed: true, ...judge(entry, old.surface, after.surface) };
+}
+
+/** What moved between two surfaces of a changed snapshot. */
+function judge(
+  { snapshot: file, kind }: InterfaceSnapshot,
+  before: Surface,
+  after: Surface,
+): Omit<Compared, 'changed'> {
+  const { removed, changed, added } = difference(before, after);
+  const notices = [
+    `interface changed: ${file} (${kind})`,
+    ...(added.length === 0 ? [] : [`${file}: adds ${named(added)}`]),
+  ];
+  const from = versionLine(before.version);
+  const to = versionLine(after.version);
+  if (from === to)
+    return {
+      notices,
+      findings: sameVersion(file, after.version, removed, changed),
+    };
+  notices.push(
+    `${file}: version ${shown(before.version)} → ${shown(after.version)}`,
+  );
+  const moved = versionMoveProblem(before.version, after.version);
+  const findings = moved === undefined ? [] : [{ file, message: moved }];
+  const broken = [...removed, ...changed];
+  if (broken.length === 0 || after.version === undefined)
+    return { notices, findings };
+  notices.push(`${file}: breaking in ${after.version}: ${named(broken)}`);
   return {
-    changed: true,
-    notices: [...notices, ...versionNotice(file, old.surface, after.surface)],
-    findings: breaks(file, old.surface, after.surface),
+    notices,
+    findings,
+    breaking: { file, version: after.version, keys: broken },
   };
 }
 
@@ -139,26 +169,11 @@ function parsed(
   }
 }
 
-function versionNotice(
-  file: string,
+/** The keys removed, the types changed and the keys added. */
+function difference(
   before: Surface,
   after: Surface,
-): string[] {
-  const from = versionLine(before.version);
-  const to = versionLine(after.version);
-  return from === to
-    ? []
-    : [
-        `${file}: version ${before.version ?? '(none)'} → ${after.version ?? '(none)'}, removals allowed`,
-      ];
-}
-
-/**
- * The removals and type changes between two surfaces of the same version;
- * none when the version moved.
- */
-function breaks(file: string, before: Surface, after: Surface): Finding[] {
-  if (versionLine(before.version) !== versionLine(after.version)) return [];
+): { removed: string[]; changed: string[]; added: string[] } {
   const removed: string[] = [];
   const changed: string[] = [];
   for (const [key, type] of before.entries) {
@@ -166,155 +181,91 @@ function breaks(file: string, before: Surface, after: Surface): Finding[] {
     if (now === undefined) removed.push(key);
     else if (now !== type) changed.push(`${key}: ${type} → ${now}`);
   }
-  const within = `within version ${after.version ?? '(none)'}`;
+  const added = [...after.entries.keys()].filter(
+    (key) => !before.entries.has(key),
+  );
+  return { removed, changed, added };
+}
+
+function sameVersion(
+  file: string,
+  version: string | undefined,
+  removed: readonly string[],
+  changed: readonly string[],
+): Finding[] {
+  const within = `within version ${shown(version)}`;
   return [
     ...(removed.length === 0
       ? []
-      : [
-          {
-            file,
-            message: `removed ${within}: ${named(removed)}. Keep them, or move to a new version`,
-          },
-        ]),
+      : [{ file, message: `removed ${within}: ${named(removed)}. ${KEEP}` }]),
     ...(changed.length === 0
       ? []
       : [
           {
             file,
-            message: `type changed ${within}: ${named(changed)}. Add a new entry instead, or move to a new version`,
+            message: `type changed ${within}: ${named(changed)}. Add a new entry instead. ${KEEP}`,
           },
         ]),
   ];
 }
 
-/**
- * The version line a version belongs to: its major (`v1`, `1.4.0` → `1`),
- * or for `0.x` its minor (`0.3.2` → `0.3`); other text as it is.
- */
-export function versionLine(version: string | undefined): string | undefined {
-  if (version === undefined) return undefined;
-  const match = /^v?(\d+)(?:\.(\d+))?/.exec(version.trim());
-  if (match === null) return version.trim();
-  const [, major = '', minor = '0'] = match;
-  return major === '0' ? `0.${minor}` : major;
-}
-
-/** The entries of a snapshot by key, each with its type, and its version. */
-export function parseSnapshot(kind: InterfaceKind, text: string): Surface {
-  if (kind === 'wit') return witSurface(text);
-  const json: unknown = JSON.parse(text);
-  if (kind === 'routes') return routesSurface(json);
-  if (kind === 'ops') return opsSurface(json);
-  return exportsSurface(json);
-}
-
-function routesSurface(json: unknown): Surface {
-  const routes = isRecord(json) ? json.routes : json;
-  if (!Array.isArray(routes)) throw new Error('no `routes` list');
-  const entries = new Map<string, string>();
-  for (const route of routes) {
-    if (
-      !isRecord(route) ||
-      typeof route.method !== 'string' ||
-      typeof route.path !== 'string'
-    )
-      throw new Error('a route without a string `method` and `path`');
-    const key = `${route.method.toUpperCase()} ${route.path}`;
-    entries.set(key, typeOf(without(route, ['method', 'path', 'roles'])));
-    for (const role of stringList(route.roles, `${key}: roles`))
-      entries.set(`${key} role ${role}`, 'granted');
-  }
-  return { version: versionOf(json, 'version'), entries };
-}
-
-function opsSurface(json: unknown): Surface {
-  if (!isRecord(json) || !Array.isArray(json.ops))
-    throw new Error('no `ops` list');
-  const entries = new Map<string, string>();
-  for (const op of json.ops) {
-    if (!isRecord(op) || typeof op.id !== 'string')
-      throw new Error('an op without a string `id`');
-    entries.set(`op ${op.id}`, typeOf(without(op, ['id', 'status'])));
-  }
-  for (const error of Array.isArray(json.errors) ? json.errors : []) {
-    if (!isRecord(error) || typeof error.code !== 'string')
-      throw new Error('an error without a string `code`');
-    entries.set(`error ${error.code}`, typeOf(without(error, ['code'])));
-  }
-  for (const name of stringList(json.capabilities, 'capabilities'))
-    entries.set(`capability ${name}`, 'provided');
-  return {
-    version: versionOf(json, 'protocol') ?? versionOf(json, 'version'),
-    entries,
-  };
-}
-
-function exportsSurface(json: unknown): Surface {
-  if (!isRecord(json) || !isRecord(json.exports))
-    throw new Error('no `exports` object');
-  const entries = new Map<string, string>();
-  for (const [name, type] of Object.entries(json.exports))
-    entries.set(`export ${name}`, typeOf(type));
-  return { version: versionOf(json, 'version'), entries };
-}
-
-/** `import`/`export` lines of a WIT world; `name: type` splits at the first `: `. */
-function witSurface(text: string): Surface {
-  const entries = new Map<string, string>();
-  let version: string | undefined;
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\/\/.*$/, '').trim();
-    const pkg = /^package\s+[^@;\s]+@([^;\s]+)\s*;$/.exec(line);
-    if (pkg?.[1] !== undefined) version = pkg[1];
-    const item = /^(import|export)\s+([^;]+?)\s*;$/.exec(line);
-    if (item === null) continue;
-    const [, direction = '', body = ''] = item;
-    const split = body.indexOf(': ');
-    const name = split === -1 ? body : body.slice(0, split);
-    const type = split === -1 ? '' : body.slice(split + 2).trim();
-    entries.set(`${direction} ${name}`, type);
-  }
-  return { version, entries };
-}
-
-function versionOf(json: unknown, key: string): string | undefined {
-  if (!isRecord(json)) return undefined;
-  const value = json[key];
-  return typeof value === 'string' || typeof value === 'number'
-    ? String(value)
+/** Why a version move is refused: a version added or dropped, or a lower one. */
+function versionMoveProblem(
+  before: string | undefined,
+  after: string | undefined,
+): string | undefined {
+  if (before === undefined)
+    return `adds the version ${shown(after)} to a snapshot that had none: a version cannot open a way around the removal check; keep the snapshot unversioned or add the version without changing an entry`;
+  if (after === undefined)
+    return `drops its version ${before}: a snapshot keeps its version`;
+  const from = numbers(versionLine(before));
+  const to = numbers(versionLine(after));
+  if (from === undefined || to === undefined) return undefined;
+  const lower =
+    from[0] === to[0]
+      ? (to[1] ?? 0) < (from[1] ?? 0)
+      : (to[0] ?? 0) < (from[0] ?? 0);
+  return lower
+    ? `moves back from version ${before} to ${after}: a version only goes up`
     : undefined;
 }
 
-function stringList(value: unknown, where: string): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string'))
-    throw new Error(`${where} is not a list of strings`);
-  return value;
+/** `1` → `[1]`, `0.3` → `[0, 3]`; undefined for a version that is not a number. */
+function numbers(line: string | undefined): number[] | undefined {
+  if (line === undefined || !/^\d+(?:\.\d+)?$/.test(line)) return undefined;
+  return line.split('.').map(Number);
 }
 
-function without(
-  record: Readonly<Record<string, unknown>>,
-  keys: readonly string[],
-): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(record).filter(([key]) => !keys.includes(key)),
+/**
+ * A finding unless an `Interface:` line says "breaking" and names the new
+ * version (as written, or as `v<line>`).
+ */
+function breakingProblem(lines: readonly string[], move: Breaking): Finding[] {
+  const names = [move.version.trim(), `v${versionLine(move.version) ?? ''}`];
+  const said = lines.some(
+    (line) =>
+      /\bbreaking\b/i.test(line) &&
+      names.some((name) =>
+        new RegExp(`(?<![\\w.])${escapeRegExp(name)}(?!\\w|\\.\\w)`, 'i').test(
+          line,
+        ),
+      ),
   );
+  if (said) return [];
+  return [
+    {
+      file: move.file,
+      message: `moves to version ${move.version} and removes or changes ${named(move.keys)}: say so on the Interface: line with the word "breaking" and the version ${move.version}`,
+    },
+  ];
 }
 
-/** A value as stable text, its prose fields left out and its keys sorted. */
-function typeOf(value: unknown): string {
-  return JSON.stringify(stable(value));
+function escapeRegExp(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
-function stable(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => stable(item));
-  if (!isRecord(value)) return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .filter((key) => !PROSE.has(key))
-      .toSorted()
-      .map((key) => [key, stable(value[key])]),
-  );
+function shown(version: string | undefined): string {
+  return version ?? '(none)';
 }
 
 function named(items: readonly string[]): string {
@@ -330,16 +281,17 @@ export interface InterfaceSnapshot {
   readonly kind: InterfaceKind;
 }
 
-export type InterfaceKind = (typeof INTERFACE_KINDS)[number];
-
-/** What a snapshot promises: entries by key with their type, and its version. */
-export interface Surface {
-  readonly version: string | undefined;
-  readonly entries: ReadonlyMap<string, string>;
-}
-
 interface Compared {
   readonly changed: boolean;
   readonly findings: Finding[];
   readonly notices: string[];
+  /** Entries removed or changed by a move to a new version. */
+  readonly breaking?: Breaking;
+}
+
+/** A move to a new version that removes or changes entries. */
+interface Breaking {
+  readonly file: string;
+  readonly version: string;
+  readonly keys: readonly string[];
 }

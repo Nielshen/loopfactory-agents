@@ -159,6 +159,14 @@ What the harness needs for it, none of which exists yet:
   `web/src/api/gen/`. `check` runs it and then fails if `git diff --exit-code` on that
   directory is not clean. Commit the generated files: the frontend builds without a Rust
   toolchain, and a reviewer sees an API change as a diff.
+- **Declare the tree in `generated`** of `harness.config.ts`, with `regenerate: 'changed'`:
+  `check` then fails on a file without its `@generated` header and on a change under
+  `web/src/api/gen/` without a change to `crates/api`, and it runs the generating test when
+  either changed. That run is what catches a source change followed by a hand edit of the
+  output. It costs the test's compile and run, on those pull requests only, and the CI job
+  that runs the `rules` part needs the Rust toolchain; without it the run fails as "command
+  failed". Leave `regenerate` at its default `'never'` only where CI has no such toolchain:
+  the header and diff checks still run, in milliseconds.
 - **Version in the path:** `/api/v1`. Within a version only add: a new route, a new optional
   field. Removing or renaming a field, changing a type or adding a variant to an enum that
   clients match on is a new version. Old tabs keep running old JavaScript after a deploy, so
