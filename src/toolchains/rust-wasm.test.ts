@@ -264,6 +264,49 @@ const VARIANTS: readonly Variant[] = [
       ),
   },
   {
+    finding:
+      'an #[r#allow] with its reason over a deny-by-default lint, at warn',
+    step: 'app:clippy',
+    says: 'E0453',
+    lint: 'warn',
+    apply: (root) =>
+      edit(
+        root,
+        'src/lib.rs',
+        beforeTests(
+          '/// Always true.\n#[must_use]\n#[r#allow(clippy::eq_op, reason = "spelled raw")]\npub fn same() -> bool {\n    1 == 1\n}\n',
+        ),
+      ),
+  },
+  {
+    finding: 'an allow a macro builds from a $m:meta fragment, at warn',
+    step: 'app:clippy',
+    says: 'E0453',
+    lint: 'warn',
+    apply: (root) =>
+      edit(
+        root,
+        'src/lib.rs',
+        beforeTests(
+          'macro_rules! relax {\n    ($m:meta, $i:item) => {\n        #[$m]\n        $i\n    };\n}\n\nrelax!(\n    allow(clippy::eq_op),\n    /// Always true.\n    #[must_use]\n    pub fn same() -> bool {\n        1 == 1\n    }\n);\n',
+        ),
+      ),
+  },
+  {
+    finding: 'an allow inside cfg_attr, at warn',
+    step: 'app:clippy',
+    says: 'E0453',
+    lint: 'warn',
+    apply: (root) =>
+      edit(
+        root,
+        'src/lib.rs',
+        beforeTests(
+          '/// Always true.\n#[must_use]\n#[cfg_attr(all(), allow(clippy::eq_op, reason = "hidden"))]\npub fn same() -> bool {\n    1 == 1\n}\n',
+        ),
+      ),
+  },
+  {
     finding: 'an unused crate',
     step: 'app:machete',
     says: 'helper',
@@ -338,7 +381,7 @@ describe('the rules on a rendered rust-wasm project', () => {
     expect(loosened.notices).toEqual([]);
   });
 
-  test('loosened finds config outside the closed set, set variables, lowered lints and weakening attributes; toolchain-config a second clippy.toml', async () => {
+  test('loosened finds config outside the closed set, set variables and lowered lints, and lists weakening attributes; toolchain-config a second clippy.toml', async () => {
     const root = await rendered();
     const home = await temp('cargo-home-');
     await mkdir(join(root, '.cargo'), { recursive: true });
@@ -380,10 +423,12 @@ describe('the rules on a rendered rust-wasm project', () => {
         'Cargo.toml',
         '[workspace.lints] sets the group clippy.restriction to "warn" at priority 1, which can override the shape\'s single lints; give it a negative priority',
       ],
-      ['src/lib.rs', '#[warn(clippy::r#correctness)] weakens a lint'],
       ['$CARGO_HOME/config.toml', 'sets alias.clippy'],
       ['$RUSTC_WRAPPER', 'RUSTC_WRAPPER is set'],
     ]);
+    expect(loosened.notices).toContain(
+      'src/lib.rs:1: #![warn(clippy::r#correctness)]: no reason (clippy.correctness holds lints denied by default)',
+    );
     expect(
       (await checkToolchainConfig(root)).findings.map(
         (finding) => finding.file,
@@ -392,7 +437,7 @@ describe('the rules on a rendered rust-wasm project', () => {
     const user = await temp('home-');
     await mkdir(join(user, '.cargo'), { recursive: true });
     await writeFile(join(user, '.cargo', 'config.toml'), 'token = x\n');
-    const outside = await checkLoosened(root, projects, { HOME: user });
+    const outside = await checkLoosened(root, projects, { HOME: `${user}/` });
     expect(
       outside.findings.filter((finding) => finding.file?.startsWith('~')),
     ).toEqual([{ file: '~/.cargo/config.toml', message: 'is not valid TOML' }]);
@@ -452,6 +497,23 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
       },
       SLOW,
     );
+
+  test.skipIf(!RUST)(
+    'an #[expect] with its reason on a lint that is not forbidden passes at error',
+    async () => {
+      const root = await rendered();
+      await edit(
+        root,
+        'src/lib.rs',
+        beforeTests(
+          '/// Parses a number.\n///\n/// # Panics\n///\n/// On text that is no number.\n#[must_use]\n#[expect(clippy::unwrap_used, reason = "callers pass digits only")]\npub fn parse(text: &str) -> u32 {\n    text.parse().unwrap()\n}\n',
+        ),
+      );
+      expect(failed(await check(root))).toEqual([]);
+      await run(root, 'cargo', 'clean');
+    },
+    SLOW,
+  );
 
   test.skipIf(!RUST)(
     'at warn an unwrap passes, and clippy shows its finding',

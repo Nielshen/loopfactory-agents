@@ -115,12 +115,14 @@ function outsidePath(
   env: Readonly<Record<string, string | undefined>>,
 ): string {
   if (file.startsWith(`${root}/`)) return relative(root, file);
-  for (const [name, dir] of [
+  for (const [name, set] of [
     ['$CARGO_HOME', env.CARGO_HOME],
     ['~', env.HOME],
-  ] as const)
-    if (dir !== undefined && dir !== '' && file.startsWith(`${dir}/`))
+  ] as const) {
+    const dir = (set ?? '').replace(/\/+$/u, '');
+    if (dir !== '' && file.startsWith(`${dir}/`))
       return `${name}/${file.slice(dir.length + 1)}`;
+  }
   return file;
 }
 

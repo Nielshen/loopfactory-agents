@@ -22,8 +22,8 @@
  *   is printed with the change since the last run in this repo.
  */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, relative } from 'node:path';
 import {
   filesKey,
   passedOutput,
@@ -70,14 +70,25 @@ export async function runToolchains(
   request: ToolchainRequest,
 ): Promise<StepResult[]> {
   const found = request.toolchainsOf ?? toolchainsAt;
-  const planned = request.projects.flatMap((project) => {
-    const context = projectContext(project, request);
-    return found(join(root, project.path)).map((toolchain) => ({
-      project,
-      toolchain,
-      context,
-    }));
-  });
+  const planned = (
+    await Promise.all(
+      request.projects.map(async (project) => {
+        const dir = join(root, project.path);
+        return Promise.all(
+          found(dir).map(async (toolchain) => ({
+            project,
+            toolchain,
+            context: await withBuildDir(
+              projectContext(project, request),
+              toolchain,
+              dir,
+              request.env,
+            ),
+          })),
+        );
+      }),
+    )
+  ).flat();
   if (planned.length === 0) return [];
   const gaps = planned.flatMap(({ project, toolchain, context }) => {
     const missing = missingGates(toolchain, context);
@@ -164,6 +175,35 @@ export async function fixToolchains(
           env: { ...request.env, ...step.env },
         });
   }
+}
+
+/** The context with the toolchain's build directory, for a project with artifacts. */
+async function withBuildDir(
+  context: ProjectContext,
+  toolchain: Toolchain,
+  dir: string,
+  env: Record<string, string | undefined>,
+): Promise<ProjectContext> {
+  if (context.artifacts.length === 0 || toolchain.buildDir === undefined)
+    return context;
+  const built = await toolchain.buildDir(dir, env);
+  if (built === undefined) return context;
+  // The toolchain may report a resolved path (macOS: /private/var for /var).
+  const [real, realBuilt] = await Promise.all([
+    realpath(dir),
+    resolvedPath(built),
+  ]);
+  return { ...context, buildDir: relative(real, realBuilt) || '.' };
+}
+
+/** `path` with its nearest existing ancestor resolved (symbolic links); the rest may not exist yet. */
+async function resolvedPath(path: string): Promise<string> {
+  const real = await realpath(path).catch(() => undefined);
+  if (real !== undefined) return real;
+  const parent = dirname(path);
+  return parent === path
+    ? path
+    : join(await resolvedPath(parent), basename(path));
 }
 
 /** The context a project's steps are made for. */

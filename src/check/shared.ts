@@ -82,8 +82,16 @@ export async function exec(
   options: ExecOptions,
 ): Promise<ExecResult> {
   const { timeoutMs, env } = execDefaults(command, options);
-  const signal =
-    timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+  // A timer of our own, cleared when the command ends, so it never fires
+  // later at a process id the system has given to another process.
+  const controller = new AbortController();
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          controller.abort();
+        }, timeoutMs);
+  const signal = timeoutMs === undefined ? undefined : controller.signal;
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), 'loopfactory-exec-'));
@@ -102,17 +110,21 @@ export async function exec(
       stdout: Bun.file(stdoutPath),
       stderr: Bun.file(stderrPath),
     });
-    const done = child.exited.then(async (code) => ({
-      code,
-      stdout: await readOutput(stdoutPath),
-      stderr: await readOutput(stderrPath),
-    }));
+    let exited = false;
+    const done = child.exited.then(async (code) => {
+      exited = true;
+      return {
+        code,
+        stdout: await readOutput(stdoutPath),
+        stderr: await readOutput(stderrPath),
+      };
+    });
     if (signal === undefined) return await done;
     const timedOut = new Promise<ExecResult>((resolve) => {
       signal.addEventListener(
         'abort',
         () => {
-          if (group) killGroup(child.pid);
+          if (group && !exited) killGroup(child.pid);
           resolve({
             code: TIMED_OUT,
             stdout: '',
@@ -130,6 +142,7 @@ export async function exec(
       stderr: error instanceof Error ? error.message : String(error),
     };
   } finally {
+    clearTimeout(timer);
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
   }
 }

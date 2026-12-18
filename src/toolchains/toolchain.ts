@@ -103,6 +103,16 @@ export interface Toolchain {
    * config files outside the repo.
    */
   readonly keyInputs?: KeyInputs;
+  /**
+   * The absolute directory the toolchain builds into for the project in
+   * `dir`, for a project with artifacts: a moved build directory (cargo's
+   * `CARGO_TARGET_DIR`, `build.target-dir`) must not leave the artifact
+   * steps reading a stale file. Undefined when it cannot tell.
+   */
+  readonly buildDir?: (
+    dir: string,
+    env: Readonly<Record<string, string | undefined>>,
+  ) => Promise<string | undefined>;
   /** The tool binaries beside the toolchain itself, each at an exact version. */
   readonly tools: readonly PinnedTool[];
   /** Every step of every gate for one project, in the order they run within a lane. */
@@ -168,6 +178,12 @@ export interface ProjectContext {
   readonly artifacts: readonly ArtifactBudget[];
   /** A diff file of the change, for gates that look only at changed code. */
   readonly diff?: string;
+  /**
+   * Project-relative directory the toolchain builds into, as the toolchain
+   * itself reports it (`buildDir`); left out when it cannot tell. An
+   * artifact path under the default directory is read from here.
+   */
+  readonly buildDir?: string;
 }
 
 export interface ArtifactBudget {

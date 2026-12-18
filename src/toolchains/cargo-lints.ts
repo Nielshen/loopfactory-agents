@@ -167,3 +167,31 @@ export const GROUPS_WITH_DENY: ReadonlySet<string> = new Set([
   'rust.let_underscore',
   'rust.rust_2024_compatibility',
 ]);
+
+/**
+ * The lints the rust-wasm shape denies in `[workspace.lints]`, by rustc's
+ * name, except `unsafe_code`: the wit-bindgen bindings module needs its
+ * `#[expect(unsafe_code, reason = …)]`, which a forbid would refuse. A test
+ * compares this list with the shape's `Cargo.toml`.
+ */
+export const SHAPE_DENIED: readonly string[] = [
+  'unsafe_op_in_unsafe_fn',
+  'clippy::allow_attributes',
+  'clippy::allow_attributes_without_reason',
+];
+
+/**
+ * What clippy runs with `-F` (forbid), at both lint levels: the lints
+ * denied by default and the shape's denied lints. rustc then refuses any
+ * `allow`, `warn` or `expect` of them (E0453), however the attribute is
+ * spelled or built (`r#allow`, a macro, `cfg_attr`, `include!`), and an
+ * `allow` of a group that holds one of them too.
+ */
+export const FORBIDDEN_LINTS: readonly string[] = [
+  ...[...DENY_BY_DEFAULT].map((name) =>
+    name.startsWith('rust.')
+      ? name.slice('rust.'.length)
+      : name.replace('.', '::'),
+  ),
+  ...SHAPE_DENIED,
+];

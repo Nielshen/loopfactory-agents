@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { SHAPES_DIR } from '../harness-facts.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 import { shapeDefinition } from '../shape.ts';
+import { FORBIDDEN_LINTS, SHAPE_DENIED } from './cargo-lints.ts';
 import { RUST_CHANNEL, WASM_TARGET, cargo, cargoSteps } from './cargo.ts';
 import { effectiveLint, missingGates, stepKey } from './toolchain.ts';
 import type { ProjectContext } from './toolchain.ts';
@@ -113,7 +114,69 @@ describe('the cargo toolchain', () => {
       `clippy:${WASM_TARGET}`,
     ]);
     for (const step of clippy)
-      expect(step.command.slice(-3)).toEqual(['--', '-D', 'warnings']);
+      expect(step.command.slice(-2)).toEqual(['-D', 'warnings']);
+  });
+
+  test('at both levels clippy forbids every deny-by-default lint and the lints the shape denies, so the forbid set is in its key', () => {
+    for (const lint of ['error', 'warn'] as const)
+      for (const step of cargoSteps({ ...PROJECT, lint }).filter((entry) =>
+        entry.name.startsWith('clippy'),
+      )) {
+        const args = step.command.slice(step.command.indexOf('--') + 1);
+        const forbidden = args.flatMap((arg, index) =>
+          args[index - 1] === '-F' ? [arg] : [],
+        );
+        expect(forbidden).toEqual([...FORBIDDEN_LINTS]);
+        expect(forbidden).toContain('clippy::eq_op');
+        expect(forbidden).toContain('arithmetic_overflow');
+        expect(forbidden).toContain('clippy::allow_attributes');
+        expect(forbidden).not.toContain('unsafe_code');
+        expect(stepKey(step)).toContain('"clippy::eq_op"');
+      }
+  });
+
+  test("the shape's denied lints are forbidden, all but unsafe_code, which the bindings expect", async () => {
+    const manifest = Bun.TOML.parse(
+      await readFile(join(SHAPE_PROJECT, 'Cargo.toml.tmpl'), 'utf8'),
+    ) as { workspace: { lints: Record<string, Record<string, unknown>> } };
+    const denied = Object.entries(manifest.workspace.lints).flatMap(
+      ([tool, lints]) =>
+        Object.entries(lints)
+          .filter(([, level]) => level === 'deny' || level === 'forbid')
+          .map(([name]) => (tool === 'rust' ? name : `${tool}::${name}`)),
+    );
+    expect(denied.filter((name) => name !== 'unsafe_code')).toEqual([
+      ...SHAPE_DENIED,
+    ]);
+  });
+
+  test('a component is read where cargo builds it, also when the target directory moved', () => {
+    const artifacts = [
+      {
+        path: 'target/wasm32-wasip2/release/app.wasm',
+        maxBytes: 1000,
+        interfaceSnapshot: 'wit/app.snapshot.wit',
+      },
+    ];
+    const moved = cargoSteps({
+      ...PROJECT,
+      artifacts,
+      buildDir: '../../shared/target',
+    }).filter((step) => step.gates.includes('artifact'));
+    expect(moved.map((step) => step.name)).toEqual([
+      'component:target/wasm32-wasip2/release/app.wasm',
+      'validate:target/wasm32-wasip2/release/app.wasm',
+      'wit:target/wasm32-wasip2/release/app.wasm',
+    ]);
+    const built = '../../shared/target/wasm32-wasip2/release/app.wasm';
+    expect(moved[0]?.sizeBudget?.path).toBe(built);
+    expect(moved[1]?.command).toEqual(['wasm-tools', 'validate', built]);
+    expect(moved[2]?.command.at(-1)).toBe(built);
+    expect(moved[2]?.stdoutEquals).toBe('wit/app.snapshot.wit');
+    const same = cargoSteps({ ...PROJECT, artifacts, buildDir: 'target' });
+    expect(
+      same.find((step) => step.sizeBudget !== undefined)?.sizeBudget?.path,
+    ).toBe('target/wasm32-wasip2/release/app.wasm');
   });
 
   test('the steps that build share one lane; fmt, machete and deny run beside it', () => {

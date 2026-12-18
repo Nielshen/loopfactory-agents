@@ -254,6 +254,30 @@ describe('runToolchains', () => {
     );
   });
 
+  test("a project with artifacts gets the toolchain's build directory, relative to the project", async () => {
+    const root = await repo();
+    const seen: (string | undefined)[] = [];
+    const built: Toolchain = {
+      ...toolchain([EVERY_GATE]),
+      buildDir: (dir) => Promise.resolve(join(dir, '..', 'shared-target')),
+      steps: (context) => {
+        seen.push(context.buildDir);
+        return [EVERY_GATE];
+      },
+    };
+    const artifacts = [{ path: 'target/app.wasm', maxBytes: 10 }];
+    await runToolchains(root, {
+      ...request([]),
+      projects: [{ ...APP, artifacts }],
+      toolchainsOf: () => [built],
+    });
+    await runToolchains(root, {
+      ...request([]),
+      toolchainsOf: () => [built],
+    });
+    expect(new Set(seen)).toEqual(new Set(['../shared-target', undefined]));
+  });
+
   test('a step that outlives its timeout fails, and the processes it started stop with it', async () => {
     const root = await repo();
     const marker = join(await temp('late-'), 'late');
