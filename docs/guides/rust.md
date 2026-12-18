@@ -128,6 +128,19 @@ and `disallowed-types` start empty; a product adds an entry after a real failure
 toolchain is stable, and unstable ones such as `group_imports` are ignored there with a warning.
 The width stays at rustfmt's default of 100, the width of nearly all Rust an agent has read.
 
+## File size
+
+Clippy has no cap on a file's lines, so `check` has the rule `file-size`
+([src/check/file-size.ts](../../src/check/file-size.ts)): a Rust file holds at most 600 lines, the
+counterpart of Oxlint's `max-lines` 800 for TypeScript. Every line counts, blank and comment lines
+too, except an inline `#[cfg(test)] mod name { … }` block, from its attribute to its closing
+brace. Exempt are tests (below a `tests/` directory, `*_test.rs`, `*_tests.rs`, `test.rs`,
+`tests.rs`, the last the usual file of a `#[cfg(test)] mod tests;`), test data (below `fixtures/`
+or `testdata/`) and generated code (below `generated/` or `gen/`, or with `@generated` or
+`DO NOT EDIT` in its first five lines, as rustfmt and wit-bindgen mark theirs). A repo sets
+another limit in `harness.config.ts` (`fileSize: { rust: 400 }`); the rule follows `check.lint`
+like a lint.
+
 ## Tests
 
 [.config/nextest.toml](../../shapes/rust-wasm/project/.config/nextest.toml) requires the pinned

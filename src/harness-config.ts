@@ -1,7 +1,8 @@
 /**
  * The parts of a repo's `harness.config.ts` that the stack, handoff and
  * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
- * `trustedAccounts`, `private`, `publicFixtures`, `check` and `copies`.
+ * `trustedAccounts`, `private`, `publicFixtures`, `check`, `copies` and
+ * `fileSize`.
  * The file's default export is a plain object; a missing file or key gives
  * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
  * in `defineConfig`; this reader takes the same object.
@@ -10,6 +11,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isGlob } from './check/copies.ts';
 import type { CopyPair } from './check/copies.ts';
+import { DEFAULT_FILE_SIZE, isLanguage } from './check/file-size.ts';
+import type { FileSizeLimits } from './check/file-size.ts';
 import { isRecord } from './check/shared.ts';
 import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
 import type { BodyRules } from './handoff/body-check.ts';
@@ -58,7 +61,26 @@ export function parseHarnessConfig(value: unknown): HarnessConfig {
     publicFixtures: parsePublicFixtures(config.publicFixtures, config.product),
     check,
     copies: parseCopies(config.copies),
+    fileSize: parseFileSize(config.fileSize),
   };
+}
+
+/** `fileSize`: the most lines a file of a language may hold (`src/check/file-size.ts`); the defaults fill the rest. */
+function parseFileSize(value: unknown): FileSizeLimits {
+  if (value === undefined) return DEFAULT_FILE_SIZE;
+  if (!isRecord(value)) throw configError('fileSize', 'an object');
+  const limits = { ...DEFAULT_FILE_SIZE };
+  for (const [language, limit] of Object.entries(value)) {
+    if (!isLanguage(language))
+      throw configError(
+        `fileSize.${language}`,
+        `left out: the rule knows ${Object.keys(DEFAULT_FILE_SIZE).join(', ')}`,
+      );
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1)
+      throw configError(`fileSize.${language}`, 'a whole number above 0');
+    limits[language] = limit;
+  }
+  return limits;
 }
 
 const MAX_TEST_SHARDS = 16;
@@ -316,6 +338,8 @@ export interface HarnessConfig {
   readonly check: CheckConfig;
   /** Files kept as copies of others, and where they may differ (`src/check/copies.ts`). */
   readonly copies: readonly CopyPair[];
+  /** The most lines a file may hold, per language whose linter has no cap (`src/check/file-size.ts`). */
+  readonly fileSize: FileSizeLimits;
 }
 
 /** The `check` section (`src/check.ts`). */
