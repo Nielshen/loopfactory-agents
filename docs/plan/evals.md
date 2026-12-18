@@ -52,6 +52,18 @@ red again. Changes of whitespace amount and blank lines are exempt. A PR that on
 or agent needs an `ablation` record (3 runs per arm, none rejected, Δ ≤ 0) of a case tagged with
 it, run **before** the deletion on the base text and the current case, or a usage record instead.
 
+A **narrowing** reproduces no failure, so it needs no red record. One kind counts:
+`same-behaviour`, the body byte-identical and the old frontmatter, repaired the way Claude Code
+repairs it by quoting values on a parse retry, the same object as the new one, which parses as
+written. A duplicate key, or a repair Claude Code may refuse (inline `#`, anchors, long or deep
+frontmatter), is no narrowing. The PR body names the skill or agent in a whole line
+`Narrowing: skill:<name>`, outside fenced code and HTML comments; no case tagged with it and no
+shared eval code (`evals/lib/`, files directly in `evals/cases/`) may change in the PR, and each
+case needs a green record on the new text: 3 runs, all passed. No old record sets a
+bar, and a weaker record of the new text, or one with a rejected run, blocks: a flaky case is
+sharpened, not re-run. Everything else, a removed or added key, a changed description or an added
+sentence included, needs red and green as above (`src/check/narrowing.ts`).
+
 ```json
 {"phase":"red","case":"no-foreground-sleep","targets":["skill:tests-under-load"],"commit":"<base sha>",
  "text_hash":"<sha256>","case_hash":"<sha256>","model":"<pinned id>","runner":"promptfoo@<version>",
