@@ -363,7 +363,7 @@ describe('the rules on a rendered rust-wasm project', () => {
     const { projects } = await readHarnessConfig(root);
     const loosened = await checkLoosened(root, projects, {
       CARGO_HOME: home,
-      RUSTC_WRAPPER: 'sccache',
+      RUSTC_WRAPPER: './wrap.sh',
     });
     expect(
       loosened.findings.map((finding) => [

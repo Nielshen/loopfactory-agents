@@ -11,7 +11,7 @@
  * finding), compared with the files of the project's shape.
  */
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, join, posix, relative } from 'node:path';
 import { configSection } from '../harness-config.ts';
 import type { ProjectConfig } from '../harness-config.ts';
 import { SHAPES_DIR } from '../harness-facts.ts';
@@ -73,16 +73,20 @@ async function toolchainLoosenings(
         .map((file) => file.slice(prefix.length)),
       scan,
     );
-    for (const path of scan.outside?.(join(root, project.path), env) ?? []) {
+    // A file above the project but inside the repo is the repo's own: the
+    // scan gets it by a relative path, so its closed set applies.
+    const dir = join(root, project.path);
+    for (const path of scan.outside?.(dir, env) ?? []) {
       const text = await readFile(path, 'utf8').catch(() => undefined);
-      if (text !== undefined) own.set(path, text);
+      if (text !== undefined)
+        own.set(path.startsWith(`${root}/`) ? relative(dir, path) : path, text);
     }
     const shown = (file: string): string =>
       file.startsWith('$')
         ? file
         : isAbsolute(file)
           ? outsidePath(root, file, env)
-          : `${prefix}${file}`;
+          : posix.normalize(`${prefix}${file}`);
     const shape = shapes.get(project.path);
     const shaped =
       shape === undefined

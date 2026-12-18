@@ -29,7 +29,7 @@
  * Every finding fails at both lint levels: a lowered deny-by-default lint
  * would pass a `warn` repo, and any other lowered lint an agent's `error` run.
  */
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { isRecord } from '../check/shared.ts';
 import {
   DENY_BY_DEFAULT,
@@ -55,6 +55,29 @@ const OPEN_TABLE = 'source';
  */
 const CONFIG_ENV =
   /^(?:RUSTFLAGS|RUSTDOCFLAGS|RUSTC|RUSTDOC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_ENCODED_\w+|CARGO_BUILD_RUST\w*|CARGO_ALIAS_\w+|CLIPPY_CONF_DIR|CLIPPY_ARGS|CARGO_TARGET_\w+_(?:RUSTFLAGS|RUSTDOCFLAGS|RUNNER))$/u;
+/**
+ * What a cargo config outside the repo (`~/.cargo`, `CARGO_HOME`, a
+ * directory above the repo) may set beside `source.*`: key families that
+ * reach the network, the terminal, new crates, installs, parallelism, the
+ * target directory and debug info, none of which changes what a lint
+ * reports (docs/guides/rust.md). The repo's own config stays closed.
+ */
+const OUTSIDE_KEYS: readonly RegExp[] = [
+  /^net\./u,
+  /^http\./u,
+  /^registries\./u,
+  /^registry\./u,
+  /^term\./u,
+  /^cargo-new\./u,
+  /^install\./u,
+  /^credential-provider$/u,
+  /^build\.jobs$/u,
+  /^build\.target-dir$/u,
+  /^profile\.[^.]+\.(?:debug|incremental)$/u,
+];
+/** Wrappers that pass rustc's arguments through unchanged, by basename. */
+const PASS_THROUGH_WRAPPERS = new Set(['sccache']);
+const WRAPPER_ENV = new Set(['RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER']);
 /** An attribute whose name is a macro variable with arguments: `#[$level(…)]`. */
 const MACRO_ATTRIBUTE = /(?:^|[\s,(])\$[A-Za-z_]\w*\s*\(/u;
 
@@ -294,7 +317,8 @@ function topLevel(args: string): string[] {
 
 /**
  * The keys of a cargo config file outside the closed set: `source.*` and
- * the keys the shape's copy sets. Reported by key, never by value.
+ * the keys the shape's copy sets, and for a file outside the repo (an
+ * absolute path) also `OUTSIDE_KEYS`. Reported by key, never by value.
  */
 function configKeysOutside(
   path: string,
@@ -304,13 +328,19 @@ function configKeysOutside(
   const findings: LooseningFinding[] = [];
   const config = parseToml(path, text, findings);
   if (config === undefined) return findings;
+  const user = isAbsolute(path);
   const outside = tableLeaves(config, '').filter(
-    (key) => !allowed.has(key) && !key.startsWith(`${OPEN_TABLE}.`),
+    (key) =>
+      !allowed.has(key) &&
+      !key.startsWith(`${OPEN_TABLE}.`) &&
+      !(user && OUTSIDE_KEYS.some((family) => family.test(key))),
   );
   if (outside.length > 0)
     findings.push({
       file: path,
-      message: `sets ${outside.join(', ')}: a cargo config may only say where crates come from (source.*) and what the shape's ${CARGO_CONFIG_FILE} sets, as flags, [env], [alias], another rustc, a wrapper or a runner can change what the steps check`,
+      message: user
+        ? `sets ${outside.join(', ')}: a cargo config outside the repo may only set source.* and keys that cannot change a lint (net, http, registries, registry, term, cargo-new, install, credential-provider, build.jobs, build.target-dir, profile.*.debug and .incremental), as flags, [env], [alias], another rustc, a wrapper or a runner can change what the steps check`
+        : `sets ${outside.join(', ')}: a cargo config may only say where crates come from (source.*) and what the shape's ${CARGO_CONFIG_FILE} sets, as flags, [env], [alias], another rustc, a wrapper or a runner can change what the steps check`,
     });
   return findings;
 }
@@ -357,12 +387,19 @@ function parseToml(
   }
 }
 
-/** The variables of `CONFIG_ENV` that are set, by name only. */
+/**
+ * The variables of `CONFIG_ENV` that are set, by name only; a rustc
+ * wrapper that passes the arguments through (`sccache`) is no loosening.
+ */
 function configEnv(
   env: Readonly<Record<string, string | undefined>>,
 ): LooseningFinding[] {
   return Object.entries(env)
-    .filter(([name, value]) => CONFIG_ENV.test(name) && (value ?? '') !== '')
+    .filter(([name, value = '']) => CONFIG_ENV.test(name) && value !== '')
+    .filter(
+      ([name, value = '']) =>
+        !(WRAPPER_ENV.has(name) && PASS_THROUGH_WRAPPERS.has(basename(value))),
+    )
     .map(([name]) => name)
     .toSorted()
     .map((name) => ({

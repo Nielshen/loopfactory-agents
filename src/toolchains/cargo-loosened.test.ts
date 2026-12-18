@@ -1,10 +1,22 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkLoosened } from '../check/loosened.ts';
+import { exec } from '../check/shared.ts';
 import { shapeFile } from '../check/toolchain-config.ts';
 import {
   attributes,
   cargoConfigFiles,
   cargoLoosenings,
 } from './cargo-loosened.ts';
+
+const made: string[] = [];
+afterAll(async () => {
+  await Promise.all(
+    made.map((dir) => rm(dir, { recursive: true, force: true })),
+  );
+});
 
 const SHAPED = new Map([
   ['Cargo.toml', (await shapeFile('rust-wasm', 'Cargo.toml', 'app')) ?? ''],
@@ -244,6 +256,99 @@ describe('cargoLoosenings', () => {
     ).toEqual([]);
   });
 
+  test('a cargo config outside the repo may set the key families that cannot change a lint; anything else in it stays a finding', () => {
+    const families = [
+      '[net]',
+      'retry = 3',
+      '[http]',
+      'timeout = 30',
+      '[registries.internal]',
+      'index = "sparse+https://registry.example/index/"',
+      '[registry]',
+      'default = "internal"',
+      '[term]',
+      'color = "always"',
+      '[cargo-new]',
+      'vcs = "git"',
+      '[install]',
+      'root = "/opt/cargo"',
+      '[build]',
+      'jobs = 4',
+      'target-dir = "/tmp/target"',
+      '[profile.dev]',
+      'debug = 0',
+      'incremental = false',
+      '[source.crates-io]',
+      'replace-with = "internal"',
+    ].join('\n');
+    const user = '/srv/cargo-home/config.toml';
+    expect(scan({ [user]: families }).findings).toEqual([]);
+    expect(
+      scan({ [user]: 'credential-provider = "cargo:token"\n' }).findings,
+    ).toEqual([]);
+    const findings = scan({
+      [user]: `${families}\n[target.x86_64-unknown-linux-gnu]\nrustflags = ["-Aclippy::all"]\n[profile.release]\nopt-level = 0\n[alias]\nclippy = "check"\n`,
+    }).findings;
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toStartWith(
+      'sets profile.release.opt-level, target.x86_64-unknown-linux-gnu.rustflags, alias.clippy: a cargo config outside the repo',
+    );
+  });
+
+  test("the repo's own cargo config stays closed: the families allowed outside it are findings there", () => {
+    expect(
+      scan({ '.cargo/config.toml': '[net]\nretry = 3\n[build]\njobs = 4\n' })
+        .findings,
+    ).toEqual([
+      "sets net.retry, build.jobs: a cargo config may only say where crates come from (source.*) and what the shape's .cargo/config.toml sets, as flags, [env], [alias], another rustc, a wrapper or a runner can change what the steps check",
+    ]);
+  });
+
+  test('a rustc wrapper named exactly sccache passes; another wrapper, or sccache through another variable, does not', () => {
+    const names = (env: Record<string, string>): string[] =>
+      scan({}, SHAPED, env).findings.map(
+        (finding) => finding.split(' ')[0] ?? '',
+      );
+    expect(
+      names({
+        RUSTC_WRAPPER: '/usr/local/bin/sccache',
+        RUSTC_WORKSPACE_WRAPPER: 'sccache',
+      }),
+    ).toEqual([]);
+    expect(
+      names({
+        RUSTC_WRAPPER: '/usr/local/bin/sccache-cap-lints',
+        RUSTC_WORKSPACE_WRAPPER: './sccache.sh',
+        CARGO_BUILD_RUSTC_WRAPPER: 'sccache',
+      }),
+    ).toEqual([
+      'CARGO_BUILD_RUSTC_WRAPPER',
+      'RUSTC_WORKSPACE_WRAPPER',
+      'RUSTC_WRAPPER',
+    ]);
+  });
+
+  test("a cargo config above a project but inside the repo is the repo's own, closed", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-cargo-loosened-'));
+    made.push(root);
+    await exec(['git', 'init', '-q'], { cwd: root });
+    await mkdir(join(root, 'apps', 'app', 'src'), { recursive: true });
+    await mkdir(join(root, '.cargo'), { recursive: true });
+    await writeFile(
+      join(root, 'apps', 'app', 'Cargo.toml'),
+      '[package]\nname = "app"\n\n[lints]\nworkspace = true\n',
+    );
+    await writeFile(join(root, '.cargo', 'config.toml'), '[net]\nretry = 3\n');
+    const result = await checkLoosened(
+      root,
+      [{ name: 'app', path: 'apps/app', stages: {} }],
+      {},
+    );
+    expect(result.findings.map((finding) => finding.file)).toEqual([
+      '.cargo/config.toml',
+    ]);
+  });
+
   test('a cargo config outside the repo that does not parse is reported without its text', () => {
     expect(
       scan({ '/srv/cargo-home/config.toml': 'token = cio_ABC\n' }).findings,
@@ -255,7 +360,7 @@ describe('cargoLoosenings', () => {
       CARGO_ENCODED_RUSTFLAGS: '-Aclippy::todo',
       RUSTDOCFLAGS: '-D warnings',
       RUSTFLAGS: '',
-      RUSTC_WRAPPER: 'sccache',
+      RUSTC_WRAPPER: './w.sh',
       CARGO_BUILD_RUSTC_WRAPPER: 'w',
       CARGO_ALIAS_CLIPPY: 'check',
       CLIPPY_CONF_DIR: '/elsewhere',

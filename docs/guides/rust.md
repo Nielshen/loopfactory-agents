@@ -109,15 +109,32 @@ expectation rule below behaves as described.
   them (spaces around `::`, `r#`). The deny-by-default lints and the groups come from
   `src/toolchains/cargo-lints.ts`, which the fixture test compares with the pinned toolchain.
 - **The configuration is a closed set the shape owns.** Anything outside it is a finding, not a
-  pattern to recognise: a `.cargo/config.toml` that cargo reads (the project's, any directory
-  above it, `CARGO_HOME`) may set only `source.*` and what the shape's copy sets, so flags, an
-  argfile, `[env]`, `[alias]`, another rustc or a wrapper and a runner are findings of `loosened`;
-  so is any of `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUSTC`, `RUSTDOC`, `RUSTC_WRAPPER`,
+  pattern to recognise. The repo's own `.cargo/config.toml` (the project's, or one above it
+  inside the repo) may set only `source.*` and what the shape's copy sets, so flags, an argfile,
+  `[env]`, `[alias]`, another rustc or a wrapper and a runner are findings of `loosened`. A cargo
+  config outside the repo (`~/.cargo`, `CARGO_HOME`, a directory above the repo) is the
+  developer's machine, so beside `source.*` it may also set the key families below, as none of
+  them changes what a lint reports; every other key in it stays a finding:
+
+  | Keys | Why a lint cannot change |
+  | --- | --- |
+  | `net.*`, `http.*` | retries, proxies, TLS and timeouts of downloads; the crates are still pinned by `Cargo.lock` and checked by `cargo-deny` |
+  | `registries.*`, `registry.*`, `credential-provider` | where a named registry is and how cargo logs in to it; the sources a build may use are `deny.toml`'s |
+  | `term.*` | colours and progress output |
+  | `cargo-new.*` | what `cargo new` writes, never run by `check` |
+  | `install.*` | where `cargo install` puts binaries; the tools are pinned by version |
+  | `build.jobs` | parallelism; the same code is compiled with the same flags |
+  | `build.target-dir` | where the output lands; a moved component fails its budget as not built, it cannot pass more |
+  | `profile.*.debug`, `profile.*.incremental` | debug info and incremental reuse; no lint reads them |
+
+  In the environment, any of `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUSTC`, `RUSTDOC`, `RUSTC_WRAPPER`,
   `RUSTC_WORKSPACE_WRAPPER`, `CARGO_ENCODED_*`, `CARGO_BUILD_RUST*`, `CARGO_ALIAS_*`,
-  `CLIPPY_CONF_DIR`, `CLIPPY_ARGS` and `CARGO_TARGET_*_{RUSTFLAGS,RUNNER}` set in the
-  environment. `toolchain-config` reports a `.clippy.toml`, a `.rustfmt.toml`, a
-  `rust-toolchain` without extension and any nested `clippy.toml` or `rustfmt.toml`, which the
-  tools would read instead of or on top of the shape's copies.
+  `CLIPPY_CONF_DIR`, `CLIPPY_ARGS` and `CARGO_TARGET_*_{RUSTFLAGS,RUNNER}` that is set is a
+  finding. One exception: `RUSTC_WRAPPER` or `RUSTC_WORKSPACE_WRAPPER` whose file name is exactly
+  `sccache`, which passes rustc's arguments through unchanged and only caches the result.
+  `toolchain-config` reports a `.clippy.toml`, a `.rustfmt.toml`, a `rust-toolchain` without
+  extension and any nested `clippy.toml` or `rustfmt.toml`, which the tools would read instead of
+  or on top of the shape's copies.
 - **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
   bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
   pure library crate may still add `#![forbid(unsafe_code)]`.

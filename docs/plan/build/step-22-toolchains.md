@@ -47,9 +47,11 @@ checks in 1.7 s cold (empty `target/`), 0.8 s warm, of which `cargo deny` (never
   every Rust `#[expect(…, reason = …)]`, `#[warn(…)]` and every inner `#![allow(…)]`, which
   Clippy's `allow_attributes` does not check; a lint lowered in `Cargo.toml`'s `[lints]`, an
   `allow` or `warn` attribute over a deny-by-default or shape-denied lint, an `expect` wider than
-  one item's lint, a cargo config key outside `source.*` and the shape's, and a set variable of
-  the `RUSTFLAGS` family are findings (docs/guides/rust.md). The Rust toolchain configuration is
-  a closed set the shape owns; anything outside it is a finding, not a pattern to recognise.
+  one item's lint, a cargo config key outside `source.*` and the shape's (outside the repo also
+  outside the families that cannot change a lint), and a set variable of the `RUSTFLAGS` family
+  (`sccache` as the rustc wrapper aside) are findings (docs/guides/rust.md). The Rust toolchain
+  configuration is a closed set the shape owns; anything outside it is a finding, not a pattern to
+  recognise.
 - **Tool pins** (*open*): each module's `tools` with their SHA-256 per platform, read from
   `LOOPFACTORY_TOOLS` or `PATH`; another version is a finding, as for `gitleaks`.
   `CONTRIBUTING.md` and `setup` say how to fetch them from the mirror.
