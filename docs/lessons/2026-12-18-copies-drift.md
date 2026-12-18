@@ -12,5 +12,5 @@ enforced_by:
 
 Two copies of the same code, kept by hand, differed after a change reached only one of them.
 Only a byte comparison in `check` notices it before a reader does: the `copies` rule compares
-each pair declared in `copies` of `harness.config.ts`, byte for byte or outside the regions a
-copy marks as its own (`lf:own-begin` / `lf:own-end`).
+each pair declared in `copies` of `harness.config.ts`, byte for byte or outside the regions its
+source marks as the copy's own (`lf:own-begin` / `lf:own-end`).

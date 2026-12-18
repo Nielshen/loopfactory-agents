@@ -143,6 +143,11 @@ describe('harness config', () => {
       [{ source: 'a', copy: 'a' }],
       [{ source: '/abs', copy: 'b' }],
       [{ source: '../a', copy: 'b' }],
+      [{ source: 'a/../b', copy: 'c' }],
+      [{ source: './a', copy: 'b' }],
+      [{ source: 'a//b', copy: 'c' }],
+      [{ source: String.raw`a\b`, copy: 'c' }],
+      [{ source: '**/../x', copy: 'b/**' }],
       [{ source: 'a/**', copy: 'b' }],
       [{ source: 'a', copy: 'b', regions: 'yes' }],
     ])

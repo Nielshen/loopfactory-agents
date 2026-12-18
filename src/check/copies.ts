@@ -6,28 +6,39 @@
  * - `source` and `copy` are repo-relative paths, or globs in both: a glob
  *   pairs the files it matches by their path below its fixed part (the
  *   directories before the first segment with `*`, `?`, `[` or `{`), so
- *   `a/kit/**` and `b/kit/**` pair `a/kit/x.ts` with `b/kit/x.ts`. Only
- *   files git tracks or would track are matched.
+ *   `a/kit/**` and `b/kit/**` pair `a/kit/x.ts` with `b/kit/x.ts`. A path
+ *   with a literal `[` or `{` (`app/[id]/page.tsx`) is taken as a path when
+ *   both sides exist as files. Only files git tracks or would track are
+ *   matched, and only regular files: a symbolic link is red, never read.
  * - Without `regions` the copy is byte-identical to its source. With
- *   `regions: true`, lines from one containing `lf:own-begin` to the next
- *   containing `lf:own-end` are left out of both files before they are
- *   compared, so a copy may change a region its source marks, drop it, or
- *   add one of its own; everything outside regions stays identical. A
- *   region opened twice, closed without being opened, or left open is red.
+ *   `regions: true`, the source marks the regions a copy owns: a line that
+ *   is only a comment holding `lf:own-begin` opens one, a line that is only
+ *   a comment holding `lf:own-end` closes it (`//`, `#`, `--`, `;`, `/* … *\/`
+ *   or `<!-- … -->`). The lines between them may differ; everything else,
+ *   the marker lines included, is compared byte for byte, so the copy has
+ *   the same regions in the same places. A region opened twice, closed
+ *   without being opened, or left open is red, and so is a source whose
+ *   regions hold more than half of its lines, or all of its text: such a
+ *   file is no copy.
  *
  * Red: a drifted copy (the finding names the first differing line of both
- * files), a missing source or copy, a copy with no source, and a source
- * glob that matches nothing. Pure code: it reads the files only.
+ * files), a missing source or copy, a copy with no source, a pair whose
+ * sides are the same file, and a source glob that matches nothing. Pure
+ * code: it reads the files only.
  */
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { passed, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'copies';
-const OWN_BEGIN = 'lf:own-begin';
-const OWN_END = 'lf:own-end';
 const GLOB_SEGMENT = /[*?[{]/;
+/** A line that is only a comment holding a region marker. */
+const MARKER =
+  /^\s*(?:\/\/|#|--|;|<!--|\/\*)\s*lf:own-(begin|end)\s*(?:-->|\*\/)?\s*$/;
+const NEWLINE = 0x0a;
+/** Shows a line as it is: a byte-order mark stays, a bad byte shows as U+FFFD. */
+const DECODER = new TextDecoder('utf-8', { ignoreBOM: true });
 /** Characters of a line a finding quotes. */
 const SHOWN = 80;
 
@@ -38,8 +49,9 @@ export async function checkCopies(
 ): Promise<RuleResult> {
   if (copies.length === 0) return passed(RULE);
   const listed = files ?? (await repoFiles(root));
+  const present = new Set(listed);
   const findings = await Promise.all(
-    copies.map(async (pair) => checkPair(root, pair, listed)),
+    copies.map(async (pair) => checkPair(root, pair, listed, present)),
   );
   return { rule: RULE, findings: findings.flat(), notices: [] };
 }
@@ -48,44 +60,62 @@ async function checkPair(
   root: string,
   pair: CopyPair,
   files: readonly string[],
+  present: ReadonlySet<string>,
 ): Promise<Finding[]> {
-  const { pairs, findings } = pairFiles(pair, files);
+  const { pairs, findings } = pairFiles(pair, files, present);
   const drift = await Promise.all(
-    pairs.map(async ([source, copy]) =>
-      compareCopy(
+    pairs.map(async ([source, copy]) => {
+      const links = await notRegular(root, [source, copy]);
+      if (links.length > 0) return links;
+      return compareCopy(
         source,
         await readFile(join(root, source)),
         copy,
         await readFile(join(root, copy)),
         pair.regions,
-      ),
-    ),
+      );
+    }),
   );
   return [...findings, ...drift.flat()];
+}
+
+/** A finding for each path that is not a regular file; a symbolic link is not followed. */
+async function notRegular(
+  root: string,
+  paths: readonly string[],
+): Promise<Finding[]> {
+  const stats = await Promise.all(
+    paths.map(async (path) => ({ path, stat: await lstat(join(root, path)) })),
+  );
+  return stats
+    .filter(({ stat }) => !stat.isFile())
+    .map(({ path, stat }) => ({
+      file: path,
+      message: `${path} is ${stat.isSymbolicLink() ? 'a symbolic link' : 'not a regular file'}: copies compares regular files only`,
+    }));
 }
 
 /** The source and copy files of a pair, and a finding for each file missing on one side. */
 function pairFiles(
   pair: CopyPair,
   files: readonly string[],
+  present: ReadonlySet<string>,
 ): { pairs: [string, string][]; findings: Finding[] } {
-  if (!isGlob(pair.source)) {
-    const present = new Set(files);
+  const literal = present.has(pair.source) && present.has(pair.copy);
+  if (!isGlob(pair.source) || literal) {
     const findings = [pair.source, pair.copy]
       .filter((path) => !present.has(path))
       .map((path) => ({
         file: path,
         message: `${path} is missing: copies pairs ${pair.source} with ${pair.copy}`,
       }));
-    return {
-      pairs: findings.length === 0 ? [[pair.source, pair.copy]] : [],
-      findings,
-    };
+    if (findings.length > 0) return { pairs: [], findings };
+    return pair.source === pair.copy
+      ? { pairs: [], findings: [sameFile(pair, pair.source)] }
+      : { pairs: [[pair.source, pair.copy]], findings: [] };
   }
   const sources = matching(pair.source, files);
   const copies = matching(pair.copy, files);
-  const copyBase = fixedPart(pair.copy);
-  const sourceBase = fixedPart(pair.source);
   if (sources.size === 0)
     return {
       pairs: [],
@@ -93,6 +123,12 @@ function pairFiles(
         { message: `copies: the source ${pair.source} matches no file` },
       ],
     };
+  const sourcePaths = new Set(sources.values());
+  const both = [...copies.values()].filter((copy) => sourcePaths.has(copy));
+  if (both.length > 0)
+    return { pairs: [], findings: both.map((file) => sameFile(pair, file)) };
+  const copyBase = fixedPart(pair.copy);
+  const sourceBase = fixedPart(pair.source);
   const pairs: [string, string][] = [];
   const findings: Finding[] = [];
   for (const [relative, source] of sources) {
@@ -111,6 +147,13 @@ function pairFiles(
         message: `${copy} has no source: ${joined(sourceBase, relative)} does not exist (${pair.source}); delete the copy or add the source`,
       });
   return { pairs, findings };
+}
+
+function sameFile(pair: CopyPair, file: string): Finding {
+  return {
+    file,
+    message: `${file} is matched by both the source ${pair.source} and the copy ${pair.copy}: a file cannot be its own copy`,
+  };
 }
 
 /** The files a glob matches, by their path below its fixed part. */
@@ -146,7 +189,9 @@ function joined(base: string, relative: string): string {
 
 /**
  * The findings for one copy against its source: none when equal, one naming
- * the first differing line otherwise, or one per unbalanced region marker.
+ * the first differing line otherwise, or the region errors of either file.
+ * Lines are compared as bytes, so a byte-order mark, a line ending or a
+ * byte that is not UTF-8 counts like any other change.
  */
 export function compareCopy(
   sourcePath: string,
@@ -156,14 +201,15 @@ export function compareCopy(
   regions: boolean,
 ): Finding[] {
   if (Buffer.from(source).equals(copy)) return [];
-  const sourceLines = numbered(new TextDecoder().decode(source));
-  const copyLines = numbered(new TextDecoder().decode(copy));
+  const sourceLines = lines(source);
+  const copyLines = lines(copy);
   if (!regions) return difference(sourcePath, sourceLines, copyPath, copyLines);
   const sourceKept = outsideRegions(sourceLines);
   const copyKept = outsideRegions(copyLines);
   const errors = [
     ...sourceKept.errors.map((error) => ({ file: sourcePath, ...error })),
     ...copyKept.errors.map((error) => ({ file: copyPath, ...error })),
+    ...coverage(sourcePath, sourceLines, sourceKept),
   ];
   if (errors.length > 0) return errors;
   return difference(sourcePath, sourceKept.lines, copyPath, copyKept.lines, {
@@ -171,43 +217,74 @@ export function compareCopy(
   });
 }
 
-function numbered(text: string): Line[] {
-  return text
-    .split('\n')
-    .map((line, index) => ({ number: index + 1, text: line }));
+/** The file split at each newline byte; each line keeps all its other bytes. */
+function lines(bytes: Uint8Array): Line[] {
+  const found: Line[] = [];
+  let start = 0;
+  for (let index = 0; index <= bytes.length; index += 1)
+    if (index === bytes.length || bytes[index] === NEWLINE) {
+      const raw = Buffer.from(bytes.subarray(start, index));
+      found.push({ number: found.length + 1, raw, text: DECODER.decode(raw) });
+      start = index + 1;
+    }
+  return found;
 }
 
-/** The lines outside `lf:own-begin` … `lf:own-end`, markers left out too. */
-function outsideRegions(lines: readonly Line[]): {
-  lines: Line[];
-  errors: { line: number; message: string }[];
-} {
+/**
+ * The lines outside the regions, marker lines kept: only the lines between
+ * an `lf:own-begin` and its `lf:own-end` are left out.
+ */
+function outsideRegions(all: readonly Line[]): Kept {
   const kept: Line[] = [];
   const errors: { line: number; message: string }[] = [];
   let open: number | undefined;
-  for (const line of lines) {
-    if (line.text.includes(OWN_BEGIN)) {
+  let inside = 0;
+  for (const line of all) {
+    const marker = MARKER.exec(line.text)?.[1];
+    if (marker === 'begin') {
       if (open !== undefined)
         errors.push({
           line: line.number,
-          message: `${OWN_BEGIN} inside the region opened at line ${open}; close it with ${OWN_END} first`,
+          message: `lf:own-begin inside the region opened at line ${open}; close it with lf:own-end first`,
         });
       open = line.number;
-    } else if (line.text.includes(OWN_END)) {
+      kept.push(line);
+    } else if (marker === 'end') {
       if (open === undefined)
         errors.push({
           line: line.number,
-          message: `${OWN_END} without an ${OWN_BEGIN} before it`,
+          message: 'lf:own-end without an lf:own-begin before it',
         });
       open = undefined;
+      kept.push(line);
     } else if (open === undefined) kept.push(line);
+    else inside += 1;
   }
   if (open !== undefined)
     errors.push({
       line: open,
-      message: `the region opened here with ${OWN_BEGIN} has no ${OWN_END}`,
+      message: 'the region opened here with lf:own-begin has no lf:own-end',
     });
-  return { lines: kept, errors };
+  return { lines: kept, inside, errors };
+}
+
+/** A finding when the source's regions hold more than half its lines or all its text. */
+function coverage(
+  sourcePath: string,
+  all: readonly Line[],
+  kept: Kept,
+): Finding[] {
+  if (kept.inside === 0) return [];
+  const text = kept.lines.some(
+    (line) => line.text.trim() !== '' && !MARKER.test(line.text),
+  );
+  if (text && kept.inside * 2 <= all.length) return [];
+  return [
+    {
+      file: sourcePath,
+      message: `its lf:own regions hold ${kept.inside} of ${all.length} lines${text ? '' : ' and all of its text'}: a copy must share most of its source; shrink the regions or drop the pair`,
+    },
+  ];
 }
 
 function difference(
@@ -221,7 +298,8 @@ function difference(
   for (let index = 0; index < length; index += 1) {
     const from = source[index];
     const to = copy[index];
-    if (from?.text === to?.text) continue;
+    if (from !== undefined && to !== undefined && from.raw.equals(to.raw))
+      continue;
     const outside = marked ? ' outside the lf:own regions' : '';
     return [
       {
@@ -231,20 +309,17 @@ function difference(
       },
     ];
   }
-  if (marked) return [];
-  return [
-    {
-      file: copyPath,
-      message: `drifted from its source ${sourcePath} in bytes no line shows (not UTF-8 text); copy the source over it`,
-    },
-  ];
+  return [];
 }
 
 function shown(line: Line | undefined): string {
   if (line === undefined) return 'at its end';
   const text =
     line.text.length > SHOWN ? `${line.text.slice(0, SHOWN)}…` : line.text;
-  return `line ${line.number} ${JSON.stringify(text)}`;
+  const quoted = JSON.stringify(text)
+    .replaceAll('\uFEFF', String.raw`\ufeff`)
+    .replaceAll('\uFFFD', String.raw`\ufffd`);
+  return `line ${line.number} ${quoted}`;
 }
 
 /** One entry of `copies` in `harness.config.ts`. */
@@ -255,7 +330,15 @@ export interface CopyPair {
   readonly regions: boolean;
 }
 
+interface Kept {
+  readonly lines: readonly Line[];
+  /** Lines inside regions, markers not counted. */
+  readonly inside: number;
+  readonly errors: readonly { line: number; message: string }[];
+}
+
 interface Line {
   readonly number: number;
+  readonly raw: Buffer;
   readonly text: string;
 }
