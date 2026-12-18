@@ -731,7 +731,8 @@ function defaultNewAppDeps(): NewAppDeps {
       exec([process.execPath, 'install'], { cwd: dir, env: process.env }),
     resolveSha: async (harness) => resolveHarnessTag(harness),
     rulesets: async (repo) => rulesetsCli(['apply', '--repo', repo]),
-    kitTemplate: async (pin) => fetchKitTemplate(pin, process.env),
+    kitTemplate: async (pin) =>
+      fetchKitTemplate(pin, { network: true, env: process.env }),
   };
 }
 

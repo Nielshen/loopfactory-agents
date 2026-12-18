@@ -222,18 +222,25 @@ const NETWORK = process.env.LOOPFACTORY_NETWORK === '1';
 
 describe('fetching the kit template', () => {
   test('only from the kit repository, and from a test only with LOOPFACTORY_NETWORK=1; neither touches the network', async () => {
-    expect(await fetchKitTemplate(PIN, {})).toBe(
+    expect(await fetchKitTemplate(PIN, { network: true, env: {} })).toBe(
       `octo/kit is not the kit's repository (${KIT_REPOSITORY}); the template is fetched from there only`,
     );
-    if (NETWORK) return;
     const pin = await kitPin('rust-wasm');
     if (pin === undefined) throw new Error('rust-wasm has no kit pin');
     expect(pin.repository).toBe(KIT_REPOSITORY);
+    expect(await fetchKitTemplate(pin, { network: false, env: {} })).toBe(
+      'the kit template is fetched only when the caller allows the network',
+    );
+    if (NETWORK) return;
+    // The second guard: with network allowed, a test run still fetches
+    // nothing. Without the preload's mark (a run outside the repo root),
+    // the next calls could reach GitHub, so the test stops here instead.
+    expect(Symbol.for('loopfactory.under-test') in globalThis).toBe(true);
     const before = process.env.NODE_ENV;
     try {
       for (const mode of ['test', 'development']) {
         process.env.NODE_ENV = mode;
-        expect(await fetchKitTemplate(pin, {})).toBe(
+        expect(await fetchKitTemplate(pin, { network: true, env: {} })).toBe(
           'a test fetches from the network only with LOOPFACTORY_NETWORK=1',
         );
       }
@@ -306,7 +313,10 @@ describe('fetching the kit template', () => {
     async () => {
       const pin = await kitPin('rust-wasm');
       if (pin === undefined) throw new Error('rust-wasm has no kit pin');
-      const template = await fetchKitTemplate(pin, process.env);
+      const template = await fetchKitTemplate(pin, {
+        network: NETWORK,
+        env: process.env,
+      });
       if (typeof template === 'string') throw new Error(template);
       expect(template.files.has('Cargo.toml')).toBe(true);
       const copy = withKitTemplate({

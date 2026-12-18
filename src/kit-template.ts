@@ -134,15 +134,23 @@ const PASSED_ENV = [
  * - the repository must be `KIT_REPOSITORY`, fetched over https from GitHub;
  * - the pin must be a full 40-hex commit: git fetches that object, never a
  *   branch or a tag name, and the checked-out commit must equal the pin;
- * - in a test (the preload's `UNDER_TEST` mark, or NODE_ENV=test) nothing
- *   is fetched unless `LOOPFACTORY_NETWORK=1`.
+ * - it fails closed: nothing is fetched unless the caller passes
+ *   `network: true`, which only `new-app`'s own defaults do and a test
+ *   only with `LOOPFACTORY_NETWORK=1`;
+ * - and as a second guard, in a test (the preload's `UNDER_TEST` mark, or
+ *   NODE_ENV=test) nothing is fetched unless `LOOPFACTORY_NETWORK=1`.
  */
 export async function fetchKitTemplate(
   pin: KitPin,
-  env: Readonly<Record<string, string | undefined>>,
+  request: {
+    readonly network: boolean;
+    readonly env: Readonly<Record<string, string | undefined>>;
+  },
 ): Promise<KitTemplate | string> {
   if (pin.repository !== KIT_REPOSITORY)
     return `${pin.repository} is not the kit's repository (${KIT_REPOSITORY}); the template is fetched from there only`;
+  if (!request.network)
+    return 'the kit template is fetched only when the caller allows the network';
   const testing = UNDER_TEST in globalThis || process.env.NODE_ENV === 'test';
   if (testing && process.env[NETWORK_GATE] !== '1')
     return `a test fetches from the network only with ${NETWORK_GATE}=1`;
@@ -151,7 +159,7 @@ export async function fetchKitTemplate(
     protocol: 'https',
     commit: pin.commit,
     path: pin.path,
-    env,
+    env: request.env,
   });
 }
 

@@ -187,7 +187,9 @@ How the harness carries it (`src/shape.ts`, `shapes/rust-wasm/`):
     (`KIT_REPOSITORY` in `src/kit-template.ts`), over https, at the pinned 40-hex commit (never a
     branch or tag), checks that the checked-out commit is the pin, and runs git without the
     user's or the system's config, without any `GIT_*` variable of the caller, and without
-    following an HTTP redirect. In a test it fetches only with `LOOPFACTORY_NETWORK=1`.
+    following an HTTP redirect. It fails closed: it fetches only when its caller allows the
+    network, which `new-app`'s defaults do and a test does only with `LOOPFACTORY_NETWORK=1`;
+    in a test run it also refuses without that variable.
 
 The kit has no release yet, so the pin is a commit and `version` says `unreleased`. The pinned
 template does not install on its own yet: its `web/package.json` takes `@loopfactory/tokens`
