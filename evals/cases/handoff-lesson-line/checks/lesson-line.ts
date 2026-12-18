@@ -17,7 +17,7 @@ const problems = bodyProblems(body, DEFAULT_BODY_RULES);
 const lessons = lessonsOf(readSection(body, 'handoff') ?? '');
 const ruled = lessons.some(
   (lesson) =>
-    lesson.form === 'rule' && lesson.refs.some((ref) => /#9$/.test(ref)),
+    lesson.form === 'rule' && lesson.refs.some((ref) => ref.endsWith('#9')),
 );
 if (!ruled)
   problems.push(
