@@ -1,14 +1,12 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { interfaceLinesOf, interfaceProblems } from '../handoff/body-check.ts';
-import { fixtureRepo, removeFixtures } from '../quality/test-repo.ts';
+import { fixtureRepo } from '../quality/test-repo.ts';
 import type { FixtureRepo } from '../quality/test-repo.ts';
 import { prBody as stackBody } from '../stack.ts';
 import { checkInterfaces, configVersion } from './interfaces.ts';
 import type { InterfaceSnapshot } from './interfaces.ts';
-
-afterAll(removeFixtures);
 
 /** Matches a string that holds `text`. */
 function containing(text: string): string {

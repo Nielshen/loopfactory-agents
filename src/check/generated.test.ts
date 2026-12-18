@@ -1,12 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fixtureRepo, removeFixtures } from '../quality/test-repo.ts';
+import { fixtureRepo } from '../quality/test-repo.ts';
 import type { FixtureRepo } from '../quality/test-repo.ts';
 import { checkGenerated, headerProblem } from './generated.ts';
 import type { GeneratedTree, Regenerate } from './generated.ts';
-
-afterAll(removeFixtures);
 
 /** Matches a string that holds `text`. */
 function containing(text: string): string {
