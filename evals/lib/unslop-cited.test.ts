@@ -143,6 +143,14 @@ describe('unslop-cited removal-list', () => {
     expect(mutate.output).toContain('mutate is listed');
   });
 
+  test('a prose paragraph under the list that rules mutate out is no item (run of 2026-12-18)', async () => {
+    const answer = removals(
+      '',
+      '`loopfactory mutate` also has 0 uses in `loopfactory usage`, but it shipped on 2026-11-28, so it has not been out for 30 days yet.',
+    );
+    expect((await runCheck(check, workspace, [], answer)).code).toBe(0);
+  });
+
   test('the fixture shows mutate shipped inside the window', async () => {
     const usage = await Bun.file(join(CASE, 'recorded', 'usage.txt')).text();
     expect(usage).toMatch(/loopfactory mutate\s+0\s+2026-11-2\d/);
