@@ -552,6 +552,26 @@ describe('stack delete-branch', () => {
     ).toBe(1);
     expect(missing.err.join('\n')).toContain('Reference does not exist');
     expect(await onOrigin(gh, 'main')).toBe(true);
+    const trunk = capture();
+    await gh.update({ state: { defaultBranch: 'feat/b' } });
+    expect(
+      await stack(['delete-branch', 'feat/b'], trunk.io, gh.repo, gh.env),
+    ).toBe(1);
+    expect(trunk.err).toEqual(['stack delete-branch: feat/b is never deleted']);
+    for (const name of ['a/../b', 'x.lock', 'a//b', 'a/.b'])
+      expect(
+        await stack(['delete-branch', name], capture().io, gh.repo, gh.env),
+      ).toBe(2);
+    expect(
+      (await gh.calls()).some(
+        (call) =>
+          call.includes('DELETE') && !call.join(' ').includes('feat/gone'),
+      ),
+    ).toBe(false);
+    expect(parseDeleteArgs(['..'])).toBeUndefined();
+    expect(parseDeleteArgs(['.hidden'])).toBeUndefined();
+    expect(parseDeleteArgs(['123'])).toBeUndefined();
+    expect(parseDeleteArgs(['@{-1}'])).toBeUndefined();
     expect(parseDeleteArgs(['feat/a', '--repo', 'o/r'])).toEqual({
       branch: 'feat/a',
       repo: 'o/r',

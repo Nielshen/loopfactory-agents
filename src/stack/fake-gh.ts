@@ -121,7 +121,12 @@ async function api(state: FakeState): Promise<number> {
   if (args[1] === '-X' && args[2] === 'DELETE') return deleteRef(state);
   const path = args[1] ?? '';
   if (path === 'repos/{owner}/{repo}') {
-    console.log(JSON.stringify({ owner: owner(state) }));
+    console.log(
+      JSON.stringify({
+        owner: owner(state),
+        default_branch: state.defaultBranch ?? 'main',
+      }),
+    );
     return 0;
   }
   const pull = /^repos\/\{owner\}\/\{repo\}\/pulls\/(\d+)$/.exec(path)?.[1];
@@ -280,6 +285,8 @@ export interface FakeState {
   readonly prs: FakePr[];
   /** Whether a merge retargets the PRs stacked on it to `main`. */
   readonly retarget?: boolean;
+  /** The repo's default branch; default `main`. */
+  readonly defaultBranch?: string;
   /** The repo owner; default `octo`, ID 1001. */
   readonly owner?: FakeUser;
   /** `pr merge` hangs this long after merging, or before with `mergeHangsBefore`. */

@@ -222,7 +222,7 @@ class MergeRun {
   async plan(target: number): Promise<Plan> {
     await this.gitOk(this.gh.cwd, ['fetch', '--quiet', 'origin']);
     const { below, chain, next } = await this.walk(target);
-    if (chain.length > 0)
+    if (chain.length > 0 || next !== undefined)
       this.trusted = await trustedIds(this.gh, this.config.trustedAccounts);
     for (const view of chain)
       await refuseForeignAuthor(this.gh, view.number, this.trusted);
@@ -258,6 +258,9 @@ class MergeRun {
         this.gh.env,
       );
       await this.refuseUnpushed(worktree, view, from);
+      // Restack pushes this head on and the merge check may run it: its
+      // pusher must be trusted too, not only the pusher of the restack.
+      await this.refusePusher(view.number, view.headRefName, view.headRefOid);
       steps.push({ kind: 'restack', pr: view, below: from.number, worktree });
     };
     if (pending) await restack(first, below);
@@ -287,16 +290,7 @@ class MergeRun {
       );
     });
     this.mergeable(ready, true);
-    await refuseForeignPusher({
-      gh: this.gh,
-      number,
-      branch: ready.headRefName,
-      head,
-      trusted: this.trusted,
-      sleep: this.sleep,
-      tries: POLL_TRIES,
-      pollMs: POLL_MS,
-    });
+    await this.refusePusher(number, ready.headRefName, head);
     // Only now, with author and pusher trusted, may the PR's code run.
     await checkMergeResult({
       root: this.gh.cwd,
@@ -596,6 +590,24 @@ class MergeRun {
       throw new StackStop(
         `#${view.number} is ${view.mergeStateStatus || 'in an unknown state'}, not clean: a check is red or pending, or the branch is behind; run again once it is clean`,
       );
+  }
+
+  /** Refuses `head` of PR `number` unless a trusted account pushed it. */
+  private async refusePusher(
+    number: number,
+    branch: string,
+    head: string,
+  ): Promise<void> {
+    await refuseForeignPusher({
+      gh: this.gh,
+      number,
+      branch,
+      head,
+      trusted: this.trusted,
+      sleep: this.sleep,
+      tries: POLL_TRIES,
+      pollMs: POLL_MS,
+    });
   }
 
   /** `number` once `ready` holds for it, polling a few times. */

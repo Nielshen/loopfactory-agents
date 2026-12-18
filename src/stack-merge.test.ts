@@ -571,7 +571,7 @@ describe('stack merge checks the merge result when main moved', () => {
       const gh = await movedMain({ 'src/cart.ts': 'export const cart = 7;\n' });
       const result = await mergeOne(gh, [['true']]);
       expect(result.code).toBe(1);
-      expect(result.err).toContain('#1 does not merge cleanly into main');
+      expect(result.err).toContain('#1 conflicts with main');
       expect(result.merged).toBe(false);
     },
     SLOW,
@@ -666,6 +666,65 @@ describe('stack merge lands only trusted work', () => {
       expect(unchecked.merged).toBe(false);
     },
     2 * SLOW,
+  );
+
+  test(
+    'refuses an upper PR whose head a foreign account pushed, before anything is merged, restacked or run',
+    async () => {
+      const { gh, t2 } = await stacked();
+      await gh.update({ number: 2, pr: { pushedBy: MALLORY } });
+      const pushedBefore = await gh.git(
+        ['rev-parse', 'feat/shop-t2'],
+        join(gh.root, 'origin.git'),
+      );
+      const marker = join(gh.root, 'check-ran');
+      const run = capture();
+      expect(
+        await stackMerge(['2'], run.io, gh.repo, gh.env, {
+          sleep: async () => Promise.resolve(),
+          mergeCheck: [['touch', marker]],
+        }),
+      ).toBe(1);
+      expect(run.err.join('\n')).toContain('mallory pushed');
+      expect(run.err.join('\n')).toContain('the head of #2');
+      expect((await gh.calls()).some((call) => call[1] === 'merge')).toBe(
+        false,
+      );
+      expect(
+        await gh.git(
+          ['rev-parse', 'feat/shop-t2'],
+          join(gh.root, 'origin.git'),
+        ),
+      ).toBe(pushedBefore);
+      expect(await gh.git(['status', '--porcelain'], t2)).toBe('');
+      expect(await Bun.file(marker).exists()).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    'with main moved, a head a foreign account pushed never runs the merge check',
+    async () => {
+      const gh = await bottom({ pushedBy: MALLORY });
+      await writeFile(join(gh.repo, 'moved.md'), '# moved\n');
+      await gh.git(['add', '.']);
+      await gh.git(['commit', '--quiet', '-m', 'docs: moved (#7)']);
+      await gh.git(['push', '--quiet', 'origin', 'main']);
+      const marker = join(gh.root, 'check-ran');
+      const run = capture();
+      expect(
+        await stackMerge(['1'], run.io, gh.repo, gh.env, {
+          sleep: async () => Promise.resolve(),
+          mergeCheck: [['touch', marker]],
+        }),
+      ).toBe(1);
+      expect(run.err.join('\n')).toContain('mallory pushed');
+      expect(await Bun.file(marker).exists()).toBe(false);
+      expect((await gh.calls()).some((call) => call[1] === 'merge')).toBe(
+        false,
+      );
+    },
+    SLOW,
   );
 
   test(
