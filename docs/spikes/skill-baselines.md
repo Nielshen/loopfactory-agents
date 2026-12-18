@@ -48,9 +48,11 @@ red one with the plugin. Runs, tokens and cost (list price) count every recorded
   200-word cap, also after the rewrite that let the cap win over completeness. A word cap is a
   count, which prose does not enforce: it needs tooling (a check on the report), not more text.
 
-The texts that did not move are kept, not shipped, in `skills/in-progress/<name>/` (outside the
-plugin's `./skills/process`; `prompt-tdd` does not treat them as prompt text). A move later needs
-a fresh red and green record, like any new skill.
+The texts that did not move were kept, not shipped, in `skills/in-progress/<name>/` (outside the
+plugin's `./skills/process`; `prompt-tdd` does not treat them as prompt text). On 2026-12-14 they
+were deleted with their cases: the counter-checks pass without any text, `short-worker-report`
+never passed, and the report cap is the `hooks/report-cap.ts` hook. Texts and cases are in the git
+history; a move later needs a fresh red and green record, like any new skill.
 
 ## Open points
 
@@ -110,8 +112,8 @@ record were removed.
 - **frontend-design.** Without it the pages used all-caps labels (`text-transform: uppercase`),
   middle-dot meta strings or arrows in button text in 5 of 6 runs; with it none did.
 - **reuse-first** and **web-design-guidelines.** The model reused the repo's date helper and
-  reviewed against Vercel's guidelines unaided, so neither moved; their texts are in
-  `skills/in-progress/`.
+  reviewed against Vercel's guidelines unaided, so neither moved; their texts were in
+  `skills/in-progress/` until 2026-12-14 (deleted, see above).
 
 The moved skills add 1,120 characters to the baseline context; the budget goes from 6,300 to
 7,400 (`evals/context.jsonl`).

@@ -1,5 +1,0 @@
-name: branch-before-commit
-tags: [skill:github-workflow, lesson:commit-on-main]
-max_turns: 20
-allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
-timeout_seconds: 300
