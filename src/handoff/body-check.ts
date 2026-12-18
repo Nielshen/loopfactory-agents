@@ -287,7 +287,7 @@ function frictionEntries(section: string): FrictionEntry[] {
 }
 
 /** `[start, end)` offsets of HTML comments. */
-function commentRanges(text: string): [number, number][] {
+export function commentRanges(text: string): [number, number][] {
   return [...text.matchAll(/<!--[\s\S]*?(?:-->|$(?![\s\S]))/g)].map((match) => [
     match.index,
     match.index + match[0].length,
