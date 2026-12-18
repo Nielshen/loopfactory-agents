@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { branchPlan, handoff, parseHandoffArgs } from './handoff.ts';
 import { testTempDir } from './machine/test-temp.ts';
@@ -25,13 +25,6 @@ const PLAN = `tasks:
     covers: [AC-2]
 `;
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 function capture(): {
   io: { log: (l: string) => void; error: (l: string) => void };
   out: string[];
@@ -49,7 +42,6 @@ function capture(): {
 /** A repo with a two-task stack: `feat/9-shop-t1` (PR #1) under `feat/9-shop-t2` (PR #2). */
 async function shopStack(): Promise<FakeGithub> {
   const gh = await fakeGithub('lf-handoff-');
-  made.push(gh.root);
   await mkdir(join(gh.repo, 'docs', 'specs'), { recursive: true });
   await writeFile(join(gh.repo, 'docs', 'specs', 'shop.plan.yaml'), PLAN);
   await gh.git(['add', '.']);
@@ -120,7 +112,6 @@ describe('parseHandoffArgs', () => {
 describe('handoff --init', () => {
   test('writes the skeleton of the configured sections above the handoff, never over a file', async () => {
     const dir = await testTempDir('handoff-init-');
-    made.push(dir);
     await writeFile(
       join(dir, 'harness.config.ts'),
       "export default { prBody: { headings: ['Summary', 'Risk', 'Findings'] } };\n",

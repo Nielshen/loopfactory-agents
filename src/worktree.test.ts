@@ -1,21 +1,13 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { readFile, rm } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pinnedBranch } from './check/branch.ts';
 import { tempRepo } from './stack/test-repo.ts';
 import type { TempRepo } from './stack/test-repo.ts';
 import { worktree } from './worktree.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function repo(): Promise<TempRepo> {
   const created = await tempRepo('lf-worktree-');
-  made.push(created.root);
   return created;
 }
 

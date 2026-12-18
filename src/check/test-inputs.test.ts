@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { changedFiles } from '../affected.ts';
@@ -176,13 +176,6 @@ describe('planSkips', () => {
   });
 });
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function git(root: string, ...args: string[]): Promise<string> {
   const result = await exec(
     ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
@@ -194,7 +187,6 @@ async function git(root: string, ...args: string[]): Promise<string> {
 
 async function repo(): Promise<string> {
   const root = await testTempDir('inputs-');
-  made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await writeFile(join(root, 'a.txt'), 'a\n');
   await writeFile(join(root, 'b.txt'), 'b\n');

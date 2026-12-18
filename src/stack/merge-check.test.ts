@@ -1,22 +1,14 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkMergeResult } from './merge-check.ts';
 import { StackStop } from './merge-git.ts';
 import { tempRepo } from './test-repo.ts';
 import type { TempRepo } from './test-repo.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 /** A pushed branch `feat/x` and a `main` that moved past its base; the branch head. */
 async function movedMain(): Promise<{ repo: TempRepo; head: string }> {
   const repo = await tempRepo('lf-merge-check-');
-  made.push(repo.root);
   await repo.git(['switch', '--quiet', '-c', 'feat/x']);
   await writeFile(join(repo.repo, 'x.txt'), 'x\n');
   await repo.git(['add', '.']);

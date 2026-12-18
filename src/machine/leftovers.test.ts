@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Glob } from 'bun';
-import { capture, fixtureRepo, removeFixtures } from '../quality/test-repo.ts';
+import { capture, fixtureRepo } from '../quality/test-repo.ts';
 import type { FixtureRepo } from '../quality/test-repo.ts';
 import { cleanLeftovers } from './clean.ts';
 import { classifyWorktree, findLeftovers } from './leftovers.ts';
@@ -166,7 +166,9 @@ test('every temp dir the repo makes is under a known prefix, review-external kep
       const known = [
         ...[...text.matchAll(site)].map((match) => match[2] ?? ''),
         ...[
-          ...text.matchAll(/mkdtemp(?:Sync)?\(join\(tmpdir\(\), testPrefix\(/g),
+          ...text.matchAll(
+            /mkdtemp(?:Sync)?\(join\((?:tmpdir\(\)|\w+), testPrefix\(/g,
+          ),
         ].map(() => 'lf-test-'),
       ];
       if (known.length !== calls)
@@ -204,7 +206,6 @@ describe('leftovers in a git repo', () => {
     worktrees = `${repo.root}.worktrees`;
     made.push(worktrees);
     const remote = await realpath(await testTempDir('machine-remote-'));
-    made.push(remote);
     await repo.git('init', '--quiet', '--bare', remote);
     await repo.git('remote', 'add', 'origin', remote);
     await repo.git('remote', 'add', 'upstream', remote);
@@ -358,7 +359,6 @@ describe('leftovers in a git repo', () => {
     await writeFile(join(tree('skipped'), 'skipped.txt'), 'a local edit');
     await mkdir(join(worktrees, 'stray', 'node_modules'), { recursive: true });
     temp = await realpath(await testTempDir('machine-tmp-'));
-    made.push(temp);
     await mkdir(join(temp, 'lf-test-old-leak'));
     await writeFile(join(temp, 'lf-test-old-leak', 'data'), 'x'.repeat(1000));
     await mkdir(join(temp, 'lf-test-new-leak'));
@@ -411,7 +411,6 @@ describe('leftovers in a git repo', () => {
     await utimes(join(temp, 'lf-test-new-leak'), fresh, fresh);
     busy = Bun.spawn(['sleep', '300'], { cwd: join(temp, 'lf-test-busy') });
     const links = await testTempDir('machine-link-');
-    made.push(links);
     link = join(links, 'tmp');
     await symlink(temp, link);
     // Hides untracked and ignored files from a plain git status; at repo
@@ -433,7 +432,6 @@ describe('leftovers in a git repo', () => {
 
   afterAll(async () => {
     busy?.kill();
-    await removeFixtures();
     await Promise.all(
       made.map((dir) => rm(dir, { recursive: true, force: true })),
     );

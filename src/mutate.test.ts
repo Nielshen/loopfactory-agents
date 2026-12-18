@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,9 +14,7 @@ import {
   scoreTenths,
 } from './mutate.ts';
 import type { MutationDeps, MutationOptions, TestOutcome } from './mutate.ts';
-import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
-
-afterAll(removeFixtures);
+import { capture, fixtureRepo } from './quality/test-repo.ts';
 
 const RULES = 'src/rules.ts';
 const LAW = 'src/law.ts';

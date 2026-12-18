@@ -1,17 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import { lineReviewRuns, scanReviewRuns } from './reviews.ts';
 
 const SECRET = 'PROMPT-TEXT-MARKER';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 function agentCall(
   id: string,
@@ -69,7 +62,6 @@ describe('lineReviewRuns', () => {
 describe('scanReviewRuns', () => {
   test('counts each call once across files and never keeps prompt text', async () => {
     const dir = await testTempDir('reviews-');
-    made.push(dir);
     const lines = [agentCall('t1', 'reviewer'), agentCall('t2', 'reviewer')];
     await writeFile(join(dir, 'a.jsonl'), lines.join('\n'));
     await writeFile(join(dir, 'b.jsonl'), lines[0] ?? '');

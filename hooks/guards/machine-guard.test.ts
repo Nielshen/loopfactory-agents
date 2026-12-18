@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../../src/machine/test-temp.ts';
 import { DEFAULT_THRESHOLDS } from '../../src/machine/verdict.ts';
@@ -28,13 +28,6 @@ const BUSY: Sample = {
   disk: undefined,
   processes: undefined,
 };
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 describe('decide', () => {
   test('silent on ok and on events it does not handle', () => {
@@ -222,7 +215,6 @@ describe('fail open', () => {
 describe('repoLimits', () => {
   test('reads plain pairs of machine in harness.config.ts as text', async () => {
     const root = await testTempDir('machine-guard-');
-    made.push(root);
     await writeFile(
       join(root, 'harness.config.ts'),
       `export default {\n  check: { testShards: 2 },\n  machine: {\n    // stopFreeDiskGb: 99,\n    stopFreeDiskGb: 10,\n    block: true,\n  },\n};\n`,
@@ -236,7 +228,6 @@ describe('repoLimits', () => {
 
   test('only the top-level section counts; comments, strings and nested keys do not', async () => {
     const root = await testTempDir('machine-guard-');
-    made.push(root);
     await writeFile(
       join(root, 'harness.config.ts'),
       [
@@ -256,7 +247,6 @@ describe('repoLimits', () => {
 
   test('a computed value or a nested object gives the defaults', async () => {
     const root = await testTempDir('machine-guard-');
-    made.push(root);
     for (const section of [
       'machine: { stopFreeDiskGb: 10, block: isCi }',
       'machine: { stopFreeDiskGb: 10, extra: { a: 1 } }',
@@ -272,7 +262,6 @@ describe('repoLimits', () => {
 
   test('defaults when the file, the section or a value cannot be read', async () => {
     const root = await testTempDir('machine-guard-');
-    made.push(root);
     expect(await repoLimits(root)).toEqual(DEFAULT_THRESHOLDS);
     await writeFile(
       join(root, 'harness.config.ts'),

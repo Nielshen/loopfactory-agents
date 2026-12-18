@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -7,10 +7,8 @@ import {
   parseBlastArgs,
 } from './blast-radius.ts';
 import { testTempDir } from './machine/test-temp.ts';
-import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
+import { capture, fixtureRepo } from './quality/test-repo.ts';
 import type { FixtureRepo } from './quality/test-repo.ts';
-
-afterAll(removeFixtures);
 
 /**
  * `main` holds a small monorepo: a workspace package `@fixture/core` linked

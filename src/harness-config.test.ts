@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_FILE_SIZE } from './check/file-size.ts';
 import { checkPrBody } from './check/pr-body.ts';
@@ -12,16 +12,8 @@ import {
 } from './harness-config.ts';
 import { testTempDir } from './machine/test-temp.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function tempDir(): Promise<string> {
   const dir = await testTempDir('config-');
-  made.push(dir);
   return dir;
 }
 

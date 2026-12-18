@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec } from './check/shared.ts';
 import { fakeGithub } from './stack/fake-github.ts';
@@ -32,13 +32,6 @@ const CLEAN: Worktree = {
   lastActive: NOW - 2 * DAY,
   ignored: [],
 };
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 describe('judge', () => {
   test('removes a merged or long idle worktree, keeps open, dirty, in-use and fresh ones', () => {
@@ -152,7 +145,6 @@ describe('sweep on a temp repo', () => {
     'removes the worktree of a merged PR and its branch, keeps an open one',
     async () => {
       const gh = await fakeGithub('lf-sweep-');
-      made.push(gh.root, `${gh.repo}.worktrees`);
       for (const name of ['done', 'busy']) {
         const added = await addWorktree({
           name,

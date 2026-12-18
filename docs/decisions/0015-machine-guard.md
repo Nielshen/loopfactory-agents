@@ -127,9 +127,11 @@ asks GitHub, stays the tool for that.
   cleaned. A leaked test dir that holds a git repo is listed for a person, never removed, because
   the rule cannot tell it from a real clone.
 - A `bun test` run of the harness works in a temp root of its own, `lf-test-run-` (the preload in
-  `bunfig.toml`, `src/machine/test-preload.ts`), which its child processes inherit, and fails
-  when a test leaves a dir under one of these prefixes in it; tests make theirs with
-  `testTempDir`, which removes them after the test even when it fails. The root goes at the end
-  of the run, with whatever tools left in it.
+  `bunfig.toml`, `src/machine/test-preload.ts`; per test file under `--parallel`), which its
+  child processes inherit, and fails when a test leaves an entry under one of these prefixes in
+  it; tests make theirs with `testTempDir`, which removes them after the test even when it
+  fails. The root goes at the end, with whatever tools left in it, and on SIGINT or SIGTERM. A
+  root a killed run left holds git fixtures, which `--clean` only lists, so the next run removes
+  it instead: once its owner-pid marker is an hour old and that process is gone.
 
 Up: [decisions](index.md).

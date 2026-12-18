@@ -1,11 +1,9 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { architecture, parseArchitectureArgs } from './architecture.ts';
-import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
+import { capture, fixtureRepo } from './quality/test-repo.ts';
 import type { FixtureRepo } from './quality/test-repo.ts';
-
-afterAll(removeFixtures);
 
 /**
  * `main` holds two workspace packages, `app` (depends on nothing yet) and

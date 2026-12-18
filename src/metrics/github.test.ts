@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
@@ -17,20 +17,12 @@ import type { MergedPr } from './github.ts';
 const RECORDED = join(import.meta.dir, 'fixtures', 'gh-merged-prs.jsonl');
 const RANGE = { since: '2026-11-01', until: '2026-11-28' };
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 /** A `gh` on PATH that logs its arguments and prints `stdout`, or fails. */
 async function stubGh(
   stdout: string,
   code = 0,
 ): Promise<{ env: Record<string, string | undefined>; argsFile: string }> {
   const dir = await testTempDir('metrics-gh-');
-  made.push(dir);
   const output = join(dir, 'output.txt');
   const argsFile = join(dir, 'args.txt');
   await writeFile(output, stdout);

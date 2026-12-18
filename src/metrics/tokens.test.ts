@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import { INVALID_NAME } from '../usage/transcript.ts';
@@ -9,16 +9,8 @@ import { lineTokens, safeBranch, scanTokens } from './tokens.ts';
 const SECRET = 'PROMPT-TEXT-MARKER';
 const CWD = '/home/user/code/app';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function temp(): Promise<string> {
   const dir = await testTempDir('metrics-tokens-');
-  made.push(dir);
   return dir;
 }
 

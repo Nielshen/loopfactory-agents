@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseRestackArgs, restack } from './restack.ts';
 import { parseMergeArgs, stackMerge } from './stack-merge.ts';
@@ -29,13 +29,6 @@ const BODY =
   '## Summary\n\nx\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: ready.\nFriction: none\n<!-- handoff:end -->\n';
 const SLOW = 30_000;
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 function capture(): {
   io: { log: (l: string) => void; error: (l: string) => void };
   out: string[];
@@ -56,7 +49,6 @@ function capture(): {
  */
 async function twoTasks(): Promise<Fixture> {
   const gh = await fakeGithub('lf-stack-merge-');
-  made.push(gh.root, `${gh.repo}.worktrees`);
   const realGit = Bun.which('git') ?? '/usr/bin/git';
   const gitLog = join(gh.root, 'git-calls');
   await writeFile(

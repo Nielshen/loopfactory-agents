@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { chmod, mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import {
@@ -26,16 +26,8 @@ const UNSAFE_NAMES = [
   'quote"d',
 ];
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function temp(): Promise<string> {
   const dir = await testTempDir('usage-transcripts-');
-  made.push(dir);
   return dir;
 }
 

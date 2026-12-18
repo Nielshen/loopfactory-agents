@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { checkContextBudget } from '../check/context-budget.ts';
 import { context } from '../context.ts';
@@ -12,14 +12,6 @@ import {
   totalChars,
 } from './measure.ts';
 import type { ContextDirs } from './measure.ts';
-
-const made: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    made.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 describe('measureContext', () => {
   test('lists the plugin and app items as a session sees them, largest first', async () => {
@@ -303,6 +295,5 @@ async function write(root: string, path: string, text: string): Promise<void> {
 
 async function temp(): Promise<string> {
   const dir = await testTempDir('context-');
-  made.push(dir);
   return dir;
 }

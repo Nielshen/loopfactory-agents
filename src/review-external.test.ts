@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { lookup } from 'node:dns/promises';
 import {
   chmod,
@@ -7,7 +7,6 @@ import {
   mkdir,
   readFile,
   rename,
-  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -41,16 +40,8 @@ const OCI: Runtime = { cli: 'docker', kind: 'oci' };
 /** A runtime whose probe always succeeds, for tests that stop before a sandbox runs. */
 const NO_SANDBOX: Runtime = { cli: 'true', kind: 'oci' };
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function tempDir(): Promise<string> {
   const dir = await testTempDir('review-test-');
-  made.push(dir);
   return dir;
 }
 

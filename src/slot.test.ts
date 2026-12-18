@@ -1,17 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from './machine/test-temp.ts';
 import { BUSY, acquireSlot, holders, slot, slotDir } from './slot.ts';
 import type { SlotKind } from './slot.ts';
 import { tempRepo } from './stack/test-repo.ts';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 async function setup(): Promise<{
   env: Record<string, string | undefined>;
@@ -22,7 +15,6 @@ async function setup(): Promise<{
   const state = await realpath(await testTempDir('slot-state-'));
   const first = await tempRepo('lf-slot-a-');
   const second = await tempRepo('lf-slot-b-');
-  made.push(state, first.root, second.root);
   const env = { ...first.env, LOOPFACTORY_STATE_DIR: state };
   return { env, dir: slotDir(env), a: first.repo, b: second.repo };
 }

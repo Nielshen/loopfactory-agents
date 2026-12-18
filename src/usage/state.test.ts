@@ -1,20 +1,12 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import { count, readState, recordState, statePath } from './state.ts';
 import type { CountEntry, Counts } from './state.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function file(): Promise<string> {
   const dir = await testTempDir('usage-state-');
-  made.push(dir);
   return join(dir, 'nested', 'usage.jsonl');
 }
 

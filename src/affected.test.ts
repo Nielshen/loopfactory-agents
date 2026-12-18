@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { planChanged, projectOf, runChangedTools } from './affected.ts';
 import type { ProjectConfig } from './harness-config.ts';
@@ -44,17 +44,9 @@ const FILES: Record<string, string> = {
     "import { expect, test } from 'bun:test';\ntest('c', async () => { const data = await import('../fixtures/data.json'); expect(data.c).toBe(3); });\n",
 };
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 /** A three-project repo on a feature branch, nothing changed yet. */
 async function projects(): Promise<TempRepo> {
   const repo = await tempRepo('lf-affected-');
-  made.push(repo.root);
   for (const [file, text] of Object.entries(FILES)) {
     await mkdir(dirname(join(repo.repo, file)), { recursive: true });
     await writeFile(join(repo.repo, file), text);

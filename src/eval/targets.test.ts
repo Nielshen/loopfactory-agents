@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import { testTempDir } from '../machine/test-temp.ts';
@@ -20,13 +20,6 @@ import {
   targetPlugins,
 } from './targets.ts';
 
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map(async (dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
-
 async function git(root: string, ...args: string[]): Promise<string> {
   const result = await exec(
     ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
@@ -43,7 +36,6 @@ async function put(root: string, path: string, content: string): Promise<void> {
 
 async function repo(): Promise<string> {
   const root = await testTempDir('targets-');
-  made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.claude-plugin/plugin.json', '{"name":"p"}\n');
   await put(root, 'skills/tdd-loop/SKILL.md', 'loop\n');

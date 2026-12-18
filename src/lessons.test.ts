@@ -1,16 +1,9 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExecResult } from './check/shared.ts';
 import { lessons, resolveRef } from './lessons.ts';
 import { testTempDir } from './machine/test-temp.ts';
-
-const made: string[] = [];
-afterAll(async () => {
-  await Promise.all(
-    made.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 function capture(): {
   io: { log: (line: string) => void; error: (line: string) => void };
@@ -56,7 +49,6 @@ function fakeGh(states: Record<string, string>, calls: string[][]) {
 describe('lessons --open', () => {
   test('lists the rule pull requests of lesson files and merged handoffs that are not merged', async () => {
     const root = await testTempDir('lessons-open-');
-    made.push(root);
     await mkdir(join(root, 'docs/lessons'), { recursive: true });
     await writeFile(
       join(root, 'docs/lessons/a.md'),

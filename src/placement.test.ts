@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -9,9 +9,7 @@ import {
   placementTable,
 } from './placement.ts';
 import type { NewApp, RepoFacts } from './placement.ts';
-import { fixtureRepos, removeFixtures, repo } from './placement/test-repos.ts';
-
-afterAll(removeFixtures);
+import { fixtureRepos, repo } from './placement/test-repos.ts';
 
 const APP: NewApp = {
   name: 'shop-status',

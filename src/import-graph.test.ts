@@ -1,8 +1,6 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { buildImportGraph, moduleRequests } from './import-graph.ts';
-import { fixtureRepo, removeFixtures } from './quality/test-repo.ts';
-
-afterAll(removeFixtures);
+import { fixtureRepo } from './quality/test-repo.ts';
 
 describe('moduleRequests', () => {
   test('reads import-equals with a require literal, plain or exported', () => {
