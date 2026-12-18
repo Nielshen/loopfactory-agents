@@ -25,5 +25,7 @@
   opt-in second plugin, guidance and never a gate.
 - [0012-secrets-identity-first.md](0012-secrets-identity-first.md): secrets are identity first
   and rotated automatically; manual rotation is a registered exception.
+- [0014-wasm-app-architecture.md](0014-wasm-app-architecture.md): proposed; a wasm app is one
+  component with an embedded frontend, one host seam, generated types and no state in memory.
 
 Up: [docs](../index.md).
