@@ -345,14 +345,56 @@ describe('the rust-wasm shape', () => {
     expect(files.get('harness.config.ts')).toContain(
       "  check: { lint: 'warn' },\n});",
     );
-    expect(files.get('AGENTS.md')).toContain('Agents leave zero lint warnings');
+    const agents = files.get('AGENTS.md') ?? '';
+    expect(agents).toContain(
+      'Agents leave zero lint warnings, whatever `check.lint` says',
+    );
+    expect(agents).toContain(
+      '- Rust as a wasm component, checked through Bun, made from the loopfactory shape `rust-wasm`',
+    );
+    expect(agents).not.toContain('Bun and TypeScript');
+    expect(agents).not.toContain('acceptance/');
+    expect(agents).toContain('this shape has no acceptance runner yet');
     const ours = await renderRepo(await input());
     expect(ours.get('harness.config.ts')).not.toContain('check:');
     expect(ours.get('AGENTS.md')).not.toContain('lint warnings');
+    expect(ours.get('AGENTS.md')).toContain(
+      '- Bun and TypeScript, made from the loopfactory shape `bun-web`',
+    );
+    expect(ours.get('AGENTS.md')).toContain(
+      'suites in `acceptance/`, run with\n  `bunx loopfactory acceptance`.',
+    );
     expect(ours.get('harness.config.ts')).toContain("shape('bun-web'))],\n});");
     const ignored = (files.get('.gitignore') ?? '').split('\n');
     expect(ignored).toContain('node_modules/');
     expect(ignored).toContain('/target');
     expect(ignored.filter((line) => line === '/target')).toHaveLength(1);
+  });
+
+  test('the strictest shape sets the repo level: one project of ours keeps it at error', async () => {
+    const base = await input();
+    const mixed = await renderRepo({
+      ...base,
+      projects: [
+        project('status', shape('rust-wasm')),
+        project('client', shape('bun-web'), { path: 'apps/client' }),
+      ],
+    });
+    expect(mixed.get('harness.config.ts')).not.toContain('check:');
+    expect(mixed.get('AGENTS.md')).not.toContain('lint warnings');
+    expect(mixed.get('AGENTS.md')).toContain(
+      '- Rust as a wasm component, checked through Bun; Bun and TypeScript, made from',
+    );
+    expect(mixed.get('AGENTS.md')).toContain('suites in `acceptance/`');
+    const customer = await renderRepo({
+      ...base,
+      projects: [
+        project('status', shape('rust-wasm')),
+        project('worker', shape('rust-wasm'), { path: 'apps/worker' }),
+      ],
+    });
+    expect(customer.get('harness.config.ts')).toContain(
+      "  check: { lint: 'warn' },",
+    );
   });
 });

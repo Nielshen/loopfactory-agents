@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { SHAPES_DIR } from '../harness-facts.ts';
 import { shapeDefinition } from '../shape.ts';
 import { RUST_CHANNEL, WASM_TARGET, cargo, cargoSteps } from './cargo.ts';
-import { effectiveLint, missingGates } from './toolchain.ts';
+import { effectiveLint, missingGates, stepKey } from './toolchain.ts';
 import type { ProjectContext } from './toolchain.ts';
 import { toolchainById, toolchainsAt } from './index.ts';
 
@@ -65,6 +65,43 @@ describe('the cargo toolchain', () => {
     expect(lenient.filter((step) => !lintSteps.has(step.name))).toEqual(
       strict.filter((step) => !lintSteps.has(step.name)),
     );
+  });
+
+  test('a step whose result depends on the lint level has another cache key at each level', () => {
+    for (const ci of [false, true]) {
+      const strict = cargoSteps({ ...PROJECT, ci, diff: 'pr.diff' });
+      const lenient = cargoSteps({
+        ...PROJECT,
+        ci,
+        diff: 'pr.diff',
+        lint: 'warn',
+      });
+      const lenientKeys = new Map(
+        lenient.map((step) => [step.name, stepKey(step)]),
+      );
+      const levelBound = strict.filter((step) => step.showOutput === false);
+      expect(levelBound.map((step) => step.name).toSorted()).toEqual(
+        ['clippy', `clippy:${WASM_TARGET}`, 'rustdoc'].toSorted(),
+      );
+      for (const step of levelBound)
+        expect(stepKey(step)).not.toBe(lenientKeys.get(step.name));
+    }
+  });
+
+  test('stepKey takes the command and the environment, in any key order', () => {
+    const step = cargoSteps(PROJECT).find((entry) => entry.name === 'nextest');
+    if (step === undefined) throw new Error('no nextest step');
+    const reordered = {
+      ...step,
+      env: Object.fromEntries(Object.entries(step.env ?? {}).toReversed()),
+    };
+    expect(stepKey(reordered)).toBe(stepKey(step));
+    expect(stepKey({ ...step, env: { ...step.env, TZ: 'CET' } })).not.toBe(
+      stepKey(step),
+    );
+    expect(
+      stepKey({ ...step, command: [...step.command, '--no-fail-fast'] }),
+    ).not.toBe(stepKey(step));
   });
 
   test('clippy runs for the host and the component target with warnings as errors', () => {
@@ -169,6 +206,28 @@ describe('the rust-wasm shape and the cargo module agree', () => {
     await readFile(join(SHAPE_PROJECT, 'Cargo.toml.tmpl'), 'utf8');
     for (const config of cargo.configs)
       expect(await readFile(join(SHAPE_PROJECT, config), 'utf8')).not.toBe('');
+  });
+
+  test('Cargo.toml denies #[allow] at every level, so a deny-by-default lint is loosened only by #[expect] with a reason', async () => {
+    const manifest = await readFile(
+      join(SHAPE_PROJECT, 'Cargo.toml.tmpl'),
+      'utf8',
+    );
+    expect(manifest).toContain('\nallow_attributes = "deny"\n');
+    expect(manifest).toContain('\nallow_attributes_without_reason = "deny"\n');
+    expect(manifest).not.toMatch(/^all = /mu);
+  });
+
+  test('deny.toml ships an empty build-script allow list, as an absent one allows every build script', async () => {
+    const policy = await readFile(join(SHAPE_PROJECT, 'deny.toml'), 'utf8');
+    expect(policy).toMatch(/^allow-build-scripts = \[\]$/mu);
+    for (const target of [
+      WASM_TARGET,
+      'x86_64-unknown-linux-gnu',
+      'aarch64-unknown-linux-gnu',
+      'aarch64-apple-darwin',
+    ])
+      expect(policy).toContain(`"${target}"`);
   });
 
   test('the shape pins the toolchain and nextest the module pins', async () => {

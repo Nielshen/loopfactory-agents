@@ -1,7 +1,12 @@
 # The product's own lists are marked; the rest is the harness's.
 
 [graph]
-targets = ["wasm32-wasip2", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+targets = [
+  "wasm32-wasip2",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+]
 
 [advisories]
 # product: the git mirror of the RustSec advisory database, for offline runs
@@ -38,8 +43,10 @@ skip = []
 [bans.build]
 executables = "deny"
 interpreted = "deny"
-# product: the crates whose build script or proc macro may run
-# allow-build-scripts = [{ crate = "proc-macro2" }]
+# product: the crates whose build script may run, e.g. { crate = "proc-macro2" }.
+# Empty means none; an absent list would allow every build script. Proc macros
+# are not listed here: executables and interpreted cover them.
+allow-build-scripts = []
 
 [sources]
 unknown-registry = "deny"

@@ -48,6 +48,19 @@ export function effectiveLint(
   return agent ? 'error' : configured;
 }
 
+/**
+ * What a cached pass is keyed on besides the files git sees: the command and
+ * its environment. Every input that changes a step's result, such as the
+ * effective lint level, must show in one of them, so a pass at `warn` is
+ * never reused for a run at `error`.
+ */
+export function stepKey(step: Step): string {
+  const env = Object.entries(step.env ?? {}).toSorted(([left], [right]) =>
+    left < right ? -1 : 1,
+  );
+  return JSON.stringify([step.command, env]);
+}
+
 /** The required gates no step of `toolchain` covers for `project`. */
 export function missingGates(
   toolchain: Toolchain,
@@ -112,7 +125,11 @@ export interface Step {
    * `target/`); steps without a lane run side by side.
    */
   readonly lane?: string;
-  /** A pass is cached on the files' key; false when the result depends on more (an advisory database). */
+  /**
+   * A pass is cached on the files git sees plus `stepKey` (the command and
+   * its environment); false when the result depends on more (an advisory
+   * database, the clock).
+   */
   readonly cacheable: boolean;
   /** `check`: every run; `ci`: CI and on request only. */
   readonly when: 'check' | 'ci';

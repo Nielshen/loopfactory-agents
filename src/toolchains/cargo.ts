@@ -4,8 +4,11 @@
  * cargo-llvm-cov and cargo-mutants, for the shape `rust-wasm`. Every cargo
  * call is `--locked`, and `--frozen` offline. Lints are warnings in
  * `Cargo.toml`; at the `error` level clippy and rustdoc run with
- * `-D warnings`, at `warn` they report and pass. rustc's and Clippy's
- * deny-by-default lints (Clippy's `correctness` group) fail in both.
+ * `-D warnings` (in clippy's arguments and in `RUSTDOCFLAGS`, both part of
+ * `stepKey`), at `warn` they report and pass. rustc's and Clippy's
+ * deny-by-default lints (Clippy's `correctness` group) fail in both, and
+ * `Cargo.toml` denies `#[allow]` in both, so they cannot be silenced
+ * without an `#[expect]` and its reason.
  *
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.

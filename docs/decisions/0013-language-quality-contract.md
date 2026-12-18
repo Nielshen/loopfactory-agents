@@ -11,7 +11,7 @@ Accepted, owner 2026-12-18: the Rust stack as proposed, and strictness per repo:
 `error`, customer apps default to `warn` and can be switched, the deny-by-default groups always
 fail, and agents always leave zero warnings; and three speed defaults: `opt-level = 2` for
 dependencies in the dev profile, mold for native Linux builds only, and sccache in CI but off
-locally (read-only in workspaces) ([owner decisions](#owner-decisions-2026-12-18)).
+locally (read-only on agents' and developers' machines) ([owner decisions](#owner-decisions-2026-12-18)).
 The shape `rust-wasm` and the toolchain interface with its Rust module are in the repo; `check`
 does not run them yet ([step 22](../plan/build/step-22-toolchains.md)).
 The general rules are in the [quality contract](../guides/quality-contract.md), the Rust
@@ -70,8 +70,12 @@ with a minimum per file; coverage is a report.
   advisories, licences and sources. Only style, pedantic and restriction lints follow the switch.
 - **Agents leave zero warnings in both.** A run of `check` inside a coding agent's session
   (`CLAUDECODE=1`, or `LOOPFACTORY_AGENT=1`) uses `error` whatever the repo says
-  (`effectiveLint`), so the duty does not depend on CI or on prose; the new repo's `AGENTS.md`
-  says it until step 22 enforces it.
+  (`effectiveLint`). That covers an agent that runs `check` itself, and only once step 22 wires
+  `effectiveLint` into `check`; until then the new repo's `AGENTS.md` says it. CI in a `warn`
+  repo does not catch an agent's warnings, since CI runs at the repo's level, and an agent other
+  than Claude Code is covered only where its runs set `LOOPFACTORY_AGENT=1`: the harness's own
+  agent runs and runner images must set it, and step 22 plans `error` in CI for an agent's pull
+  request.
 
 ### 3. A language is a shape plus a toolchain module
 
@@ -91,7 +95,7 @@ with a minimum per file; coverage is a report.
 | Gate | Rust |
 |---|---|
 | `format` | `rustfmt`, stable options only |
-| `lint`, `build` | `clippy` for the host and `wasm32-wasip2`, with `-D warnings` at `error`: the default groups, `pedantic` as a group, fourteen restriction picks, `unsafe_code` denied |
+| `lint`, `build` | `clippy` for the host and `wasm32-wasip2`, with `-D warnings` at `error`: the default groups, `pedantic` as a group, fourteen restriction picks, `unsafe_code` and `#[allow]` denied |
 | `test` | `cargo-nextest` and doc tests; `insta` and `proptest` as dev-dependencies |
 | `docs` | rustdoc lints, with `-D warnings` at `error` |
 | `unused` | `cargo-machete` |
@@ -101,10 +105,14 @@ with a minimum per file; coverage is a report.
 
 - **Levels.** Lints are `warn` in `Cargo.toml`, so the red phase of a test still compiles and
   `cargo-mutants` can build its mutants; `check` adds `-D warnings` at `error`. The file does not
-  name `clippy::all`, whose `warn` would lower the deny-by-default `correctness` group; only the
-  two `unsafe` lints are set to `deny`.
-- **Loosening** is `#[expect(lint, reason = "…")]`; `allow_attributes` refuses `#[allow]`, and an
-  expectation that stops firing is a warning, so the ratchet comes from the compiler.
+  name `clippy::all`, whose `warn` would lower the deny-by-default `correctness` group. Four lints
+  are `deny` at both levels: the two `unsafe` lints, and `allow_attributes` with
+  `allow_attributes_without_reason`, so a deny-by-default lint is not silenced by a bare
+  `#[allow]` in a `warn` repo either.
+- **Loosening** is `#[expect(lint, reason = "…")]`; `allow_attributes` refuses an outer
+  `#[allow]` at both levels, and an expectation that stops firing is a warning, so the ratchet
+  comes from the compiler. Clippy does not check an inner `#![allow(…, reason = "…")]`; the
+  `loosened` rule of step 22 lists it with every `#[expect]`, so no loosening goes unseen.
 - **`unsafe_code` is `deny`, not `forbid`,** because the WIT bindings that `wit-bindgen`
   generates hold `unsafe` code and only their module may expect it.
 - **Toolchain:** `rust-toolchain.toml` with an exact channel (1.100.1), its dist manifest pinned
@@ -119,10 +127,10 @@ with a minimum per file; coverage is a report.
 - Accepted as recommended: Clippy's `pedantic` as a whole group; lints at `warn` in
   `Cargo.toml`; config copies with a drift rule; `cargo-vet` only where a crate is admitted to the
   mirror.
-- Speed defaults, confirmed: `[profile.dev.package."*"] opt-level = 2` in the shape (the prebuilt
-  dependency cache uses the same profile); mold for native Linux builds only, set in build images
-  or the environment; sccache in CI and on platform runners, read-only in workspaces, off for
-  local builds. Not adopted: wild, Cranelift and the nightly parallel frontend; `cargo-hakari`
+- Speed defaults, confirmed: `[profile.dev.package."*"] opt-level = 2` in the shape (a shared prebuilt
+  build cache must use the same profile); mold for native Linux builds only, set in build images
+  or the environment; sccache in CI and on build runners, which alone write it, read-only on
+  agents' and developers' machines, off for local builds. Not adopted: wild, Cranelift and the nightly parallel frontend; `cargo-hakari`
   only past about 5 crates or on duplicate feature builds
   ([Rust guide, speed](../guides/rust.md#speed)).
 - Strictness is the per-repo setting of section 2, `error` for our repos and `warn` for the
@@ -156,7 +164,7 @@ with a minimum per file; coverage is a report.
   **cargo-crev:** little coverage of the crates in question. Rejected.
 - **`no_std` components:** `wasm32-wasip2` has `std`, and an embedded frontend dominates the size.
   Only if a size budget fails.
-- **Component tests in an own wasmtime embedding:** need a fake `wasmcloud:nats` host and compile
+- **Component tests in an own wasmtime embedding:** need fakes of the host's own interfaces and compile
   wasmtime into the test build. Deferred until the fakes miss a failure.
 
 ## Costs

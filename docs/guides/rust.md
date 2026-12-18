@@ -73,8 +73,12 @@ release profile. Checked with Rust 1.96 on 2026-12-18: every lint name is known,
 expectation rule below behaves as described.
 
 - **Levels.** Lints are `warn` in the file, so the red phase of a test still compiles and
-  `cargo-mutants` can build its mutants; at `'error'` `check` passes `-D warnings`. Only
-  `unsafe_code` and `unsafe_op_in_unsafe_fn` are set to `deny`.
+  `cargo-mutants` can build its mutants; at `'error'` `check` passes `-D warnings`. Four lints
+  are `deny` at both levels: `unsafe_code`, `unsafe_op_in_unsafe_fn`, `allow_attributes` and
+  `allow_attributes_without_reason`. The last two keep the deny-by-default lints failing at
+  `'warn'`: without them, a bare `#[allow(clippy::absurd_extreme_comparisons)]` or
+  `#[allow(unsafe_code)]` passes a `warn` run (checked with Rust 1.96 on 2026-12-18; with them
+  it fails).
 - **Groups.** Clippy's default groups as they come: `correctness` denies, `suspicious`, `style`,
   `complexity` and `perf` warn. The file does not name `clippy::all`: setting it to `warn` would
   lower `correctness` too. `pedantic` is on as a group, with `priority = -1` so a single lint
@@ -93,7 +97,9 @@ expectation rule below behaves as described.
 - **Loosening.** `#[expect(clippy::indexing_slicing, reason = "…")]` on the smallest item. An
   expectation that no longer fires is itself a warning (`unfulfilled_lint_expectations`), so a
   fixed finding forces the expectation out in the same PR: the shrinking baseline of
-  [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file.
+  [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file. `allow_attributes`
+  checks outer attributes only: an inner `#![allow(lint, reason = "…")]` passes Clippy, so
+  step 22's `loosened` rule lists it beside every `#[expect]`.
 - **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
   bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
   pure library crate may still add `#![forbid(unsafe_code)]`.
@@ -151,9 +157,12 @@ the harness's.
 - **Licences** are permissive only (Apache-2.0, with or without the LLVM exception, MIT,
   BSD-3-Clause, ISC, Unicode-3.0, Zlib); a product adds one with a pull request of its own.
 - **Bans.** Two versions of one crate are red unless the product names the duplicate with a
-  reason; wildcards are red. `[bans.build]` refuses executables and scripts in crates, and lists
-  the crates allowed to run code at build time: with a curated list this is short and reviewed,
-  and it is where a new `build.rs` first shows.
+  reason; wildcards are red. `[bans.build]` refuses executables and scripts in the crates that
+  run at build time (build scripts and proc macros), and `allow-build-scripts` lists the crates
+  whose build script may run. The shape ships it empty: an absent list allows every build script,
+  an empty one none ([cargo-deny, `[bans.build]`](https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html)).
+  With a curated list the entries are few and reviewed, and a new `build.rs` shows there first.
+  The graph targets are the component, x86_64 and aarch64 Linux and aarch64 macOS.
 - **Sources.** Source replacement keeps the crates.io id in `Cargo.lock` while every download
   goes to the mirror, so `allow-registry` names crates.io and everything else (another registry,
   any git source) is red. That the download really went to the mirror is the job of
@@ -183,8 +192,8 @@ the product's sparse mirror; the product names its index there.
 - **`wit-bindgen`** is pinned exactly (`=0.60.0` in the kit; upstream is at 0.64.1). Its version
   moves only with the host: a bump is a kit pull request with the smoke test green.
 - **Tests in a host.** The app runs natively against the fakes in every `check`; the component
-  runs under `wash dev` against a local NATS in the product's CI smoke test. `wasmtime serve`
-  cannot stand in: it provides `wasi:http` but not `wasmcloud:nats`. An own wasmtime host with
+  runs under `wash dev` in the product's CI smoke test. `wasmtime serve` cannot stand in: it
+  provides `wasi:http` but none of the host's own interfaces. An own wasmtime host with
   fake host interfaces comes only after a failure the fakes missed.
 - **`no_std`** is not used: `wasm32-wasip2` has `std`, and the embedded frontend dominates the
   size. `wit-bindgen` with `async-spawn` builds under `no_std` with `alloc` if a budget ever
@@ -197,8 +206,9 @@ the product's sparse mirror; the product names its index there.
   `todo` is linted. `loopfactory red` reads nextest's JUnit report and accepts a failure whose
   message is an assertion (`assertion failed`, ``assertion `left == right` failed``, an `insta`
   snapshot mismatch, a `proptest` failure with its minimal case).
-- **Mutation.** `.cargo/mutants.toml` sets `test_tool = "nextest"` and `cap_lints = true`
-  (mutants that delete code would otherwise trip the lints). The score is caught over caught plus
+- **Mutation.** `check` runs `cargo mutants --in-diff` with `--test-tool nextest` and
+  `--cap-lints=true` (mutants that delete code would otherwise trip the lints); the shape has no
+  `.cargo/mutants.toml`. The score is caught over caught plus
   missed, timeouts counted as caught, unviable mutants left out. Behaviour covered only by a doc
   test shows as missed under nextest: test it in a unit test.
 
@@ -208,24 +218,24 @@ Rust has no counterpart to oxc for its linter: Clippy is a driver of `rustc` and
 information, so linting costs a type check of the crate. The levers are the compiler's, decided
 by the owner on 2026-12-18. Three defaults are owner-confirmed: `opt-level = 2` for
 dependencies in the dev profile, mold for native Linux builds only, and sccache in CI but off
-locally (read-only in workspaces).
+locally (read-only on agents' and developers' machines).
 
 | Lever | What it buys | Decision |
 |---|---|---|
 | `cargo-nextest` | tests in parallel processes, fail-fast | in the shape |
 | `cargo check` and [bacon](https://github.com/Canop/bacon) for the inner loop, Clippy in the gate | type checking without code generation, on every save; Clippy is a check plus lints | the default; bacon is a developer's tool from the mirror, not a `check` step |
 | `cargo-machete` over `cargo-udeps` | a text scan instead of a nightly build | in the shape |
-| `[profile.dev.package."*"] opt-level = 2` | dependencies optimised once, the app's own code at `opt-level` 0 and quick to rebuild; tests that lean on a dependency (parsing, hashing) run faster | in the shape. The prebuilt read-only dependency cache must be built with the same profile, or every lookup misses |
+| `[profile.dev.package."*"] opt-level = 2` | dependencies optimised once, the app's own code at `opt-level` 0 and quick to rebuild; tests that lean on a dependency (parsing, hashing) run faster | in the shape. A shared read-only build cache must be built with the same profile, or every lookup misses |
 | `debug = "line-tables-only"` in `[profile.dev]` | less debug info to write and link | in the shape |
-| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on runners and workspace VMs, set in the build image or environment (clang as the linker with `-C link-arg=-fuse-ld=mold`, through `RUSTFLAGS` or the image's own Cargo config), never in the repo's `.cargo/config.toml`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
+| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on CI runners and remote dev VMs, set in the build image or environment (clang as the linker with `-C link-arg=-fuse-ld=mold`, through `RUSTFLAGS` or the image's own Cargo config), never in the repo's `.cargo/config.toml`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
 | Linker on macOS | Apple's `ld` | the default, unchanged |
 | Linker for `wasm32-wasip2` | links through `wasm-component-ld` on LLVM's `wasm-ld` | nothing to choose; a native linker gains nothing there |
-| [sccache](https://github.com/mozilla/sccache) | a compile cache shared across machines | in CI and on platform runners, which alone write it; workspaces read it only (`SCCACHE_S3_RW_MODE=READ_ONLY`), as the product's build rules require; off for local incremental dev builds. It caches dependencies, not the workspace's own `cdylib` or incremental crates |
+| [sccache](https://github.com/mozilla/sccache) | a compile cache shared across machines | in CI and on build runners, which alone write it; agents' and developers' machines read it only (sccache's read-only mode for a shared bucket); off for local incremental dev builds. It caches dependencies, not the project's own `cdylib` or incremental crates |
 | [cargo-hakari](https://github.com/guppy-rs/guppy/tree/main/tools/hakari) | one "workspace-hack" crate so dependencies build once with unified features | not a default; adopted when a workspace grows past about 5 crates, or when the same dependency is seen building twice with different features |
 | [wild](https://github.com/davidlattimore/wild) | a faster linker still | not adopted: experimental; Linux only |
 | Cranelift backend, parallel frontend | faster dev code generation, a parallel `rustc` frontend | not adopted: both need nightly `-Z` flags, and the toolchain is pinned to stable for reproducibility and the supply chain; Cranelift has no `wasm32` target. Re-checked when either reaches stable |
 
-What remains is a warm `target/`: the agent's workspace keeps its own, and the read-only shared
+What remains is a warm `target/`: each working copy keeps its own, and a shared read-only build
 cache fills it for a cold start. No speed figure here is measured; step 22's spike times the
 template with and without each lever.
 
@@ -253,7 +263,7 @@ Read on 2026-12-18.
   [WASI P3 and `wasmtime serve`](https://wasi.dev/releases/wasi-p3).
 - [wasmCloud releases](https://github.com/wasmCloud/wasmCloud/releases) (2.14.0 of 2026-12-16).
 - Speed: [rust-lld default on x86_64 Linux in 1.90](https://blog.rust-lang.org/2025/09/18/Rust-1.90.0/),
-  [sccache S3 read-only mode](https://github.com/mozilla/sccache/blob/main/docs/S3.md),
+  [sccache read-only mode](https://github.com/mozilla/sccache/blob/main/docs/S3.md),
   [Cranelift backend](https://github.com/rust-lang/rustc_codegen_cranelift),
   [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides); bacon
   3.27.0, mold 3.0.0, wild 0.11.0, sccache 0.21.0.
@@ -263,7 +273,7 @@ Read on 2026-12-18.
 To settle in step 22's spike, before anything is wired:
 
 - that `wit_bindgen::generate!` output triggers `unsafe_code`, and whether `allow_attributes`
-  and `pedantic` fire on the generated module;
+  (now `deny`, so a hit fails the build) and `pedantic` fire on the generated module;
 - that `wasm-tools validate` 1.264.0 accepts a WASI P3 component with async exports without
   `--features`;
 - that `Cargo.lock` keeps the crates.io source id under source replacement to a sparse mirror,

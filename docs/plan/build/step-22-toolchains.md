@@ -17,7 +17,10 @@ registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is
 - **Runner:** for each project (`projects` of `harness.config.ts`, else the root),
   `toolchainsAt(path)` gives its toolchains; `check` runs their `steps()` with
   `{ path, offline, ci, lint, artifacts, diff }`, where `lint` is
-  `effectiveLint(check.lint, env)`: the repo's level, `error` in an agent's session. A passing
+  `effectiveLint(check.lint, env)`: the repo's level, `error` in an agent's session. The
+  harness's own agent runs and the runner images set `LOOPFACTORY_AGENT=1`; CI uses `error` for
+  a pull request an agent wrote (its `Claude-Session` trailer or an agent label), so CI in a
+  `warn` repo catches an agent's warnings too. A passing
   step with `showOutput` prints its output, so a `warn` repo sees its findings. Gates map to the existing parts, so `--only` and the
   CI jobs stay: `format`, `lint`, `build` to `types`, `test` and `docs` to `tests`; `unused`,
   `advisories`, `licences` and `sources` run as rules; `artifact` is a new part; `coverage` and
@@ -29,18 +32,20 @@ registry (`src/toolchains/index.ts`) and the shape `rust-wasm`. Nothing below is
   `sizeBudget` is checked after a pass and the size printed with its change.
 - **Rules:** `toolchain-config` (each module's `configs` match what the project's shape renders,
   outside the product's marked lists; a product may be stricter); the `loosened` rule lists every
-  Rust `#[expect(…, reason = …)]`.
+  Rust `#[expect(…, reason = …)]` and every inner `#![allow(…)]`, which Clippy's
+  `allow_attributes` does not check; a lint lowered in `Cargo.toml`'s `[lints]` is a finding.
 - **Tool pins:** each module's `tools` with their SHA-256 per platform, read from
   `LOOPFACTORY_TOOLS` or `PATH`; another version is a finding, as for `gitleaks`.
   `CONTRIBUTING.md` and `setup` say how to fetch them from the mirror.
-- **Cache:** a step with `cacheable` is keyed like a TypeScript tool (the files git sees and the
-  command); `deny` is not cacheable.
+- **Cache:** a step with `cacheable` is keyed on the files git sees plus `stepKey` (its command
+  and environment), so rustdoc's `RUSTDOCFLAGS` and clippy's `-D warnings` keep the two lint
+  levels apart; `deny` is not cacheable.
 - **`--changed`:** a changed file matching a project's `affects` runs that project's steps; the
   whole Cargo workspace, as incremental builds make that cheap.
 - **`red` and `mutate`:** a runner per toolchain. Rust: nextest's JUnit report, assertion failures
   only; `cargo mutants --in-diff` for the targets of `mutation.targets`, scored as for TypeScript.
 - **Done when:** a fixture repo rendered from `rust-wasm` is green; one finding per gate turns it
-  red (a format diff, an `unwrap`, a failing test, a doc warning, an unused crate, a git
+  red (a format diff, an `unwrap`, a failing test, a doc warning, a bare `#[allow]` over a `correctness` lint at `warn`, an unused crate, a git
   dependency, a GPL crate, a changed import in the WIT snapshot, a component over budget); a
   second `check` on unchanged files runs no cacheable step; offline with the crates fetched, it is
   green.
@@ -68,6 +73,9 @@ about TypeScript, one move per PR, each behaviour-preserving with the existing t
    TypeScript today. Until they do, `bun.ts` declares them as known gaps, which `check` prints as
    notices instead of failing; each gap closes with its own PR.
 6. **Last:** `check.ts` and `affected.ts` no longer import a TypeScript tool by name.
+
+- **Per project, later:** `check.lint` is one level for the repo; a new repo takes the strictest
+  of its shapes. A level per project waits for a repo that mixes ours and a customer's.
 
 - **Reads:** [section 4](../coding-standards.md), [section 5](../inheritance.md),
   [step 2a](step-02a-check.md), [step 13](step-13-quality-tools.md).

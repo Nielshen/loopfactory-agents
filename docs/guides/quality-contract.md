@@ -76,13 +76,18 @@ export default defineConfig({
 
 - **Only style, pedantic and restriction lints follow the switch.** Formatting, compile and type
   errors, the linters' deny-by-default lints (rustc's, Clippy's `correctness` group), tests,
-  unused code and dependencies, advisories, licences and sources fail in both.
+  unused code and dependencies, advisories, licences and sources fail in both. A language's
+  config keeps them failing at `'warn'`: a loosening needs its reasoned form (in Rust
+  `#[expect]`, as `Cargo.toml` denies `#[allow]` at both levels).
 - **Agents leave zero warnings in both.** A `check` run inside a coding agent's session
   (`CLAUDECODE=1`, which Claude Code sets in its shells, or `LOOPFACTORY_AGENT=1` for another
   agent) uses `'error'` whatever the repo says (`effectiveLint` in
-  `src/toolchains/toolchain.ts`). A `warn` repo's `AGENTS.md` states the duty until step 22
-  enforces it.
-- A new repo gets the line from its shape (`lint` in `SHAPES`); a shape at `'error'` writes none.
+  `src/toolchains/toolchain.ts`), once step 22 wires it into `check`. CI runs at the repo's
+  level, so in a `warn` repo it does not catch an agent's warnings; an agent other than Claude
+  Code is covered only where its runs set `LOOPFACTORY_AGENT=1`, which the harness's agent runs
+  and runner images must do. A `warn` repo's `AGENTS.md` states the duty meanwhile.
+- A new repo gets the line from its shapes (`lint` in `SHAPES`). The level is the repo's, so the
+  strictest shape decides: a repo with one project of a shape at `'error'` writes none.
 
 ## Rules for every language
 
@@ -105,8 +110,10 @@ export default defineConfig({
 - **Mutation on the diff, a minimum per file.** Each PR mutates the code it touched; the minimum
   scores per file live in `mutation.targets` of `harness.config.ts`, the same for every
   language. Coverage is a report for agents, not a gate.
-- **Results are cached on the files.** A step whose result depends on more than the files (an
-  advisory database, the clock) is not cached.
+- **Results are cached on the files, the command and its environment** (`stepKey`). Whatever
+  changes a step's result, such as the effective lint level, shows in its command or
+  environment, so a pass at `'warn'` is never reused at `'error'`. A step whose result depends on
+  more (an advisory database, the clock) is not cached.
 
 ## The local loop and CI
 

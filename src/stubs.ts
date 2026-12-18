@@ -34,7 +34,8 @@ import {
 import type { HarnessFacts } from './harness-facts.ts';
 import { staticConfig } from './placement/static-config.ts';
 import { parseProduct, shapeDefinition, shapedProjects } from './shape.ts';
-import type { Product, ShapeName, ShapedProject } from './shape.ts';
+import type { Product, ShapedProject } from './shape.ts';
+import type { ToolchainId } from './toolchains/toolchain.ts';
 
 const USAGE = 'usage: loopfactory stubs [--write] [--sha <sha>]';
 const APP_START = 'loopfactory:app-start';
@@ -262,11 +263,13 @@ function values(input: StubInput): Record<string, string> {
   return {
     app: input.app,
     shape: input.projects[0]?.shape ?? 'bun-web',
-    checkLint: checkLintLine(input.projects[0]?.shape),
+    languages: languages(input.projects),
+    checkLint: checkLintLine(input.projects),
     agentLintDuty:
-      checkLintLine(input.projects[0]?.shape) === ''
+      checkLintLine(input.projects) === ''
         ? ''
-        : "- Agents leave zero lint warnings: `check.lint: 'warn'` is for people's edits.",
+        : "- Agents leave zero lint warnings, whatever `check.lint` says; `'warn'` is for people's edits.",
+    acceptanceLine: acceptanceLine(input.projects),
     summary: input.product.summary,
     domain: input.product.domain,
     dataBoundary: input.product.dataBoundary,
@@ -290,10 +293,41 @@ function values(input: StubInput): Record<string, string> {
   };
 }
 
-/** The `check.lint` line of a new repo's `harness.config.ts`; none at the default `error`. */
-function checkLintLine(name: ShapeName | undefined): string {
-  if (name === undefined || shapeDefinition(name).lint === 'error') return '';
-  return `  check: { lint: '${shapeDefinition(name).lint}' },`;
+/**
+ * The `check.lint` line of a new repo's `harness.config.ts`; none at the
+ * default `error`. The level is the repo's, so the strictest shape decides:
+ * one project of ours keeps the whole repo at `error`.
+ */
+function checkLintLine(projects: readonly ShapedProject[]): string {
+  const levels = projects.map((entry) => shapeDefinition(entry.shape).lint);
+  if (levels.length === 0 || levels.includes('error')) return '';
+  return "  check: { lint: 'warn' },";
+}
+
+/** The languages line of a new repo's `AGENTS.md`, one entry per toolchain; Bun without a project. */
+function languages(projects: readonly ShapedProject[]): string {
+  const ids = new Set(
+    projects.map((entry) => shapeDefinition(entry.shape).toolchain),
+  );
+  if (ids.size === 0) ids.add('bun');
+  return [...ids].map((id) => LANGUAGES[id]).join('; ');
+}
+
+const LANGUAGES: Readonly<Record<ToolchainId, string>> = {
+  bun: 'Bun and TypeScript',
+  cargo: 'Rust as a wasm component, checked through Bun',
+};
+
+/** The acceptance line of a new repo's `AGENTS.md`: suites only where a shape has an adapter. */
+function acceptanceLine(projects: readonly ShapedProject[]): string {
+  const runnable =
+    projects.length === 0 ||
+    projects.some(
+      (entry) => shapeDefinition(entry.shape).acceptance !== undefined,
+    );
+  return runnable
+    ? '- Acceptance: sentences in `docs/specs/`, suites in `acceptance/`, run with\n  `bunx loopfactory acceptance`.'
+    : '- Acceptance: sentences in `docs/specs/`; this shape has no acceptance runner yet.';
 }
 
 /** A TypeScript string literal in the formatter's quotes: single, unless the text holds more of them. */

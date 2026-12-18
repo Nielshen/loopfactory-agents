@@ -16,9 +16,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dev-dependencies]
 
-# Warnings here, errors in `check` (`-D warnings`): a red test still compiles
-# and cargo-mutants builds its mutants. Loosen only with
-# #[expect(lint, reason = "...")] (docs/guides/rust.md in the harness).
+# Warnings here, so a red test still compiles and cargo-mutants builds its
+# mutants; errors in `check` at `check.lint: 'error'` and in an agent's run.
+# Loosen only with #[expect(lint, reason = "...")] (docs/guides/rust.md in the
+# harness): `#[allow]` is denied at both levels, so a deny-by-default lint
+# cannot be silenced quietly.
 [workspace.lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
@@ -46,8 +48,8 @@ string_slice = "warn"
 dbg_macro = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
-allow_attributes = "warn"
-allow_attributes_without_reason = "warn"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 wildcard_enum_match_arm = "warn"
 
 [workspace.lints.rustdoc]
