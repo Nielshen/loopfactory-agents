@@ -173,6 +173,61 @@ describe('curated-deps on a repo', () => {
     ]);
   });
 
+  test('the root manifest and a root pnpm workspace are held whatever paths says', async () => {
+    const made = await fixtureRepo('curated-root-', {
+      ...LISTS,
+      'package.json': JSON.stringify({
+        workspaces: ['apps/*'],
+        devDependencies: { oxlint: '1.0.0' },
+        catalog: { react: 'npm:left-pad@1' },
+        overrides: { react: 'github:evil/react' },
+      }),
+      'pnpm-workspace.yaml': 'packages: []\n',
+      'apps/a/package.json': '{"dependencies":{"react":"catalog:"}}',
+    });
+    expect(await findings(made, config({ paths: ['apps/**'] }))).toEqual([
+      ['package.json', containing('overrides: react: github:evil/react')],
+      [
+        'package.json',
+        containing('catalog: left-pad is not on the curated list'),
+      ],
+      ['pnpm-workspace.yaml', containing('only Bun workspaces are supported')],
+    ]);
+  });
+
+  test('every .npmrc and bunfig.toml may name only the npm registry', async () => {
+    const made = await fixtureRepo('curated-registry-', {
+      ...LISTS,
+      '.npmrc':
+        'registry=https://registry.npmjs.org/\n; registry=https://ignored.invalid/\n',
+      'bunfig.toml': '[install]\nregistry = "https://registry.npmjs.org"\n',
+      'apps/a/.npmrc':
+        '@evil:registry=https://evil.invalid/\nregistry = "https://evil.invalid/"\n',
+      'apps/a/bunfig.toml':
+        '[install]\nregistry = { url = "https://evil.invalid/" }\n\n[install.scopes]\nloopfactory = "https://evil.invalid/"\n',
+      'apps/b/bunfig.toml': '[install\n',
+    });
+    expect(await findings(made)).toEqual([
+      [
+        'apps/a/.npmrc',
+        '@evil:registry is https://evil.invalid/: npm packages come from https://registry.npmjs.org/ only',
+      ],
+      [
+        'apps/a/.npmrc',
+        'registry is https://evil.invalid/: npm packages come from https://registry.npmjs.org/ only',
+      ],
+      [
+        'apps/a/bunfig.toml',
+        'install.registry is https://evil.invalid/: npm packages come from https://registry.npmjs.org/ only',
+      ],
+      [
+        'apps/a/bunfig.toml',
+        'install.scopes.loopfactory is https://evil.invalid/: npm packages come from https://registry.npmjs.org/ only',
+      ],
+      ['apps/b/bunfig.toml', 'is not valid TOML'],
+    ]);
+  });
+
   // Runs the real cargo; skipped where it is not on the PATH.
   test.skipIf(!CARGO)(
     'a Cargo workspace: members pass; git, outside path, unlisted crates and [features] fail',

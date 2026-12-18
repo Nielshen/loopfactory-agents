@@ -25,16 +25,18 @@ use = "dev"
 const ROOT = '/repo';
 const OUTSIDE = 'a path dependency outside the repo';
 const REMOTE =
-  'is not a form the curated list allows (a version range or tag, npm:, catalog:, workspace:, or a path in the repo); git, URLs and other protocols fetch outside code';
+  'is not a form the curated list allows (a version range or tag, npm:, catalog:, workspace: with a range, or ./ or ../ in the repo); git, URLs, other protocols and other paths fetch outside code';
 
 function npm(
   manifest: unknown,
-  options: { file?: string; repo?: string[] } = {},
+  options: { file?: string; repo?: string[]; tables?: 'all' | 'swaps' } = {},
 ): string[] {
-  return npmFindings(options.file ?? 'web/package.json', manifest, {
-    list: LIST,
-    repo: options.repo ?? [ROOT],
-  }).map((finding) => finding.message);
+  return npmFindings(
+    options.file ?? 'web/package.json',
+    manifest,
+    { list: LIST, repo: options.repo ?? [ROOT], catalogs: new Set(['tools']) },
+    options.tables,
+  ).map((finding) => finding.message);
 }
 
 describe('curated-deps: npm dependencies', () => {
@@ -42,16 +44,19 @@ describe('curated-deps: npm dependencies', () => {
     expect(
       npm({
         dependencies: {
-          react: '19.3.1',
           '@loopfactory/tokens': 'workspace:*',
           '@loopfactory/files': 'file:../packages/files',
           shared: 'workspace:^',
+          pinned: 'workspace:1.2.0',
           local: 'file:../packages/local',
+          linked: 'link:./vendor/linked',
           sibling: '../packages/sibling',
+          inside: 'workspace:../packages/inside',
+          react: 'catalog:',
         },
         devDependencies: {
           vite: '8.4.2',
-          react: '19.3.1',
+          react: 'catalog:tools',
           '@nielshen/loopfactory': 'github:Nielshen/loopfactory-agents#abc',
         },
       }),
@@ -98,23 +103,71 @@ describe('curated-deps: npm dependencies', () => {
     ]);
   });
 
-  test('every spec npm reads as a file is a path: home, parent and bare dots', () => {
+  test('paths are a closed set of forms, each held in the repo', () => {
     expect(
       npm(
         {
           dependencies: {
             react: '..',
+            here: '.',
+            up: 'workspace:../outside',
+            deep: 'workspace:../../../outside',
             home: '~/evil',
             filehome: 'file:~/evil',
-            here: '.',
+            upper: 'FILE:../outside',
+            drive: 'g:evil/x',
+            absolute: '/abs/x',
+            bare: 'file:vendor/x',
+            tarball: 'react.tgz',
+            empty: 'workspace:',
           },
         },
         { file: 'package.json' },
       ),
     ).toEqual([
       containing(`react: ${OUTSIDE} (..)`),
-      containing(`home: ${OUTSIDE} (~/evil)`),
-      containing(`filehome: ${OUTSIDE} (file:~/evil)`),
+      containing(`up: ${OUTSIDE} (workspace:../outside)`),
+      containing(`deep: ${OUTSIDE} (workspace:../../../outside)`),
+      `dependencies: home: ~/evil ${REMOTE}`,
+      `dependencies: filehome: file:~/evil ${REMOTE}`,
+      `dependencies: upper: FILE:../outside ${REMOTE}`,
+      `dependencies: drive: g:evil/x ${REMOTE}`,
+      `dependencies: absolute: /abs/x ${REMOTE}`,
+      `dependencies: bare: file:vendor/x ${REMOTE}`,
+      `dependencies: tarball: react.tgz ${REMOTE}`,
+      `dependencies: empty: workspace: ${REMOTE}`,
+    ]);
+  });
+
+  test('a named catalog passes only when the root defines it', () => {
+    expect(
+      npm({
+        dependencies: { react: 'catalog:tools' },
+        devDependencies: { react: 'catalog:missing', vite: 'catalog:../x' },
+      }),
+    ).toEqual([
+      'devDependencies: react: catalog:missing: the root package.json defines no catalog missing',
+      `devDependencies: vite: catalog:../x ${REMOTE}`,
+    ]);
+  });
+
+  test('the root manifest out of scope is held for its swaps only', () => {
+    expect(
+      npm(
+        {
+          devDependencies: { oxlint: '1.0.0' },
+          catalog: { react: 'npm:left-pad@1' },
+          overrides: { react: 'github:evil/react' },
+          patchedDependencies: { 'react@19': '~/p.patch' },
+        },
+        { file: 'package.json', tables: 'swaps' },
+      ),
+    ).toEqual([
+      containing('overrides: react: github:evil/react'),
+      containing('catalog: left-pad is not on the curated list'),
+      containing(
+        'patchedDependencies: react@19: the patch ~/p.patch is outside the repo',
+      ),
     ]);
   });
 
@@ -125,7 +178,7 @@ describe('curated-deps: npm dependencies', () => {
     await symlink(elsewhere, join(repo, 'vendor', 'x'));
     expect(
       npm(
-        { dependencies: { x: 'file:vendor/x' } },
+        { dependencies: { x: 'file:./vendor/x' } },
         { file: 'package.json', repo: [repo] },
       ),
     ).toEqual([containing(`x: ${OUTSIDE}`)]);
@@ -219,7 +272,7 @@ describe('curated-deps: npm overrides, resolutions and catalogs', () => {
       `resolutions: react: github:evil/react ${REMOTE}`,
       containing('resolutions: @evil/pkg is not on the curated list'),
       containing('resolutions: esbuild is not on the curated list'),
-      containing(`pnpm.overrides: react: ${OUTSIDE} (~/evil)`),
+      `pnpm.overrides: react: ~/evil ${REMOTE}`,
     ]);
   });
 

@@ -472,7 +472,6 @@ export interface HarnessConfig {
   readonly generated: readonly GeneratedTree[];
   /** Interface snapshots that may only grow within a version (`src/check/interfaces.ts`). */
   readonly interfaces: readonly InterfaceSnapshot[];
-  /** The Rust boundary rules' settings (`src/check/crate-layers.ts`). */
   readonly rust: RustConfig;
   /** The curated list direct dependencies must keep to (`src/check/curated-deps.ts`); undefined: no list. */
   readonly curated?: CuratedConfig | undefined;

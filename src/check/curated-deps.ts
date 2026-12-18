@@ -1,4 +1,3 @@
-import { realpath } from 'node:fs/promises';
 /**
  * The `curated-deps` rule: an app depends only on what the curated list
  * allows (the kit's `curated/README.md`). `curated` in `harness.config.ts`
@@ -16,13 +15,19 @@ import { realpath } from 'node:fs/promises';
  *
  * Both lists are read and validated whenever `curated` is set. The Cargo
  * half is `curated-cargo.ts`, the npm half `curated-npm.ts`, which holds Bun's forms
- * of `package.json`: a `pnpm-workspace.yaml` in scope is red, as its
- * catalogs and overrides would go unread. Without `curated` the rule passes.
+ * of `package.json`. The root `package.json`'s catalogs, overrides,
+ * resolutions and patches apply to every workspace, so they are held
+ * whatever `paths` says. A `pnpm-workspace.yaml` in scope or at the root is
+ * red, as its catalogs and overrides would go unread. Every `.npmrc` and
+ * `bunfig.toml` in the repo may name only npm's own registry. Without
+ * `curated` the rule passes.
  */
+import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, posix, resolve } from 'node:path';
 import { cargoFindings } from './curated-cargo.ts';
 import { parseCrateList, parseJson, parseNpmList } from './curated-lists.ts';
-import { npmFindings } from './curated-npm.ts';
+import type { NpmList } from './curated-lists.ts';
+import { catalogNames, npmFindings, registryFindings } from './curated-npm.ts';
 import { isRecord, passed, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
@@ -116,23 +121,53 @@ export async function checkCuratedDeps(
       )),
     );
   }
-  if (typeof npm !== 'string') {
-    const context = { list: npm, repo };
-    for (const file of manifests.filter(
-      (path) => posix.basename(path) === 'package.json',
-    )) {
-      const text = await Bun.file(join(root, file)).text();
-      findings.push(...npmFindings(file, parseJson(text), context));
-    }
-  }
+  if (typeof npm !== 'string')
+    findings.push(
+      ...(await packageFindings(root, files, manifests, npm, repo)),
+    );
   for (const file of files)
-    if (posix.basename(file) === 'pnpm-workspace.yaml' && inScope(file))
+    if (
+      posix.basename(file) === 'pnpm-workspace.yaml' &&
+      (inScope(file) || file === 'pnpm-workspace.yaml')
+    )
       findings.push({
         file,
         message:
           'only Bun workspaces are supported: the catalogs and overrides of a pnpm workspace would go unread; declare the workspace in package.json',
       });
   return { rule: RULE, findings: unique(findings), notices: [] };
+}
+
+/**
+ * The findings on the `package.json` files in scope, and on the root one's
+ * catalogs, overrides, resolutions and patches, which apply to every
+ * workspace, whatever `paths` says; and on the repo's npm registry settings.
+ */
+async function packageFindings(
+  root: string,
+  files: readonly string[],
+  manifests: readonly string[],
+  list: NpmList,
+  repo: readonly string[],
+): Promise<Finding[]> {
+  const read = async (file: string): Promise<unknown> =>
+    parseJson(await Bun.file(join(root, file)).text());
+  const rootManifest = files.includes('package.json')
+    ? await read('package.json')
+    : undefined;
+  const context = { list, repo, catalogs: catalogNames(rootManifest) };
+  const findings: Finding[] = [];
+  const held = manifests.filter(
+    (file) => posix.basename(file) === 'package.json',
+  );
+  for (const file of held)
+    findings.push(...npmFindings(file, await read(file), context));
+  if (rootManifest !== undefined && !held.includes('package.json'))
+    findings.push(
+      ...npmFindings('package.json', rootManifest, context, 'swaps'),
+    );
+  findings.push(...(await registryFindings(root, files)));
+  return findings;
 }
 
 /** The list file parsed, or why it cannot be read. */
