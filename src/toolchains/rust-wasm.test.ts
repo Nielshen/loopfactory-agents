@@ -338,17 +338,18 @@ describe('the rules on a rendered rust-wasm project', () => {
     expect(loosened.notices).toEqual([]);
   });
 
-  test('loosened finds a lint lowered in .cargo/config.toml, the environment, Cargo.toml or a warn attribute', async () => {
+  test('loosened finds config outside the closed set, set variables, lowered lints and weakening attributes; toolchain-config a second clippy.toml', async () => {
     const root = await rendered();
     const home = await temp('cargo-home-');
     await mkdir(join(root, '.cargo'), { recursive: true });
     await writeFile(
       join(root, '.cargo', 'config.toml'),
-      '[build]\nrustflags = ["-Aclippy::unwrap_used"]\n',
+      '[build]\nrustflags = ["@lints.txt"]\n',
     );
+    await writeFile(join(home, 'config.toml'), '[alias]\nclippy = "check"\n');
     await writeFile(
-      join(home, 'config.toml'),
-      '[target.wasm32-wasip2]\nrustflags = "--cap-lints warn"\n',
+      join(root, '.clippy.toml'),
+      'too-many-arguments-threshold = 20\n',
     );
     await edit(root, 'Cargo.toml', (text) =>
       text.replace(
@@ -357,20 +358,20 @@ describe('the rules on a rendered rust-wasm project', () => {
       ),
     );
     await edit(root, 'src/lib.rs', (text) =>
-      text.replace('//! app:', '#![warn(clippy::correctness)]\n//! app:'),
+      text.replace('//! app:', '#![warn(clippy::r#correctness)]\n//! app:'),
     );
     const { projects } = await readHarnessConfig(root);
     const loosened = await checkLoosened(root, projects, {
       CARGO_HOME: home,
-      RUSTFLAGS: '-W clippy::eq_op',
+      RUSTC_WRAPPER: 'sccache',
     });
     expect(
-      loosened.findings.map((finding) => [finding.file, finding.message]),
+      loosened.findings.map((finding) => [
+        finding.file,
+        finding.message.split(': ')[0],
+      ]),
     ).toEqual([
-      [
-        '.cargo/config.toml',
-        'build.rustflags allows clippy::unwrap_used; loosen in the code with #[expect(…, reason = "…")]',
-      ],
+      ['.cargo/config.toml', 'sets build.rustflags'],
       [
         'Cargo.toml',
         '[workspace.lints] sets clippy.eq_op to "warn", which lowers lints denied by default',
@@ -379,19 +380,22 @@ describe('the rules on a rendered rust-wasm project', () => {
         'Cargo.toml',
         '[workspace.lints] sets the group clippy.restriction to "warn" at priority 1, which can override the shape\'s single lints; give it a negative priority',
       ],
-      [
-        'src/lib.rs',
-        '#[warn(clippy::correctness)] weakens a lint: clippy.correctness holds lints denied by default; use #[expect(clippy::correctness, reason = "…")] on the smallest item',
-      ],
-      [
-        join(home, 'config.toml'),
-        'target.wasm32-wasip2.rustflags caps every lint at warn (--cap-lints); loosen single lints with #[expect]',
-      ],
-      [
-        '$RUSTFLAGS',
-        'RUSTFLAGS sets clippy::eq_op to warn, which weakens it: clippy.eq_op is denied by default',
-      ],
+      ['src/lib.rs', '#[warn(clippy::r#correctness)] weakens a lint'],
+      ['$CARGO_HOME/config.toml', 'sets alias.clippy'],
+      ['$RUSTC_WRAPPER', 'RUSTC_WRAPPER is set'],
     ]);
+    expect(
+      (await checkToolchainConfig(root)).findings.map(
+        (finding) => finding.file,
+      ),
+    ).toEqual(['.clippy.toml']);
+    const user = await temp('home-');
+    await mkdir(join(user, '.cargo'), { recursive: true });
+    await writeFile(join(user, '.cargo', 'config.toml'), 'token = x\n');
+    const outside = await checkLoosened(root, projects, { HOME: user });
+    expect(
+      outside.findings.filter((finding) => finding.file?.startsWith('~')),
+    ).toEqual([{ file: '~/.cargo/config.toml', message: 'is not valid TOML' }]);
   });
 });
 

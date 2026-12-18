@@ -10,17 +10,21 @@
  *   `cfg_attr`) is listed with its reason, and so are `cargo-machete`'s
  *   ignored crates. An `allow` or `warn` attribute that weakens a lint
  *   denied by default or by the shape, or a whole group, is a finding:
- *   such a lint is loosened only by `#[expect]` with its reason;
+ *   such a lint is loosened only by `#[expect]` with its reason, on the
+ *   smallest item, so an `expect` over a group or an inner `#![expect]` over
+ *   such a lint is one too, and so is a lint attribute a macro builds
+ *   (`#[$level(…)]`), whose level cannot be read;
  * - in `[workspace.lints]`: a lint of the shape dropped, lowered or moved to
  *   another priority; any lint or group set to `allow`; a lint or group that
  *   holds a deny-by-default lint below `deny`; a group below `deny` at a
  *   priority that can override the shape's single lints (0 or more);
  * - a package that does not take the workspace lints;
- * - `-A`, `--allow` and `--cap-lints`, and a `-W`/`--warn` that weakens as
- *   above, in `rustflags`/`rustdocflags` of any `.cargo/config.toml` cargo
- *   reads (the project's, every directory above it, `CARGO_HOME`) or in
- *   `RUSTFLAGS`, `RUSTDOCFLAGS`, `CARGO_BUILD_*` and `CARGO_ENCODED_*`
- *   flags of the environment.
+ * - the cargo configuration is a closed set the shape owns, not a list of
+ *   spellings to recognise: in any `.cargo/config.toml` cargo reads (the
+ *   project's, every directory above it, `CARGO_HOME`) a key outside
+ *   `source.*` and the keys the shape's copy sets is a finding (flags, an
+ *   argfile, `[env]`, `[alias]`, a rustc or its wrapper, a runner), and so
+ *   is any environment variable of `CONFIG_ENV` that is set.
  *
  * Every finding fails at both lint levels: a lowered deny-by-default lint
  * would pass a `warn` repo, and any other lowered lint an agent's `error` run.
@@ -39,10 +43,20 @@ const CARGO_CONFIG = /(?:^|\/)\.cargo\/config(?:\.toml)?$/u;
 const LEVELS = ['allow', 'warn', 'deny', 'forbid'] as const;
 const ATTRIBUTE_START = /#\s*(!?)\s*\[/gu;
 const LINT_CALL = /(?:^|[\s,(])(allow|expect|warn)\s*\(/gu;
-const FLAG_ENV =
-  /^(?:RUSTFLAGS|RUSTDOCFLAGS|CARGO_BUILD_RUST(?:DOC)?FLAGS|CARGO_TARGET_\w+_RUSTFLAGS|CARGO_ENCODED_RUST(?:DOC)?FLAGS)$/u;
-const FLAG_KEYS = new Set(['rustflags', 'rustdocflags']);
-const UNIT_SEPARATOR = '\u001F';
+const CARGO_CONFIG_FILE = '.cargo/config.toml';
+/** A cargo config may always say where crates come from. */
+const OPEN_TABLE = 'source';
+/**
+ * The environment that changes how cargo builds or what Clippy checks,
+ * beside the config files: flags, argfiles, another rustc or rustdoc, a
+ * wrapper, an alias that renames a step's subcommand, a test runner,
+ * another clippy.toml, Clippy's own arguments. Set to anything, it is a
+ * finding.
+ */
+const CONFIG_ENV =
+  /^(?:RUSTFLAGS|RUSTDOCFLAGS|RUSTC|RUSTDOC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_ENCODED_\w+|CARGO_BUILD_RUST\w*|CARGO_ALIAS_\w+|CLIPPY_CONF_DIR|CLIPPY_ARGS|CARGO_TARGET_\w+_(?:RUSTFLAGS|RUSTDOCFLAGS|RUNNER))$/u;
+/** An attribute whose name is a macro variable with arguments: `#[$level(…)]`. */
+const MACRO_ATTRIBUTE = /(?:^|[\s,(])\$[A-Za-z_]\w*\s*\(/u;
 
 export const cargoLoosenings: LooseningScan = {
   files: ['**/*.rs', '**/Cargo.toml', '.cargo/config.toml', '.cargo/config'],
@@ -55,6 +69,9 @@ export const cargoLoosenings: LooseningScan = {
         'lints',
       ]),
     );
+    const configKeys = new Set(
+      tableLeaves(parseQuiet(shape.get(CARGO_CONFIG_FILE) ?? '') ?? {}, ''),
+    );
     const notices: string[] = [];
     const findings: LooseningFinding[] = [];
     for (const [path, text] of files) {
@@ -63,7 +80,7 @@ export const cargoLoosenings: LooseningScan = {
         notices.push(...found.notices);
         findings.push(...found.findings);
       } else if (CARGO_CONFIG.test(path) || isAbsolute(path))
-        findings.push(...configFlags(path, text, shapeLints));
+        findings.push(...configKeysOutside(path, text, configKeys));
       else if (path === MANIFEST || path.endsWith(`/${MANIFEST}`)) {
         const manifest = parseToml(path, text, findings);
         if (manifest === undefined) continue;
@@ -73,7 +90,7 @@ export const cargoLoosenings: LooseningScan = {
           findings.push(...loweredLints(manifest, shapeLints));
       }
     }
-    findings.push(...envFlags(env, shapeLints));
+    findings.push(...configEnv(env));
     return { notices, findings };
   },
 };
@@ -88,11 +105,7 @@ export function cargoConfigFiles(
   env: Readonly<Record<string, string | undefined>>,
   own: boolean,
 ): string[] {
-  const dirs: string[] = own ? [dir] : [];
-  for (let current = dir; dirname(current) !== current;) {
-    current = dirname(current);
-    dirs.push(current);
-  }
+  const dirs = own ? [dir, ...ancestors(dir)] : ancestors(dir);
   const home =
     env.CARGO_HOME ??
     (env.HOME === undefined ? undefined : join(env.HOME, '.cargo'));
@@ -105,6 +118,16 @@ export function cargoConfigFiles(
       ? []
       : [join(home, 'config.toml'), join(home, 'config')]),
   ];
+}
+
+/** Every directory above `dir`, nearest first. */
+export function ancestors(dir: string): string[] {
+  const dirs: string[] = [];
+  for (let current = dir; dirname(current) !== current;) {
+    current = dirname(current);
+    dirs.push(current);
+  }
+  return dirs;
 }
 
 /** The `allow`, `expect` and `warn` attributes of a Rust file: listed, and weakening ones as findings. */
@@ -123,6 +146,12 @@ export function attributes(
     if (body === undefined) continue;
     const line = code.slice(0, start).split('\n').length;
     const inner = match[1] === '!';
+    if (MACRO_ATTRIBUTE.test(body))
+      findings.push({
+        file: path,
+        line,
+        message: `#[${body.trim()}] is built by a macro, so its lint level cannot be read; write the attribute out`,
+      });
     for (const call of body.matchAll(LINT_CALL)) {
       const kind = call[1] ?? '';
       const args = balanced(body, call.index + call[0].length - 1, '(', ')');
@@ -135,14 +164,21 @@ export function attributes(
       notices.push(
         `${path}:${line}: ${inner ? '#!' : '#'}[${kind}(${lints.join(', ')})]: ${reason ?? 'no reason'}`,
       );
-      if (kind === 'expect') continue;
       for (const lint of lints) {
-        const why = weakens(cargoName(lint), shapeLints);
-        if (why !== undefined)
+        const name = cargoName(lint);
+        const why = weakens(name, shapeLints);
+        if (why === undefined) continue;
+        if (kind !== 'expect')
           findings.push({
             file: path,
             line,
             message: `#[${kind}(${lint})] weakens a lint: ${why}; use #[expect(${lint}, reason = "…")] on the smallest item`,
+          });
+        else if (inner || LINT_GROUPS.has(name))
+          findings.push({
+            file: path,
+            line,
+            message: `${inner ? '#![' : '#['}expect(${lint})] silences more than one item's finding: ${why}; put #[expect] on the smallest item, over single lints`,
           });
       }
     }
@@ -256,32 +292,52 @@ function topLevel(args: string): string[] {
   return parts;
 }
 
-/** The lint flags of a cargo config file's `rustflags` and `rustdocflags`, at any table. */
-function configFlags(
+/**
+ * The keys of a cargo config file outside the closed set: `source.*` and
+ * the keys the shape's copy sets. Reported by key, never by value.
+ */
+function configKeysOutside(
   path: string,
   text: string,
-  shapeLints: ReadonlyMap<string, Level>,
+  allowed: ReadonlySet<string>,
 ): LooseningFinding[] {
   const findings: LooseningFinding[] = [];
   const config = parseToml(path, text, findings);
-  const walk = (value: unknown, at: string): void => {
-    if (!isRecord(value)) return;
-    for (const [key, child] of Object.entries(value)) {
-      const where = at === '' ? key : `${at}.${key}`;
-      if (FLAG_KEYS.has(key)) {
-        const flags = Array.isArray(child)
-          ? child.map(String)
-          : typeof child === 'string'
-            ? child.split(/\s+/u).filter((flag) => flag !== '')
-            : [];
-        findings.push(...lintFlags(path, where, flags, shapeLints));
-      } else walk(child, where);
-    }
-  };
-  walk(config, '');
+  if (config === undefined) return findings;
+  const outside = tableLeaves(config, '').filter(
+    (key) => !allowed.has(key) && !key.startsWith(`${OPEN_TABLE}.`),
+  );
+  if (outside.length > 0)
+    findings.push({
+      file: path,
+      message: `sets ${outside.join(', ')}: a cargo config may only say where crates come from (source.*) and what the shape's ${CARGO_CONFIG_FILE} sets, as flags, [env], [alias], another rustc, a wrapper or a runner can change what the steps check`,
+    });
   return findings;
 }
 
+/** The dotted paths of a table's leaves; an array is a leaf. */
+function tableLeaves(table: Record<string, unknown>, at: string): string[] {
+  return Object.entries(table).flatMap(([key, value]) => {
+    const path = at === '' ? key : `${at}.${key}`;
+    return isRecord(value) ? tableLeaves(value, path) : [path];
+  });
+}
+
+/** The TOML table of `text`; undefined when it does not parse. */
+function parseQuiet(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = Bun.TOML.parse(text);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A file's TOML table, or a finding when it does not parse. The parser's
+ * message is left out for a file outside the repo: it can quote a value,
+ * such as a token in `~/.cargo/config.toml`.
+ */
 function parseToml(
   path: string,
   text: string,
@@ -293,78 +349,26 @@ function parseToml(
   } catch (error) {
     findings.push({
       file: path,
-      message: `does not parse: ${error instanceof Error ? error.message : String(error)}`,
+      message: isAbsolute(path)
+        ? 'is not valid TOML'
+        : `is not valid TOML: ${error instanceof Error ? error.message : String(error)}`,
     });
     return undefined;
   }
 }
 
-/** The lint flags of the environment cargo passes to rustc and rustdoc. */
-function envFlags(
+/** The variables of `CONFIG_ENV` that are set, by name only. */
+function configEnv(
   env: Readonly<Record<string, string | undefined>>,
-  shapeLints: ReadonlyMap<string, Level>,
 ): LooseningFinding[] {
   return Object.entries(env)
-    .filter(([name, value]) => FLAG_ENV.test(name) && value !== undefined)
-    .toSorted(([left], [right]) => (left < right ? -1 : 1))
-    .flatMap(([name, value = '']) =>
-      lintFlags(
-        `$${name}`,
-        name,
-        name.startsWith('CARGO_ENCODED_')
-          ? value.split(UNIT_SEPARATOR)
-          : value.split(/\s+/u).filter((flag) => flag !== ''),
-        shapeLints,
-      ),
-    );
-}
-
-/** `-A`, `--allow` and `--cap-lints` always; `-W` and `--warn` when they weaken a lint. */
-export function lintFlags(
-  file: string,
-  where: string,
-  flags: readonly string[],
-  shapeLints: ReadonlyMap<string, Level> = new Map(),
-): LooseningFinding[] {
-  const findings: LooseningFinding[] = [];
-  const found = (message: string): void => {
-    findings.push({ file, message: `${where} ${message}` });
-  };
-  for (let index = 0; index < flags.length; index += 1) {
-    const flag = flags[index] ?? '';
-    const next = flags[index + 1] ?? '';
-    const spaced = (short: string, long: string): string | undefined => {
-      if (flag === short || flag === long) {
-        index += 1;
-        return next;
-      }
-      if (flag.startsWith(`${long}=`)) return flag.slice(long.length + 1);
-      return flag.startsWith(short) && flag.length > short.length
-        ? flag.slice(short.length)
-        : undefined;
-    };
-    const cap =
-      flag === '--cap-lints' ? next : /^--cap-lints=(.+)$/u.exec(flag)?.[1];
-    if (cap !== undefined) {
-      found(
-        `caps every lint at ${cap} (--cap-lints); loosen single lints with #[expect]`,
-      );
-      continue;
-    }
-    const allowed = spaced('-A', '--allow');
-    if (allowed !== undefined) {
-      found(
-        `allows ${allowed}; loosen in the code with #[expect(…, reason = "…")]`,
-      );
-      continue;
-    }
-    const warned = spaced('-W', '--warn');
-    const why =
-      warned === undefined ? undefined : weakens(cargoName(warned), shapeLints);
-    if (warned !== undefined && why !== undefined)
-      found(`sets ${warned} to warn, which weakens it: ${why}`);
-  }
-  return findings;
+    .filter(([name, value]) => CONFIG_ENV.test(name) && (value ?? '') !== '')
+    .map(([name]) => name)
+    .toSorted()
+    .map((name) => ({
+      file: `$${name}`,
+      message: `${name} is set: it changes how cargo builds or what Clippy checks behind the shape's config; unset it`,
+    }));
 }
 
 /**
@@ -387,7 +391,10 @@ function weakens(
 
 /** A lint path as `Cargo.toml` spells it: `clippy::eq-op` is `clippy.eq_op`, `dead_code` is `rust.dead_code`. */
 function cargoName(path: string): string {
-  const parts = path.trim().split('::');
+  const parts = path
+    .replaceAll(/\s+/gu, '')
+    .split('::')
+    .map((part) => part.replace(/^r#/u, ''));
   const [tool, lint] =
     parts.length === 1
       ? ['rust', parts[0] ?? '']

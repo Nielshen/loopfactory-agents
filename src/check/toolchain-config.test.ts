@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SHAPES_DIR } from '../harness-facts.ts';
+import { exec } from './shared.ts';
 import {
   checkToolchainConfig,
   configDrift,
@@ -91,6 +92,7 @@ describe('checkToolchainConfig', () => {
   test("a shaped project's missing or loosened config is red", async () => {
     const root = await mkdtemp(join(tmpdir(), 'lf-test-toolchain-config-'));
     made.push(root);
+    await exec(['git', 'init', '-q'], { cwd: root });
     await writeFile(
       join(root, 'harness.config.ts'),
       "export default { projects: [{ name: 'app', shape: 'rust-wasm', path: 'apps/app', stages: {} }] };\n",
@@ -111,8 +113,23 @@ describe('checkToolchainConfig', () => {
       join(project, 'clippy.toml'),
       `${(await shapeFile('rust-wasm', 'clippy.toml', 'app')) ?? ''}too-many-lines-threshold = 400\n`,
     );
+    await mkdir(join(project, 'crates', 'domain'), { recursive: true });
+    await writeFile(
+      join(project, '.clippy.toml'),
+      'too-many-arguments-threshold = 20\n',
+    );
+    await writeFile(
+      join(project, 'crates', 'domain', 'rustfmt.toml'),
+      'max_width = 200\n',
+    );
+    await writeFile(join(project, 'rust-toolchain'), 'nightly\n');
+    const stray =
+      "a config file beside the shape's (rust-toolchain.toml, rustfmt.toml, clippy.toml, deny.toml, .config/nextest.toml): the tool reads it instead of or on top of the shape's copy; remove it";
     const result = await checkToolchainConfig(root);
     expect(result.findings).toEqual([
+      { file: 'apps/app/.clippy.toml', message: stray },
+      { file: 'apps/app/crates/domain/rustfmt.toml', message: stray },
+      { file: 'apps/app/rust-toolchain', message: stray },
       {
         file: 'apps/app/clippy.toml',
         message:

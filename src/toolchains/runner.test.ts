@@ -254,13 +254,20 @@ describe('runToolchains', () => {
     );
   });
 
-  test('a step that outlives its timeout fails', async () => {
+  test('a step that outlives its timeout fails, and the processes it started stop with it', async () => {
     const root = await repo();
+    const marker = join(await temp('late-'), 'late');
     const [, slow] = await runToolchains(
       root,
-      request([shell('slow', 'sleep 5', { timeoutMs: 100 })]),
+      request([
+        shell('slow', `(sleep 1; echo late > '${marker}') & wait`, {
+          timeoutMs: 200,
+        }),
+      ]),
     );
     expect(slow?.code).not.toBe(0);
+    await Bun.sleep(1500);
+    expect(await Bun.file(marker).exists()).toBe(false);
   });
 
   test('stdout must equal the committed snapshot; a difference shows both sides', async () => {
@@ -377,6 +384,9 @@ describe('agentPullRequest', () => {
   test('a trailer in any commit of the pull request, not only the last, marks it', async () => {
     expect(await agentPullRequest(await pullRequest(true), CI)).toBe(true);
     expect(await agentPullRequest(await pullRequest(false), CI)).toBe(false);
+    const queue = { ...CI, GITHUB_EVENT_NAME: 'merge_group' };
+    expect(await agentPullRequest(await pullRequest(true), queue)).toBe(true);
+    expect(await agentPullRequest(await pullRequest(false), queue)).toBe(false);
   });
 
   test('outside a pull request run it is no agent pull request', async () => {

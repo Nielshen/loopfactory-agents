@@ -101,13 +101,23 @@ expectation rule below behaves as described.
   checks outer attributes only: an inner `#![allow(lint, reason = "…")]` passes Clippy, so
   the `loosened` rule lists it beside every `#[expect]` and `#[warn]`. A lint level can be lowered
   outside the attributes Clippy checks, so these are findings of the rule at both levels: an
-  `allow` or `warn` attribute over a lint denied by default or by the shape, or over a group; in
-  `[workspace.lints]` a lint of the shape dropped or lowered, any `allow`, a deny-by-default lint
-  or a group holding one below `deny`, a group below `deny` at priority 0 or more; and `-A`,
-  `--allow`, `--cap-lints` (or a weakening `-W`) in the `rustflags` of any `.cargo/config.toml`
-  cargo reads or in `RUSTFLAGS`, `RUSTDOCFLAGS` and their `CARGO_*` forms. The deny-by-default
-  lints and the groups come from `src/toolchains/cargo-lints.ts`, which the fixture test compares
-  with the pinned toolchain.
+  `allow` or `warn` attribute over a lint denied by default or by the shape, or over a group; an
+  `expect` over a group, or an inner `#![expect]` over such a lint, which silences more than the
+  smallest item; a lint attribute a macro builds (`#[$level(…)]`); in `[workspace.lints]` a lint
+  of the shape dropped or lowered, any `allow`, a deny-by-default lint or a group holding one
+  below `deny`, a group below `deny` at priority 0 or more. Lint paths are read as rustc reads
+  them (spaces around `::`, `r#`). The deny-by-default lints and the groups come from
+  `src/toolchains/cargo-lints.ts`, which the fixture test compares with the pinned toolchain.
+- **The configuration is a closed set the shape owns.** Anything outside it is a finding, not a
+  pattern to recognise: a `.cargo/config.toml` that cargo reads (the project's, any directory
+  above it, `CARGO_HOME`) may set only `source.*` and what the shape's copy sets, so flags, an
+  argfile, `[env]`, `[alias]`, another rustc or a wrapper and a runner are findings of `loosened`;
+  so is any of `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUSTC`, `RUSTDOC`, `RUSTC_WRAPPER`,
+  `RUSTC_WORKSPACE_WRAPPER`, `CARGO_ENCODED_*`, `CARGO_BUILD_RUST*`, `CARGO_ALIAS_*`,
+  `CLIPPY_CONF_DIR`, `CLIPPY_ARGS` and `CARGO_TARGET_*_{RUSTFLAGS,RUNNER}` set in the
+  environment. `toolchain-config` reports a `.clippy.toml`, a `.rustfmt.toml`, a
+  `rust-toolchain` without extension and any nested `clippy.toml` or `rustfmt.toml`, which the
+  tools would read instead of or on top of the shape's copies.
 - **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
   bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
   pure library crate may still add `#![forbid(unsafe_code)]`.
@@ -248,7 +258,7 @@ locally (read-only on agents' and developers' machines).
 | `cargo-machete` over `cargo-udeps` | a text scan instead of a nightly build | in the shape |
 | `[profile.dev.package."*"] opt-level = 2` | dependencies optimised once, the app's own code at `opt-level` 0 and quick to rebuild; tests that lean on a dependency (parsing, hashing) run faster | in the shape. A shared read-only build cache must be built with the same profile, or every lookup misses |
 | `debug = "line-tables-only"` in `[profile.dev]` | less debug info to write and link | in the shape |
-| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on CI runners and remote dev VMs, set in the build image or environment (clang as the linker with `-C link-arg=-fuse-ld=mold`, through `RUSTFLAGS` or the image's own Cargo config), never in the repo's `.cargo/config.toml`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
+| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on CI runners and remote dev VMs, set in the build image's environment as the linker, never through flags or a Cargo config, which `loosened` refuses: `CARGO_TARGET_<TRIPLE>_LINKER` names a wrapper script that runs `clang -fuse-ld=mold "$@"`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
 | Linker on macOS | Apple's `ld` | the default, unchanged |
 | Linker for `wasm32-wasip2` | links through `wasm-component-ld` on LLVM's `wasm-ld` | nothing to choose; a native linker gains nothing there |
 | [sccache](https://github.com/mozilla/sccache) | a compile cache shared across machines | in CI and on build runners, which alone write it; agents' and developers' machines read it only (sccache's read-only mode for a shared bucket); off for local incremental dev builds. It caches dependencies, not the project's own `cdylib` or incremental crates |

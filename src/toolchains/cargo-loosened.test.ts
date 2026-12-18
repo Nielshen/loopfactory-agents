@@ -4,7 +4,6 @@ import {
   attributes,
   cargoConfigFiles,
   cargoLoosenings,
-  lintFlags,
 } from './cargo-loosened.ts';
 
 const SHAPED = new Map([
@@ -83,33 +82,46 @@ describe('attributes', () => {
     expect(found('#[expect(clippy::eq_op, reason = "x")]')).toEqual([]);
     expect(found('#[warn(clippy::unwrap_used)]')).toEqual([]);
   });
-});
 
-describe('lintFlags', () => {
-  test('-A, --allow and --cap-lints in any spelling are findings; -W only when it weakens', () => {
-    const messages = (flags: string[]): string[] =>
-      lintFlags('$RUSTFLAGS', 'RUSTFLAGS', flags).map(
-        (finding) => finding.message,
-      );
-    expect(
-      messages([
-        '-A',
-        'clippy::unwrap_used',
-        '-Aclippy::todo',
-        '--allow=dead_code',
-        '--cap-lints=warn',
-        '-D',
-        'warnings',
-        '-W',
-        'clippy::unwrap_used',
-        '-Wclippy::eq_op',
-      ]),
-    ).toEqual([
-      'RUSTFLAGS allows clippy::unwrap_used; loosen in the code with #[expect(…, reason = "…")]',
-      'RUSTFLAGS allows clippy::todo; loosen in the code with #[expect(…, reason = "…")]',
-      'RUSTFLAGS allows dead_code; loosen in the code with #[expect(…, reason = "…")]',
-      'RUSTFLAGS caps every lint at warn (--cap-lints); loosen single lints with #[expect]',
-      'RUSTFLAGS sets clippy::eq_op to warn, which weakens it: clippy.eq_op is denied by default',
+  test('a lint path is read as rustc reads it: spaces around :: and raw identifiers', () => {
+    const found = (line: string): number =>
+      attributes('src/lib.rs', line).findings.length;
+    expect(found('#![allow(clippy :: all, reason = "x")]')).toBe(1);
+    expect(found('#![allow(clippy::r#eq_op, reason = "x")]')).toBe(1);
+    expect(found('#![allow(r#arithmetic_overflow, reason = "x")]')).toBe(1);
+  });
+
+  test('an expect over a group, or an inner expect over a denied lint, is a finding; an outer expect over one lint is not', () => {
+    const found = (line: string): string[] =>
+      attributes('src/lib.rs', line).findings.map((finding) => finding.message);
+    expect(found('#![expect(clippy::correctness, reason = "x")]')).toEqual([
+      "#![expect(clippy::correctness)] silences more than one item's finding: clippy.correctness holds lints denied by default; put #[expect] on the smallest item, over single lints",
+    ]);
+    expect(found('#[expect(clippy::pedantic, reason = "x")]')).toHaveLength(1);
+    expect(found('#![expect(clippy::eq_op, reason = "x")]')).toHaveLength(1);
+    expect(found('#![expect(clippy::unwrap_used, reason = "x")]')).toEqual([]);
+    expect(found('#[expect(clippy::eq_op, reason = "x")]')).toEqual([]);
+  });
+
+  test('a lint attribute a macro builds is a finding: its level cannot be read', () => {
+    const source = [
+      'macro_rules! quiet {',
+      '    ($level:ident, $item:item) => {',
+      '        #[$level(clippy::eq_op, reason = "x")]',
+      '        $item',
+      '    };',
+      '}',
+      'macro_rules! keep {',
+      '    ($(#[$meta:meta])* $item:item) => { $(#[$meta])* $item };',
+      '}',
+    ].join('\n');
+    expect(attributes('src/lib.rs', source).findings).toEqual([
+      {
+        file: 'src/lib.rs',
+        line: 3,
+        message:
+          '#[$level(clippy::eq_op, reason = "x")] is built by a macro, so its lint level cannot be read; write the attribute out',
+      },
     ]);
   });
 });
@@ -199,24 +211,73 @@ describe('cargoLoosenings', () => {
     ]);
   });
 
-  test('rustflags in a cargo config and lint flags in the environment are findings', () => {
-    const result = scan(
-      {
-        '.cargo/config.toml':
-          '[target.wasm32-wasip2]\nrustflags = ["-A", "clippy::unwrap_used"]\n[build]\nrustdocflags = "--cap-lints allow"\n',
-      },
-      SHAPED,
-      {
-        CARGO_ENCODED_RUSTFLAGS: '-Aclippy::todo\u001F-Dwarnings',
-        RUSTDOCFLAGS: '-D warnings',
-        CARGO_TARGET_WASM32_WASIP2_RUSTFLAGS: '--allow dead_code',
-      },
-    );
-    expect(result.findings).toEqual([
-      'target.wasm32-wasip2.rustflags allows clippy::unwrap_used; loosen in the code with #[expect(…, reason = "…")]',
-      'build.rustdocflags caps every lint at allow (--cap-lints); loosen single lints with #[expect]',
-      'CARGO_ENCODED_RUSTFLAGS allows clippy::todo; loosen in the code with #[expect(…, reason = "…")]',
-      'CARGO_TARGET_WASM32_WASIP2_RUSTFLAGS allows dead_code; loosen in the code with #[expect(…, reason = "…")]',
+  test('a cargo config may set only source.* and what the shape sets, at any table; findings name keys, not values', () => {
+    const config = [
+      '[source.crates-io]',
+      'replace-with = "mirror"',
+      '[source.mirror]',
+      'registry = "sparse+https://crates.example/index/"',
+      '[build]',
+      'rustflags = ["@lints.txt"]',
+      'rustc-wrapper = "./w.sh"',
+      '[env]',
+      'CLIPPY_ARGS = { value = "-Aclippy::all", force = true }',
+      '[alias]',
+      'clippy = "check"',
+      '[target.wasm32-wasip2]',
+      'runner = "true"',
+      '[registry]',
+      'token = "secret-value"',
+    ].join('\n');
+    const findings = scan({ '.cargo/config.toml': config }).findings;
+    expect(findings).toEqual([
+      "sets build.rustflags, build.rustc-wrapper, env.CLIPPY_ARGS.value, env.CLIPPY_ARGS.force, alias.clippy, target.wasm32-wasip2.runner, registry.token: a cargo config may only say where crates come from (source.*) and what the shape's .cargo/config.toml sets, as flags, [env], [alias], another rustc, a wrapper or a runner can change what the steps check",
     ]);
+    expect(findings.join('')).not.toContain('secret-value');
+    const shaped = new Map([
+      ...SHAPED,
+      ['.cargo/config.toml', '[net]\noffline = false\n'],
+    ]);
+    expect(
+      scan({ '.cargo/config.toml': '[net]\noffline = false\n' }, shaped)
+        .findings,
+    ).toEqual([]);
+  });
+
+  test('a cargo config outside the repo that does not parse is reported without its text', () => {
+    expect(
+      scan({ '/srv/cargo-home/config.toml': 'token = cio_ABC\n' }).findings,
+    ).toEqual(['is not valid TOML']);
+  });
+
+  test('a variable that changes how cargo builds or what Clippy checks is a finding when set, by name only', () => {
+    const result = scan({}, SHAPED, {
+      CARGO_ENCODED_RUSTFLAGS: '-Aclippy::todo',
+      RUSTDOCFLAGS: '-D warnings',
+      RUSTFLAGS: '',
+      RUSTC_WRAPPER: 'sccache',
+      CARGO_BUILD_RUSTC_WRAPPER: 'w',
+      CARGO_ALIAS_CLIPPY: 'check',
+      CLIPPY_CONF_DIR: '/elsewhere',
+      CLIPPY_ARGS: '-Aclippy::all',
+      CARGO_TARGET_WASM32_WASIP2_RUNNER: 'true',
+      CARGO_TARGET_WASM32_WASIP2_RUSTFLAGS: '--allow dead_code',
+      CARGO_HOME: '/h',
+      RUSTUP_TOOLCHAIN: '1.100.1',
+    });
+    expect(result.findings.map((finding) => finding.split(' ')[0])).toEqual([
+      'CARGO_ALIAS_CLIPPY',
+      'CARGO_BUILD_RUSTC_WRAPPER',
+      'CARGO_ENCODED_RUSTFLAGS',
+      'CARGO_TARGET_WASM32_WASIP2_RUNNER',
+      'CARGO_TARGET_WASM32_WASIP2_RUSTFLAGS',
+      'CLIPPY_ARGS',
+      'CLIPPY_CONF_DIR',
+      'RUSTC_WRAPPER',
+      'RUSTDOCFLAGS',
+    ]);
+    expect(result.findings[0]).toBe(
+      "CARGO_ALIAS_CLIPPY is set: it changes how cargo builds or what Clippy checks behind the shape's config; unset it",
+    );
   });
 });

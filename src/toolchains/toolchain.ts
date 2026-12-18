@@ -87,6 +87,13 @@ export interface Toolchain {
    * a subset of the shape's list there.
    */
   readonly narrowable?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Project-relative globs of files the tools would read beside or instead
+   * of `configs` (another spelling, a nested copy). The configuration is a
+   * closed set the shape owns, so the `toolchain-config` rule reports any
+   * match that is not itself one of `configs`.
+   */
+  readonly strays?: readonly string[];
   /** How the `loosened` rule finds this language's loosenings in a project. */
   readonly loosenings?: LooseningScan;
   /**

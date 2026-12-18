@@ -54,11 +54,12 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       agent: ${{ steps.plan.outputs.agent }}
     steps:
-      # Full history: whether an agent wrote the pull request reads every one of its commits.
+      # Full history on a pull request or merge group: whether an agent wrote it reads every one
+      # of its commits. A push needs one commit (`push && 1 || 0`: a `cond && 0 || 1` is always 1).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && 1 || 0 }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: ${{ inputs.bun-version-file }}

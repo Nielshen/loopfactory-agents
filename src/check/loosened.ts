@@ -81,9 +81,7 @@ async function toolchainLoosenings(
       file.startsWith('$')
         ? file
         : isAbsolute(file)
-          ? file.startsWith(`${root}/`)
-            ? relative(root, file)
-            : file
+          ? outsidePath(root, file, env)
           : `${prefix}${file}`;
     const shape = shapes.get(project.path);
     const shaped =
@@ -100,6 +98,26 @@ async function toolchainLoosenings(
     );
   }
   return { notices, findings };
+}
+
+/**
+ * A file outside the project as a finding shows it: relative inside the
+ * repo, else under `$CARGO_HOME` or `~`, so no user name reaches a pull
+ * request that quotes the finding.
+ */
+function outsidePath(
+  root: string,
+  file: string,
+  env: Readonly<Record<string, string | undefined>>,
+): string {
+  if (file.startsWith(`${root}/`)) return relative(root, file);
+  for (const [name, dir] of [
+    ['$CARGO_HOME', env.CARGO_HOME],
+    ['~', env.HOME],
+  ] as const)
+    if (dir !== undefined && dir !== '' && file.startsWith(`${dir}/`))
+      return `${name}/${file.slice(dir.length + 1)}`;
+  return file;
 }
 
 /** The project's files that the scan reads, by project-relative path. */

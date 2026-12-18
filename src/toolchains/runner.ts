@@ -41,6 +41,11 @@ const CACHED_NOTE = 'passed before on these files (--no-cache runs it)';
 const SIZES_FILE = 'artifact-sizes.json';
 /** A step's time limit unless it sets one: generous, only against a hung tool. */
 const STEP_TIMEOUT_MS = 30 * 60_000;
+/**
+ * The runs whose checkout merges a pull request into its base, so the
+ * base is `HEAD^1`: a pull request, and a merge queue's group.
+ */
+const PULL_EVENTS = ['pull_request', 'merge_group'];
 const VERSION_TIMEOUT_MS = 60_000;
 
 /** The part of `check` each gate runs in. */
@@ -183,9 +188,9 @@ function projectContext(
  * `LOOPFACTORY_AGENT_PR` decides when set: CI's plan job reads every commit
  * of the pull request once, with the full history, and passes its answer
  * to the other jobs (`check --ci-plan`). Without it, a pull request run
- * reads the commits itself; when it cannot see all of them (a shallow
- * clone, no base), it answers yes, as a run that cannot tell lints at
- * `error`. A commit with a `Claude-Session` trailer marks an agent's pull
+ * (or a merge queue's group) reads the commits itself, `HEAD^1..HEAD`;
+ * when it cannot see all of them (a shallow clone, no base), it answers
+ * yes, as a run that cannot tell lints at `error`. A commit with a `Claude-Session` trailer marks an agent's pull
  * request.
  */
 export async function agentPullRequest(
@@ -195,13 +200,17 @@ export async function agentPullRequest(
   const decided = env.LOOPFACTORY_AGENT_PR;
   if (decided === 'true' || decided === '1') return true;
   if (decided === 'false' || decided === '0') return false;
-  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'pull_request')
+  const event = env.GITHUB_EVENT_NAME ?? '';
+  if (env.GITHUB_ACTIONS !== 'true' || !PULL_EVENTS.includes(event))
     return false;
   const shallow = await exec(['git', 'rev-parse', '--is-shallow-repository'], {
     cwd: root,
   });
   if (shallow.code !== 0 || shallow.stdout.trim() !== 'false') return true;
-  const base = await baseCommit(root, env);
+  const base = await baseCommit(root, {
+    ...env,
+    GITHUB_EVENT_NAME: 'pull_request',
+  });
   if (base === undefined) return true;
   const log = await exec(
     [
@@ -336,6 +345,7 @@ async function runStep(run: Run, shared: Shared): Promise<StepResult> {
     cwd: dir,
     env: { ...shared.env, ...step.env },
     timeoutMs: step.timeoutMs ?? STEP_TIMEOUT_MS,
+    processGroup: true,
   });
   const output = `${result.stdout}${result.stderr}`;
   if (result.code !== 0) return { name, code: result.code, output };

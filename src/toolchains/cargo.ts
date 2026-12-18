@@ -13,7 +13,12 @@
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.
  */
-import { cargoConfigFiles, cargoLoosenings } from './cargo-loosened.ts';
+import { join } from 'node:path';
+import {
+  ancestors,
+  cargoConfigFiles,
+  cargoLoosenings,
+} from './cargo-loosened.ts';
 import type {
   ArtifactBudget,
   PinnedTool,
@@ -27,6 +32,13 @@ export const RUST_CHANNEL = '1.100.1';
 /** The component target. */
 export const WASM_TARGET = 'wasm32-wasip2';
 const TARGET_LANE = 'cargo-target';
+/** The files clippy and rustfmt also look for in every directory above the project. */
+const TOOL_CONFIGS = [
+  'clippy.toml',
+  '.clippy.toml',
+  'rustfmt.toml',
+  '.rustfmt.toml',
+];
 
 export const cargo: Toolchain = {
   id: 'cargo',
@@ -36,8 +48,11 @@ export const cargo: Toolchain = {
     '**/Cargo.toml',
     'Cargo.lock',
     'rust-toolchain.toml',
-    'rustfmt.toml',
-    'clippy.toml',
+    'rust-toolchain',
+    '**/rustfmt.toml',
+    '**/.rustfmt.toml',
+    '**/clippy.toml',
+    '**/.clippy.toml',
     'deny.toml',
     '.cargo/**',
     '.config/nextest.toml',
@@ -54,9 +69,16 @@ export const cargo: Toolchain = {
     'deny.toml': ['licenses.allow', 'sources.allow-registry'],
     'clippy.toml': ['doc-valid-idents'],
   },
+  strays: [
+    '**/.clippy.toml',
+    '**/clippy.toml',
+    '**/.rustfmt.toml',
+    '**/rustfmt.toml',
+    'rust-toolchain',
+  ],
   loosenings: cargoLoosenings,
   keyInputs: {
-    env: (name) => /^(?:CARGO|RUST)/u.test(name),
+    env: (name) => /^(?:CARGO|RUST|CLIPPY)/u.test(name),
     commands: [
       ['rustc', '-Vv'],
       ['cargo', '-V'],
@@ -64,7 +86,12 @@ export const cargo: Toolchain = {
       ['rustfmt', '--version'],
       ['rustdoc', '--version'],
     ],
-    files: (dir, env) => cargoConfigFiles(dir, env, true),
+    files: (dir, env) => [
+      ...cargoConfigFiles(dir, env, true),
+      ...ancestors(dir).flatMap((at) =>
+        TOOL_CONFIGS.map((name) => join(at, name)),
+      ),
+    ],
   },
   tools: [
     tool('cargo-nextest', '0.9.154', ['cargo', 'nextest', '--version']),
