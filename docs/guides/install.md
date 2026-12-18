@@ -81,3 +81,13 @@ is public: GitHub offers attestations to a private repo of a personal account no
 release workflow skips that step with a notice until the public switch.
 
 Up: [guides](index.md).
+
+## Moving the pin
+
+From the release with check parts on, `check` runs the test files side by side (`bun test
+--parallel`). A suite whose files share state breaks under it: two files that download the same
+tool into one directory, a fixed port, a shared temporary file. Fix the shared state (write a
+download under a temporary name and rename it into place), or set
+`check: { parallelTests: false }` in `harness.config.ts` with the pin move. `check.testShards`
+splits the tests into parallel CI jobs and `check.testInputs` lets a pull request skip test files
+whose inputs did not change (`src/check.ts`, `src/check/test-inputs.ts`).

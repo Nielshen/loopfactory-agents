@@ -25,7 +25,7 @@
  * PR of the stack, under its Summary; it checks every PR before it writes
  * the first. `--check` runs the PR-body rules of `check` on the PR.
  * `--init` writes the skeleton of a new description (the `prBody.headings`
- * sections, then the handoff markers) to a file that does not exist yet, or
+ * sections, then the handoff markers around `Friction: none`) to a file that does not exist yet, or
  * to stdout, for `gh pr create --body-file`, which skips the PR template.
  * `--line` blames a line and prints the handoff of the PR that brought it.
  *

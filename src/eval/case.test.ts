@@ -5,7 +5,12 @@ import { parseCase, readCase } from './case.ts';
 const checks = [{ name: 'no-sleep', path: '/x/checks/no-sleep.ts' }];
 const valid = {
   name: 'demo',
-  tags: ['skill:tests-under-load', 'lesson:no-sleep-poll', 'insurance'],
+  tags: [
+    'skill:tests-under-load',
+    'verb:slot',
+    'lesson:no-sleep-poll',
+    'insurance',
+  ],
   max_turns: 20,
   allowed_tools: ['Read', 'Bash'],
 };
@@ -28,7 +33,7 @@ describe('parseCase', () => {
     expect(problems).toEqual([
       'unknown key extra',
       'name must be demo',
-      'tag bogus is not skill:, agent:, lesson: or insurance',
+      'tag bogus is not skill:, agent:, verb:, lesson: or insurance',
       'max_turns must be a positive integer',
       'checks/ holds no .ts check',
     ]);

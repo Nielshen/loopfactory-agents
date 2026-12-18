@@ -1,0 +1,5 @@
+name: new-app-website
+tags: [skill:new-app, lesson:website-question-wall]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 480

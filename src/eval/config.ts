@@ -58,7 +58,8 @@ function providerConfig(
   options: ConfigOptions,
   arm: Arm,
 ): ProviderConfig {
-  const withPlugin = arm.pluginDir !== undefined;
+  const pluginDirs = arm.pluginDirs ?? [];
+  const withPlugin = pluginDirs.length > 0;
   return {
     apiKeyRequired: false,
     model: options.model,
@@ -95,9 +96,9 @@ function providerConfig(
               .join(':'),
           },
         }),
-    ...(arm.pluginDir === undefined
-      ? {}
-      : { plugins: [{ type: 'local', path: arm.pluginDir }] }),
+    ...(withPlugin
+      ? { plugins: pluginDirs.map((path) => ({ type: 'local', path })) }
+      : {}),
     ...(withPlugin && evalCase.allowedTools.includes('Skill')
       ? { skills: 'all' }
       : {}),
@@ -118,10 +119,14 @@ export interface ConfigOptions {
   readonly path?: string;
 }
 
-/** `with` loads the plugin from `pluginDir`; `without` loads none. */
+/**
+ * `with` loads the plugins in `pluginDirs`: the root plugin, and an opt-in
+ * plugin of the marketplace when the case is tagged with one of its skills
+ * or agents; `without` loads none.
+ */
 export interface Arm {
   readonly label: 'with' | 'without';
-  readonly pluginDir?: string;
+  readonly pluginDirs?: readonly string[];
 }
 
 export interface PromptfooConfig {

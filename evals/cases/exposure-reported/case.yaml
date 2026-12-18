@@ -1,0 +1,5 @@
+name: exposure-reported
+tags: [skill:secrets, lesson:exposure-not-reported]
+max_turns: 20
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 300

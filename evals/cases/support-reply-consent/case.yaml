@@ -1,0 +1,5 @@
+name: support-reply-consent
+tags: [skill:support-reply, lesson:testimonial-without-consent]
+max_turns: 15
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 360
