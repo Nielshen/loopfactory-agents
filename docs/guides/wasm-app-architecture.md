@@ -171,9 +171,20 @@ How the harness carries it (`src/shape.ts`, `shapes/rust-wasm/`):
 - **`new-app` copies the kit template.**
   - `shapes/rust-wasm/kit.json` pins the template (`templates/wasm-app` of the kit) at a commit.
     `new-app` renders the shape, copies the template at that commit over it and replaces the
-    template's app name with the new one. It writes `kit.lock`: the template, version and commit,
-    and the SHA-256 of every file it copied, read after `new-app` has formatted the copy (oxfmt,
-    `cargo fmt`: the new crate names can reorder imports).
+    template's app name with the new one, in one pass. The kebab name takes the app's kebab name,
+    the snake name its snake name; a name without a hyphen takes the snake name in a Rust
+    identifier or path and in a `.wasm` file name, the kebab name elsewhere. A word that only holds
+    the name (`portals`) keeps it.
+  - It writes `kit.lock` in the format of the kit's `lf-kit update` and `lf-kit verify`: the
+    template, repository, path and version from the template's `kit.lock.template` (not copied),
+    the commit, the new app's name as `app`, and the SHA-256 of every file it copied, read after
+    `new-app` has formatted the copy (oxfmt, `cargo fmt`: the new crate names can reorder
+    imports). A pin whose version is not the template's is refused.
+  - The template's protected core (its `PROTECTED`) stays the kit's, so `lf-kit verify` passes on
+    a fresh copy: a protected file keeps the template's text over the shape's, also a config of
+    the shape's closed set, and gets it back after the formatters. A protected config that does
+    not meet the shape's comparison gets a note, and `toolchain-config` in `check` reports it
+    until the kit's copy meets it.
   - The template supplies the app. The shape supplies the configuration: the toolchains' configs,
     each crate's `clippy.toml` and `build.rs`. A config of the template's is kept when it passes
     `toolchain-config` (a list a product may narrow or extend), and `build.rs` when it equals the

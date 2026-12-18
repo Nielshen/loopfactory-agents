@@ -43,12 +43,11 @@ import {
 import type { HarnessFacts } from './harness-facts.ts';
 import {
   fetchKitTemplate,
-  kitPin,
   manifestHoldings,
-  relockKit,
-  withKitTemplate,
+  relockCopy,
+  withShapeKit,
 } from './kit-template.ts';
-import type { KitPin, KitTemplate } from './kit-template.ts';
+import type { KitPin, KitTemplate, WrittenCopy } from './kit-template.ts';
 import {
   decide,
   defaultPlacementDeps,
@@ -239,7 +238,9 @@ async function ownRepo(request: OwnRepoRequest): Promise<number> {
     io.error(`new-app: ${pieces}`);
     return 1;
   }
-  const files = await renderRepo(input, async () => Promise.resolve(pieces));
+  const files = await renderRepo(input, async () =>
+    Promise.resolve(pieces.files),
+  );
   files.set(
     'docs/decisions/0001-placement.md',
     placementRecord(request, 'own repo'),
@@ -248,7 +249,11 @@ async function ownRepo(request: OwnRepoRequest): Promise<number> {
   const steps: [string, () => Promise<ExecResult>][] = [
     ['install', async () => deps.install(target)],
     ['format', async () => format(target, [], deps)],
-    ['toolchain fixes', async () => toolchainFixes(target, entry, deps)],
+    [
+      'toolchain fixes',
+      async () =>
+        toolchainFixes(target, entry, { ...request, ...pieces, files }),
+    ],
     ['git init', async () => git(target, deps, 'init', '-q', '-b', 'main')],
     [
       'first commit',
@@ -408,11 +413,12 @@ async function intoRepo(request: IntoRequest): Promise<number> {
     return 1;
   }
   const root = worktree.path;
-  const files = await projectPieces(request, hostInput, entry);
-  if (typeof files === 'string') {
-    io.error(`new-app: ${files}`);
+  const pieces = await projectPieces(request, hostInput, entry);
+  if (typeof pieces === 'string') {
+    io.error(`new-app: ${pieces}`);
     return 1;
   }
+  const { files } = pieces;
   const { web } = shapeDefinition(entry.shape);
   files.set(
     `${entry.path}/PLACEMENT.md`,
@@ -453,7 +459,10 @@ async function intoRepo(request: IntoRequest): Promise<number> {
     [
       ['install', async () => deps.install(root)],
       ['format', async () => format(root, formatted, deps)],
-      ['toolchain fixes', async () => toolchainFixes(root, entry, deps)],
+      [
+        'toolchain fixes',
+        async () => toolchainFixes(root, entry, { ...request, ...pieces }),
+      ],
       ['add', async () => git(root, deps, 'add', '-A')],
       [
         'commit',
@@ -478,38 +487,30 @@ async function intoRepo(request: IntoRequest): Promise<number> {
 /**
  * A project's pieces at its path: the shape's, and over them the kit
  * template of the shape (`src/kit-template.ts`) at its pinned commit, with
- * `kit.lock`. A string says why the template could not be copied.
+ * `kit.lock`, and the template's protected core as copied (`kept`, by
+ * project-relative path). A string says why the template could not be copied.
  */
 async function projectPieces(
   request: RecordRequest & { readonly io: Io },
   input: StubInput,
   entry: ShapedProject,
-): Promise<Map<string, string> | string> {
-  const shaped = await renderProject(input, { ...entry, path: '.' });
-  const pin = await kitPin(entry.shape);
-  let files = shaped;
-  if (pin !== undefined) {
-    const template = await request.deps.kitTemplate(pin);
-    if (typeof template === 'string')
-      return `the kit template ${pin.repository}/${pin.path} at ${pin.commit.slice(0, 7)}: ${template}`;
-    const copy = withKitTemplate({
-      shape: entry.shape,
-      app: entry.name,
-      pin,
-      shaped,
-      template,
-    });
-    if (typeof copy === 'string')
-      return `the kit template ${pin.repository}/${pin.path} at ${pin.commit.slice(0, 7)}: ${copy}`;
-    for (const note of copy.notes) request.io.log(`new-app: ${note}`);
-    files = copy.files;
-  }
-  return new Map(
-    [...files].map(([path, content]) => [
-      entry.path === '.' ? path : `${entry.path}/${path}`,
-      content,
-    ]),
-  );
+): Promise<
+  { files: Map<string, string>; kept: ReadonlyMap<string, string> } | string
+> {
+  const copy = await withShapeKit({
+    shape: entry.shape,
+    app: entry.name,
+    shaped: await renderProject(input, { ...entry, path: '.' }),
+    fetch: request.deps.kitTemplate,
+  });
+  if (typeof copy === 'string') return copy;
+  for (const note of copy.notes) request.io.log(`new-app: ${note}`);
+  const at = (path: string) =>
+    entry.path === '.' ? path : `${entry.path}/${path}`;
+  return {
+    files: new Map([...copy.files].map(([path, text]) => [at(path), text])),
+    kept: copy.kept,
+  };
 }
 
 /** The project inserted into the `projects: [...]` list of a `harness.config.ts`. */
@@ -694,19 +695,21 @@ async function format(
  * The toolchains' own formatters on the new project (`cargo fmt`): renaming
  * a kit template's crates can change the order of its imports. Best effort:
  * a toolchain that is not installed leaves the files as they are, and
- * `check` reports them. `kit.lock` then hashes the files as formatted.
+ * `check` reports them. `kit.lock` then hashes the files as formatted,
+ * except the kit template's protected core, which gets its copied text back.
  */
 async function toolchainFixes(
   root: string,
   entry: ShapedProject,
-  deps: NewAppDeps,
+  copy: WrittenCopy & { deps: NewAppDeps; io: Io },
 ): Promise<ExecResult> {
   await fixToolchains(root, {
     projects: [{ name: entry.name, path: entry.path, stages: {} }],
     lint: 'warn',
-    env: deps.env,
+    env: copy.deps.env,
   });
-  await relockKit(join(root, entry.path));
+  for (const note of await relockCopy(root, entry.path, copy))
+    copy.io.log(`new-app: ${note}`);
   return { code: 0, stdout: '', stderr: '' };
 }
 
