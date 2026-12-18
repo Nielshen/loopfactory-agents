@@ -4,6 +4,7 @@
  *
  *   loopfactory stack init <slug | plan.yaml> [--issue <n>] [--type <type>] [--base <branch>]
  *   loopfactory stack open <slug> <T#> [--repo <owner/name>]
+ *   loopfactory stack delete-branch <branch> [--repo <owner/name>]
  *
  * `init` runs `plan check` first and then reserves everything up front, in
  * wave order: per task the branch `<type>/[<issue>-]<slug>-t<k>` and its
@@ -26,6 +27,9 @@
  * instead of opening a second one. A stacked task opens only after the task
  * below it. Nothing is merged.
  *
+ * `delete-branch` deletes a branch on GitHub only while no open PR is stacked
+ * on it (`src/stack/delete-branch.ts`).
+ *
  * Exit codes: 0 done; 1 the plan, git or gh refused; 2 usage error.
  */
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -43,6 +47,7 @@ import {
   waves,
 } from './plan.ts';
 import type { PlanTask } from './plan.ts';
+import { deleteBranch } from './stack/delete-branch.ts';
 import {
   addWorktree,
   defaultStart,
@@ -55,6 +60,7 @@ import type { Env } from './worktree.ts';
 const USAGE = [
   'usage: loopfactory stack init <slug | plan.yaml> [--issue <n>] [--type <type>] [--base <branch>]',
   '       loopfactory stack open <slug> <T#> [--repo <owner/name>]',
+  '       loopfactory stack delete-branch <branch> [--repo <owner/name>]',
 ].join('\n');
 const TYPES = new Set(['feat', 'fix', 'refactor', 'perf', 'docs', 'test']);
 const MAX_TITLE = 100;
@@ -73,6 +79,7 @@ export async function stack(
     return initStack(init, io, cwd, env, deps.add ?? addWorktree);
   const open = sub === 'open' ? parseOpenArgs(rest) : undefined;
   if (open !== undefined) return openTask(open, io, cwd, env);
+  if (sub === 'delete-branch') return deleteBranch(rest, io, cwd, env);
   io.error(USAGE);
   return 2;
 }

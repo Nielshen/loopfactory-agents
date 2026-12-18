@@ -13,6 +13,7 @@
  *   loopfactory review-external <n>  run a foreign PR's tests in a sandbox and write a review file
  *   loopfactory plan check <slug>   check a plan file and print its waves
  *   loopfactory stack <init | open>  branches, pinned worktrees and draft PRs per plan task
+ *   loopfactory stack delete-branch <branch>  delete a branch on GitHub unless PRs are stacked on it
  *   loopfactory stack <restack | merge>  carry a stack up by merge, land it bottom-up
  *   loopfactory handoff [...]    the loop state in the PR body, the plan task, line provenance
  *   loopfactory sweep [--apply]  remove worktrees whose PR is merged or closed

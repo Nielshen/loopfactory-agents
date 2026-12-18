@@ -22,9 +22,12 @@ export async function fakeGithub(
   };
   await writeFile(statePath, JSON.stringify(state));
   await writeFile(`${statePath}.calls`, '');
+  // Bun reads every parent of its working directory at start, and a temp
+  // folder crowded with leftovers makes that cost up to seconds per call:
+  // the fake starts in `/` and moves to the caller's directory itself.
   await writeFile(
     join(repo.root, 'bin', 'gh'),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, 'fake-gh.ts')}" "$@"\n`,
+    `#!/bin/sh\nFAKE_GH_CWD="$PWD"\nexport FAKE_GH_CWD\ncd / && exec "${process.execPath}" "${join(import.meta.dir, 'fake-gh.ts')}" "$@"\n`,
   );
   await chmod(join(repo.root, 'bin', 'gh'), 0o755);
   const env = { ...repo.env, FAKE_GH_STATE: statePath };

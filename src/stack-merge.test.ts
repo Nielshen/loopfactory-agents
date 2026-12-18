@@ -2,16 +2,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseRestackArgs, restack } from './restack.ts';
-import {
-  checksOf,
-  parseMergeArgs,
-  parseView,
-  stackMerge,
-} from './stack-merge.ts';
+import { parseMergeArgs, stackMerge } from './stack-merge.ts';
 import { stack } from './stack.ts';
 import { fakeGithub } from './stack/fake-github.ts';
 import type { FakeGithub } from './stack/fake-github.ts';
 import { coAuthor, parseWorktrees } from './stack/merge-git.ts';
+import { checksOf, parseView } from './stack/pr-view.ts';
 import { pusherIn } from './stack/trust.ts';
 
 const SPEC =
@@ -502,6 +498,106 @@ describe('stack merge', () => {
       ).toEqual(['1', '2']);
     },
     SLOW,
+  );
+});
+
+describe('stack merge checks the merge result when main moved', () => {
+  /** At most one line of TypeScript in src/: a stand-in for a size limit two PRs can break together. */
+  const CHECK = 'test "$(cat src/*.ts | wc -l)" -le 1\n';
+  const sleep = async (): Promise<void> => Promise.resolve();
+
+  /** `twoTasks` with only the bottom PR #1, and `files` landed on main by another PR since its base. */
+  async function movedMain(
+    files: Readonly<Record<string, string>>,
+  ): Promise<FakeGithub> {
+    const { gh } = await twoTasks();
+    await gh.addPr({
+      title: 'feat: cart',
+      body: `${BODY}Closes #9\n`,
+      baseRefName: 'main',
+      headRefName: 'feat/shop-t1',
+    });
+    if (Object.keys(files).length === 0) return gh;
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(join(gh.repo, file, '..'), { recursive: true });
+      await writeFile(join(gh.repo, file), text);
+    }
+    await gh.git(['add', '.']);
+    await gh.git(['commit', '--quiet', '-m', 'feat: another PR (#7)']);
+    await gh.git(['push', '--quiet', 'origin', 'main']);
+    return gh;
+  }
+
+  async function mergeOne(
+    gh: FakeGithub,
+    mergeCheck: readonly (readonly string[])[],
+  ): Promise<{ code: number; out: string; err: string; merged: boolean }> {
+    const run = capture();
+    const code = await stackMerge(['1'], run.io, gh.repo, gh.env, {
+      sleep,
+      mergeCheck,
+    });
+    return {
+      code,
+      out: run.out.join('\n'),
+      err: run.err.join('\n'),
+      merged: (await gh.calls()).some((call) => call[1] === 'merge'),
+    };
+  }
+
+  test(
+    'a merge result that fails check stops before the merge, and its temp worktree is gone',
+    async () => {
+      const gh = await movedMain({
+        'check.sh': CHECK,
+        'src/other.ts': 'export const other = 1;\n',
+      });
+      const result = await mergeOne(gh, [['sh', 'check.sh']]);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('sh check.sh fails on #1 merged into main');
+      expect(result.err).toContain('though the PR alone passed');
+      expect(result.merged).toBe(false);
+      expect((await gh.state()).prs[0]?.state).toBe('OPEN');
+      expect(await gh.git(['worktree', 'list'])).not.toContain(
+        'loopfactory-merge-check',
+      );
+    },
+    SLOW,
+  );
+
+  test(
+    'a conflict with the new main stops before the merge',
+    async () => {
+      const gh = await movedMain({ 'src/cart.ts': 'export const cart = 7;\n' });
+      const result = await mergeOne(gh, [['true']]);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('#1 does not merge cleanly into main');
+      expect(result.merged).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    'a passing merge result merges; with main unmoved no check runs',
+    async () => {
+      const moved = await movedMain({
+        'check.sh': CHECK,
+        'docs/note.md': '# A note\n',
+      });
+      const passed = await mergeOne(moved, [['sh', 'check.sh']]);
+      expect(passed.err).toBe('');
+      expect(passed.code).toBe(0);
+      expect(passed.out).toContain('main moved past the base of #1');
+      expect(passed.merged).toBe(true);
+
+      // `false` would stop the run: it must not run when main has not moved.
+      const unmoved = await mergeOne(await movedMain({}), [['false']]);
+      expect(unmoved.err).toBe('');
+      expect(unmoved.code).toBe(0);
+      expect(unmoved.out).not.toContain('moved past');
+      expect(unmoved.merged).toBe(true);
+    },
+    2 * SLOW,
   );
 });
 
