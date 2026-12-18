@@ -16,7 +16,9 @@ import {
 import { exec } from './check/shared.ts';
 
 const SUITE = join(import.meta.dir, 'acceptance', 'suite.ts');
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'acceptance-cli-')));
+const base = realpathSync(
+  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-cli-')),
+);
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

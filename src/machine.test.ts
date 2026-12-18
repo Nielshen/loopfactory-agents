@@ -6,13 +6,13 @@ import { capture, fixtureRepo, removeFixtures } from './quality/test-repo.ts';
 
 const SLOW = 30_000;
 const SAMPLE: Sample = {
-  cores: 14,
+  cores: 10,
   load1: 20,
   load5: 18,
   memory: {
     level: 'normal',
     freePercent: 60,
-    totalBytes: 36e9,
+    totalBytes: 32e9,
     availableBytes: 20e9,
     source: 'sysctl, memory_pressure, vm_stat',
   },
@@ -43,15 +43,15 @@ describe('parseMachineArgs', () => {
 test('the report starts with the verdict and names every reading', () => {
   const lines = report(
     SAMPLE,
-    { verdict: 'throttle', safeAgents: 1, reasons: ['load 20.0 above 14.0'] },
+    { verdict: 'throttle', safeAgents: 1, reasons: ['load 20.0 above 10.0'] },
     DEFAULT_THRESHOLDS,
   );
   expect(lines[0]).toBe(
-    'machine: throttle: start at most 1 more agent (load 20.0 above 14.0)',
+    'machine: throttle: start at most 1 more agent (load 20.0 above 10.0)',
   );
   const text = lines.join('\n');
-  expect(text).toContain('load 20.0 (5 min 18.0) on 14 cores');
-  expect(text).toContain('pressure normal, 60% free of 36 GB');
+  expect(text).toContain('load 20.0 (5 min 18.0) on 10 cores');
+  expect(text).toContain('pressure normal, 60% free of 32 GB');
   expect(text).toContain('85.0 GB free on /work');
   expect(text).toContain('claude 6, bun test 2, cargo 0, rustc 0');
   expect(text).toContain('--leftovers');

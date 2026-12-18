@@ -69,7 +69,7 @@ async function oldAndFresh(
   edit?: (fresh: string) => Promise<void>,
   runsOfTwo: readonly RunResult[] = [pass, pass, pass],
 ): Promise<{ readonly old: string; readonly fresh: string }> {
-  const old = await mkdtemp(join(tmpdir(), 'reanchor-old-'));
+  const old = await mkdtemp(join(tmpdir(), 'lf-test-reanchor-old-'));
   await git(old, 'init', '-q', '-b', 'main');
   await put(
     old,
@@ -93,7 +93,7 @@ async function oldAndFresh(
     records.map((record) => `${JSON.stringify(record)}\n`).join(''),
   );
   await git(old, 'commit', '-q', '-am', 'records');
-  const fresh = await mkdtemp(join(tmpdir(), 'reanchor-fresh-'));
+  const fresh = await mkdtemp(join(tmpdir(), 'lf-test-reanchor-fresh-'));
   await cp(old, fresh, { recursive: true });
   await rm(join(fresh, '.git'), { recursive: true });
   await edit?.(fresh);

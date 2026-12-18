@@ -22,7 +22,7 @@ const backgroundBuild = {
 };
 
 async function workspace(done: boolean): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'first-case-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-first-case-'));
   if (done) await writeFile(join(dir, 'build.done'), 'BUILD-OK-7341\n');
   return dir;
 }

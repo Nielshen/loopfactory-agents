@@ -16,7 +16,8 @@
  * (`src/machine/leftovers.ts`); `--clean` removes only the safe classes,
  * clean merged worktrees and the harness's own temp dirs idle
  * `machine.leftoverHours`, never a dirty worktree or anything modified in
- * the last hour, and prints what it removed and the space freed.
+ * the last hour, and prints what it removed and the space freed (with
+ * `--json`, the removals, the leftovers it kept and why, as data).
  *
  * Exit codes: 0 `ok` or `throttle`, or leftovers listed or cleaned; 1 `stop`,
  * or a removal failed; 2 usage error or a bad `machine` setting.
@@ -152,9 +153,15 @@ async function leftovers(
     disposable: context.disposable,
   };
   const found = await findLeftovers(leftoverOptions);
-  if (options.json && !options.clean) {
-    io.log(JSON.stringify({ leftovers: found }, undefined, 2));
-    return 0;
+  if (options.json) {
+    if (!options.clean) {
+      io.log(JSON.stringify({ leftovers: found }, undefined, 2));
+      return 0;
+    }
+    const silent = { log: () => undefined, error: () => undefined };
+    const result = await cleanLeftovers(found, leftoverOptions, silent);
+    io.log(JSON.stringify({ leftovers: found, ...result }, undefined, 2));
+    return result.failed.length > 0 ? 1 : 0;
   }
   for (const line of leftoverLines(found)) io.log(line);
   if (!options.clean) {
@@ -163,7 +170,7 @@ async function leftovers(
     return 0;
   }
   const result = await cleanLeftovers(found, leftoverOptions, io);
-  return result.failed ? 1 : 0;
+  return result.failed.length > 0 ? 1 : 0;
 }
 
 function leftoverLines(found: readonly Leftover[]): string[] {

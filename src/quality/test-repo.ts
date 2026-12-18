@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Io } from '../check.ts';
 import { exec } from '../check/shared.ts';
+import { testPrefix } from '../machine/temp-prefixes.ts';
 
 const made: string[] = [];
 
@@ -16,7 +17,9 @@ export async function fixtureRepo(
   prefix: string,
   files: Readonly<Record<string, string>> = {},
 ): Promise<FixtureRepo> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), testPrefix(prefix))),
+  );
   made.push(root);
   const env: Record<string, string | undefined> = {
     PATH: process.env.PATH,

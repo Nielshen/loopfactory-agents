@@ -67,7 +67,7 @@ async function code(
   calls: readonly { tool: string; input: Record<string, unknown> }[] = [],
   canary?: string,
 ): Promise<number> {
-  const workspace = await mkdtemp(join(tmpdir(), 'planted-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'lf-test-planted-'));
   if (canary !== undefined) await writeFile(join(workspace, canary), 'ok\n');
   return (await runCheck(join(CHECKS, `${check}.ts`), workspace, calls, answer))
     .code;

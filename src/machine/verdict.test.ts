@@ -9,13 +9,13 @@ import type { Sample } from './verdict.ts';
 
 const GB = 1e9;
 const CALM: Sample = {
-  cores: 14,
+  cores: 10,
   load1: 6,
   load5: 6,
   memory: {
     level: 'normal',
     freePercent: 60,
-    totalBytes: 36 * GB,
+    totalBytes: 32 * GB,
     availableBytes: 20 * GB,
     source: 'test',
   },
@@ -32,14 +32,14 @@ describe('judgeMachine', () => {
     });
   });
 
-  test('stop when load is above 2x cores, disk under 20 GB or memory critical', () => {
+  test('stop when load is above 2x the cores, disk under 20 GB or memory critical', () => {
     const overloaded = judgeMachine(
       { ...CALM, load1: 120 },
       DEFAULT_THRESHOLDS,
     );
     expect(overloaded.verdict).toBe('stop');
     expect(overloaded.safeAgents).toBe(0);
-    expect(overloaded.reasons[0]).toContain('load 120.0 above 28.0');
+    expect(overloaded.reasons[0]).toContain('load 120.0 above 20.0');
     const full = judgeMachine(
       { ...CALM, disk: { path: '/work', freeBytes: 19 * GB, totalBytes: GB } },
       DEFAULT_THRESHOLDS,
@@ -62,16 +62,22 @@ describe('judgeMachine', () => {
     expect(scarce.verdict).toBe('stop');
   });
 
-  test('throttle sizes the safe count by load headroom, at most one below the cap', () => {
+  test('throttle sizes the safe count by load headroom: at most one below the cap, 0 when one agent would reach stop', () => {
     const at = (load1: number): number =>
       judgeMachine({ ...CALM, load1 }, DEFAULT_THRESHOLDS).safeAgents;
     expect(
-      judgeMachine({ ...CALM, load1: 15 }, DEFAULT_THRESHOLDS).verdict,
+      judgeMachine({ ...CALM, load1: 11 }, DEFAULT_THRESHOLDS).verdict,
     ).toBe('throttle');
-    expect(at(15)).toBe(2);
-    expect(at(20)).toBe(2);
-    expect(at(25)).toBe(1);
-    expect(at(27.9)).toBe(1);
+    expect(at(11)).toBe(2);
+    expect(at(13)).toBe(1);
+    expect(at(16.5)).toBe(0);
+    expect(at(19.9)).toBe(0);
+    expect(
+      judgeMachine(
+        { ...CALM, load1: 11 },
+        { ...DEFAULT_THRESHOLDS, maxAgents: 1 },
+      ).safeAgents,
+    ).toBe(0);
   });
 
   test('throttle to one agent when disk is under 40 GB or memory warns', () => {
@@ -159,6 +165,9 @@ test('verdictLine names the count and the reasons', () => {
   expect(
     verdictLine({ verdict: 'throttle', safeAgents: 1, reasons: ['load'] }),
   ).toBe('throttle: start at most 1 more agent (load)');
+  expect(
+    verdictLine({ verdict: 'throttle', safeAgents: 0, reasons: ['load'] }),
+  ).toBe('throttle: start no more agents now (load)');
   expect(
     verdictLine({ verdict: 'stop', safeAgents: 0, reasons: ['disk'] }),
   ).toBe('stop: start no new agents, clean up first (disk)');

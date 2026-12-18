@@ -50,7 +50,7 @@ async function input(): Promise<StubInput> {
 
 /** A product repo rendered from the shape, with the harness installed as a link. */
 async function productRepo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'stubs-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-stubs-'));
   made.push(root);
   for (const [path, content] of await renderRepo(await input())) {
     await mkdir(dirname(join(root, path)), { recursive: true });

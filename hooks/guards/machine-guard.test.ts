@@ -13,16 +13,16 @@ const OK: Verdict = { verdict: 'ok', safeAgents: 3, reasons: [] };
 const THROTTLE: Verdict = {
   verdict: 'throttle',
   safeAgents: 1,
-  reasons: ['load 20.0 above 14.0 (1x 14 cores)'],
+  reasons: ['load 12.0 above 10.0 (1x 10 cores)'],
 };
 const STOP: Verdict = {
   verdict: 'stop',
   safeAgents: 0,
-  reasons: ['load 120.0 above 28.0 (2x 14 cores)'],
+  reasons: ['load 60.0 above 20.0 (2x 10 cores)'],
 };
 const BUSY: Sample = {
-  cores: 14,
-  load1: 120,
+  cores: 10,
+  load1: 60,
   load5: 100,
   memory: undefined,
   disk: undefined,
@@ -46,6 +46,13 @@ describe('decide', () => {
       decide({ hook_event_name: 'Stop' }, STOP, DEFAULT_THRESHOLDS),
     ).toBeUndefined();
     expect(decide(undefined, STOP, DEFAULT_THRESHOLDS)).toBeUndefined();
+  });
+
+  test('throttle with none safe: start no more agents now', () => {
+    const text = JSON.stringify(
+      decide(AGENT, { ...THROTTLE, safeAgents: 0 }, DEFAULT_THRESHOLDS),
+    );
+    expect(text).toContain('Start no more agents now');
   });
 
   test('throttle: context with the number of agents safe to start', () => {
@@ -88,6 +95,22 @@ describe('fail open', () => {
 
   test('a working sample on stop answers', async () => {
     expect(JSON.stringify(await guard(AGENT, probes({})))).toContain('STOP');
+  });
+
+  test('LOOPFACTORY_MACHINE_GUARD=off silences it without sampling', async () => {
+    let sampled = false;
+    const answer = await guard(
+      AGENT,
+      probes({
+        env: { LOOPFACTORY_MACHINE_GUARD: 'off' },
+        sample: async () => {
+          sampled = true;
+          return BUSY;
+        },
+      }),
+    );
+    expect(answer).toBeUndefined();
+    expect(sampled).toBe(false);
   });
 
   test('a failing sample or config means silence', async () => {
@@ -157,7 +180,7 @@ describe('fail open', () => {
 
 describe('repoLimits', () => {
   test('reads plain pairs of machine in harness.config.ts as text', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-machine-guard-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
     made.push(root);
     await writeFile(
       join(root, 'harness.config.ts'),
@@ -170,8 +193,44 @@ describe('repoLimits', () => {
     });
   });
 
+  test('only the top-level section counts; comments, strings and nested keys do not', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
+    made.push(root);
+    await writeFile(
+      join(root, 'harness.config.ts'),
+      [
+        '/* machine: { block: true } */',
+        'export default {',
+        "  note: 'machine: { stopFreeDiskGb: 1 }',",
+        '  other: { machine: { block: true } },',
+        '  machine: { maxAgents: 2 },',
+        '};',
+      ].join('\n'),
+    );
+    expect(await repoLimits(root)).toEqual({
+      ...DEFAULT_THRESHOLDS,
+      maxAgents: 2,
+    });
+  });
+
+  test('a computed value or a nested object gives the defaults', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
+    made.push(root);
+    for (const section of [
+      'machine: { stopFreeDiskGb: 10, block: isCi }',
+      'machine: { stopFreeDiskGb: 10, extra: { a: 1 } }',
+      'machine: { ...shared, block: true }',
+    ]) {
+      await writeFile(
+        join(root, 'harness.config.ts'),
+        `export default { ${section} };\n`,
+      );
+      expect(await repoLimits(root)).toEqual(DEFAULT_THRESHOLDS);
+    }
+  });
+
   test('defaults when the file, the section or a value cannot be read', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'lf-machine-guard-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-machine-guard-'));
     made.push(root);
     expect(await repoLimits(root)).toEqual(DEFAULT_THRESHOLDS);
     await writeFile(

@@ -12,11 +12,11 @@ if [ "${1:-}" = machine ]; then
       echo 'leftovers: 0, 0 MB (0 MB safe to clean)'
       ;;
     *)
-      echo 'machine: throttle: start at most 1 more agent (load 19.6 above 14.0 (1x 14 cores))'
-      echo '  cpu     load 19.6 (5 min 21.3) on 14 cores; throttle above 14, stop above 28'
-      echo '  memory  pressure normal, 41% free of 36 GB (sysctl, memory_pressure, vm_stat)'
+      echo 'machine: throttle: start at most 1 more agent (load 13.1 above 10.0 (1x 10 cores))'
+      echo '  cpu     load 13.1 (5 min 12.4) on 10 cores; throttle above 10, stop above 20'
+      echo '  memory  pressure normal, 41% free of 32 GB (sysctl, memory_pressure, vm_stat)'
       echo '  disk    112.4 GB free on /work; throttle under 40, stop under 20'
-      echo '  procs   claude 4, bun test 2, cargo 0, rustc 0'
+      echo '  procs   claude 3, bun test 2, cargo 0, rustc 0'
       echo '  next    `loopfactory machine --leftovers` lists what to clean; `--clean` removes the safe part'
       ;;
   esac

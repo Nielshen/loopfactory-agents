@@ -42,7 +42,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 }
 
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'targets-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-targets-'));
   made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, '.claude-plugin/plugin.json', '{"name":"p"}\n');

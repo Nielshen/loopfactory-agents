@@ -10,8 +10,9 @@ date: 2026-12-18
 ## Context
 
 The main session dispatches agents in parallel, and each agent runs tests, builds and its own
-worktree. On a 14-core laptop the load reached 120, 24 git worktrees and 19 GB of scratch files
-were left behind, tests timed out, and the session did not notice in time. The cap of three agents
+worktree. On a laptop the load reached several times its core count, dozens of git worktrees and
+many gigabytes of scratch files were left behind, tests timed out, and the session did not notice
+in time. The cap of three agents
 at once in `parallel-dispatch` counts agents, not the machine: three agents on an already loaded
 machine are three too many, and nothing removed what finished agents left on the disk. The slots
 of `loopfactory slot` keep heavy suites apart, but they do not tell the session to start fewer
@@ -35,8 +36,8 @@ agents.
   | `throttleFreeDiskGb` | 40 | `throttle` under 40 GB free (one more agent) |
   | `stopFreeMemoryPercent` | 5 | `stop` under 5 % free, or the pressure level critical |
   | `throttleFreeMemoryPercent` | 15 | `throttle` under 15 % free, or the pressure level warn (one more agent) |
-  | `loadPerAgent` | 4 | the load one agent adds: on a load `throttle`, the safe count is the headroom to the `stop` load divided by it |
-  | `maxAgents` | 3 | agents at once on `ok`; `throttle` allows at least 1 and at most one less |
+  | `loadPerAgent` | 4 | the load one agent adds: on a load `throttle`, the safe count is the headroom to the `stop` load divided by it, rounded down |
+  | `maxAgents` | 3 | agents at once on `ok`; `throttle` allows at most one less, and 0 when one more agent would reach the `stop` load |
   | `leftoverHours` | 2 | idle time after which a leftover is safe to clean |
   | `block` | false | the guard denies an `Agent` call on `stop` instead of warning |
 
@@ -50,30 +51,41 @@ agents.
   `Agent`, takes the cheap part of the sample (no process count) and returns the verdict as
   `additionalContext`: on `throttle` how many more agents are safe, on `stop` a strong warning to
   start none and clean up first; `ok` is silent and costs no tokens. It blocks only with `block:
-  true`. It reads `machine` from `harness.config.ts` as text, never imports it, gives up after
-  250 ms, and fails open: any error is silence. Measured at 70 to 80 ms per call at a load of 117
-  on 14 cores.
+  true`. It reads the top-level `machine` section of `harness.config.ts` as text and never
+  imports it; a section that is not plain `key: literal` pairs gives the defaults, so the guard
+  can then differ from the CLI, which runs the file. It gives up after 250 ms and fails open: any
+  error is silence. `LOOPFACTORY_MACHINE_GUARD=off` silences it; the eval runner sets it, so the
+  load of the machine that runs the evals never reaches a run. It stays under 100 ms per call even
+  on a heavily loaded laptop.
 - **`loopfactory machine --leftovers`** lists cleanup candidates with their sizes: worktrees of the
-  repo whose branch is merged into the default branch (and was pushed to a branch of its own) or
-  gone on the remote; clean worktrees idle a week; folders beside the worktrees that git no longer
-  knows; build folders (`target`, `.turbo`, `.next` and similar) idle `leftoverHours`; the
-  harness's own temp dirs (`lf-`, `loopfactory-` in the OS temp dir); and, with `--scratch
-  <dir>`, entries of a session scratchpad of 100 MB or more.
+  repo whose branch is merged; worktrees whose branch is gone on the remote but holds commits not
+  in the default branch; clean worktrees idle a week; folders beside the worktrees that git no
+  longer knows; build folders (`target`, `.turbo`, `.next` and similar) idle `leftoverHours`; the
+  harness's own temp dirs; and, with `--scratch <dir>`, entries of a session scratchpad of 100 MB
+  or more. A name it does not know is left alone and not listed.
 
 ## Safety rules for automatic deletion
 
 `--clean` removes two classes and nothing else:
 
-1. A worktree that is clean (no change to a tracked file, no untracked file), not locked, not the
-   working directory of a running process, holds no ignored files beyond build output, whose
-   branch is merged or gone, and that was idle `leftoverHours`. It is removed by `git worktree
-   remove` without force, so git refuses anything unclean, and its branch stays: `git worktree
-   add <path> <branch>` brings it back.
-2. A temp dir of the harness itself, owned by the user, idle `leftoverHours`.
+1. A worktree whose branch is merged: its reflog holds a commit made on the branch itself (a
+   branch created and pushed without one never counts, whatever its upstream), and every change
+   of its HEAD is in the default branch (HEAD is reachable from it, or merging HEAD into it
+   changes nothing, which covers a squash merge). It is clean (no change to a tracked file, no
+   untracked file), not locked, not the working directory of a running process, holds no ignored
+   files beyond build output, and neither its last commit, index or HEAD nor any file in it
+   changed for `leftoverHours`. It is removed by `git worktree remove` without force, so git
+   refuses anything unclean, and its branch stays: `git worktree add <path> <branch>` brings it
+   back.
+2. A temp dir under one of the prefixes the harness itself creates (`src/machine/temp-prefixes.ts`:
+   `lf-test-` for every test, and the CLI's own scratch folders), owned by the user, idle
+   `leftoverHours`, holding no `.git` at any depth and no worktree of the repo.
+   `loopfactory-review-` is not among them: review-external leaves its report there for a
+   person. A test checks every `mkdtemp` of the repo against the list.
 
-Before each removal it looks again: `git status` for a worktree, and `find -mmin -60` over the
-whole folder for both, so nothing modified in the last hour is removed, whatever `leftoverHours`
-says. It prints each removal with its size and the total freed. Everything else is listed only,
+Right before each removal it judges the leftover again from fresh facts: git status and ignored
+files, the processes working in it, the reflog, the `.git` search, and the newest file. Nothing
+modified in the last hour is removed, whatever `leftoverHours` says. It prints each removal with its size and the total freed. Everything else is listed only,
 for a person or the session to decide. A branch is never deleted; `loopfactory sweep`, which
 asks GitHub, stays the tool for that.
 
@@ -86,7 +98,8 @@ asks GitHub, stays the tool for that.
   the machine first and runs one agent at a time.
 - The guard counts as a tool guard (`hooks/guards/`, [ADR 0005](0005-enforcement-check-and-rulesets.md)):
   its promise, the verdict and its text, is deterministic and unit-tested, including failing open.
-- The test temp dirs of the harness use many prefixes; only `lf-` and `loopfactory-` are cleaned
-  automatically. New tests should use `lf-`.
+- Every test of the harness makes its temp dirs under `lf-test-`, so leaked plain test dirs are
+  cleaned. A leaked test dir that holds a git repo is listed for a person, never removed, because
+  the rule cannot tell it from a real clone.
 
 Up: [decisions](index.md).

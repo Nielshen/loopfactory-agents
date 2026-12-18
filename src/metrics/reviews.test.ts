@@ -68,7 +68,7 @@ describe('lineReviewRuns', () => {
 
 describe('scanReviewRuns', () => {
   test('counts each call once across files and never keeps prompt text', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'reviews-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-reviews-'));
     made.push(dir);
     const lines = [agentCall('t1', 'reviewer'), agentCall('t2', 'reviewer')];
     await writeFile(join(dir, 'a.jsonl'), lines.join('\n'));

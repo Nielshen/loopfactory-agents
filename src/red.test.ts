@@ -22,7 +22,7 @@ async function put(root: string, path: string, content: string): Promise<void> {
 
 /** A git repo with a stub that returns 0 and no tsconfig, so only Bun runs. */
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'red-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-red-'));
   made.push(root);
   await exec(['git', 'init', '-q', '-b', 'main'], { cwd: root });
   await put(

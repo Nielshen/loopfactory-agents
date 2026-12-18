@@ -25,6 +25,7 @@ describe('runnerEnv', () => {
       PROMPTFOO_DISABLE_SHARING: '1',
       DISABLE_TELEMETRY: '1',
       DISABLE_ERROR_REPORTING: '1',
+      LOOPFACTORY_MACHINE_GUARD: 'off',
       PROMPTFOO_CONFIG_DIR: '/run/pf',
     });
   });

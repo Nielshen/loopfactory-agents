@@ -15,10 +15,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
+import { testPrefix } from '../machine/temp-prefixes.ts';
 
 /** A repo `<root>/app` on `main` with one commit, pushed to `<root>/origin.git`. */
 export async function tempRepo(prefix: string): Promise<TempRepo> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), testPrefix(prefix))),
+  );
   const repo = join(root, 'app');
   const bin = join(root, 'bin');
   const ghLog = join(root, 'gh-calls');

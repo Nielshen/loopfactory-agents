@@ -262,7 +262,7 @@ describe('blast-radius', () => {
   });
 
   test('outside a git work tree the risk is Unavailable', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-blast-none-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-blast-none-'));
     await writeFile(join(dir, 'a.ts'), 'export const a = 1;\n');
     const { io, out, err } = capture();
     const code = await blastRadiusCommand(['main'], io, dir, {

@@ -35,7 +35,11 @@ const NUMBER_KEYS = [
   'leftoverHours',
 ] as const;
 
-/** The verdict for one sample; each reason names the reading and its limit. */
+/**
+ * The verdict for one sample; each reason names the reading and its limit.
+ * On `throttle` the safe count is at most one below `maxAgents`, and 0 when
+ * the load headroom to `stop` is less than one agent's load.
+ */
 export function judgeMachine(sample: Sample, limits: Thresholds): Verdict {
   const stop: string[] = [];
   const throttle: string[] = [];
@@ -78,7 +82,7 @@ export function judgeMachine(sample: Sample, limits: Thresholds): Verdict {
   if (throttle.length > 0)
     return {
       verdict: 'throttle',
-      safeAgents: Math.max(1, Math.min(limits.maxAgents - 1, ...caps)),
+      safeAgents: Math.max(0, Math.min(limits.maxAgents - 1, ...caps)),
       reasons: throttle,
     };
   return { verdict: 'ok', safeAgents: limits.maxAgents, reasons: [] };
@@ -126,6 +130,8 @@ export function parseMachineConfig(value: unknown): Thresholds {
 export function verdictLine(verdict: Verdict): string {
   if (verdict.verdict === 'ok')
     return `ok: up to ${verdict.safeAgents} agents at once`;
+  if (verdict.verdict === 'throttle' && verdict.safeAgents === 0)
+    return `throttle: start no more agents now (${verdict.reasons.join('; ')})`;
   if (verdict.verdict === 'throttle')
     return `throttle: start at most ${verdict.safeAgents} more agent${verdict.safeAgents === 1 ? '' : 's'} (${verdict.reasons.join('; ')})`;
   return `stop: start no new agents, clean up first (${verdict.reasons.join('; ')})`;

@@ -48,7 +48,7 @@ async function commit(
 
 /** `main` holds a stub and a test helper; HEAD is a feature branch. */
 async function repo(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'fixed-tests-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-fixed-tests-'));
   made.push(root);
   await git(root, 'init', '-q', '-b', 'main');
   await put(root, 'src/sum.ts', 'export const sum = (): number => 0;\n');
@@ -314,7 +314,7 @@ describe('checkFixedTests', () => {
   });
 
   test('skips with a notice when there is no base branch', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'fixed-tests-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-fixed-tests-'));
     made.push(root);
     await git(root, 'init', '-q', '-b', 'feat/x');
     const result = await checkFixedTests(root, {});

@@ -329,7 +329,7 @@ describe('pins in a product repo', () => {
   });
 
   test('a repo without the package is no product', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'pins-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-pins-'));
     await writeFile(join(root, 'package.json'), '{}');
     const result = await checkPins(root, { harness: HARNESS });
     expect(result.findings).toEqual([]);
@@ -349,7 +349,7 @@ async function productRepo(
   manifest: Record<string, unknown>,
   tag?: string,
 ): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'pins-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-pins-'));
   const ref = tag ?? commit;
   const source =
     tag === undefined

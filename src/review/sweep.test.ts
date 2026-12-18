@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acceptanceRounds, judgeRounds, sweepRounds } from './sweep.ts';
 
-const base = mkdtempSync(join(tmpdir(), 'review-sweep-'));
+const base = mkdtempSync(join(tmpdir(), 'lf-test-review-sweep-'));
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

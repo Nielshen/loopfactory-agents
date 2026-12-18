@@ -14,7 +14,7 @@ import { exec } from './shared.ts';
 const FAKE_TOKEN = ['ghp', 'R7xQ2mVb9KpL4sT8wZ1yN6cH3jF5dA0eG2uI'].join('_');
 
 async function repoWith(file: string, content: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'secrets-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-secrets-'));
   await exec(['git', 'init', '-q'], { cwd: root });
   await writeFile(join(root, file), content);
   return root;

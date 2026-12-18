@@ -13,7 +13,7 @@ import { PLUGIN_PATH } from './plugin-path.ts';
 
 /** Lints `files` (paths relative to the project root) with one own rule. */
 export async function lintFixtures(fixture: Fixture): Promise<LintRun> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-rule-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-rule-'));
   try {
     await writeProject(root, fixture);
     const reports = await runOxlint(root, ['--format=json']);

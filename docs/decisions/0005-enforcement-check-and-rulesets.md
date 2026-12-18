@@ -94,6 +94,6 @@ A tool guard in `hooks/guards/` on `SessionStart` and on `PreToolUse` of `Agent`
 session the machine's verdict (`throttle` with the number of agents still safe to start, or
 `stop`) as context, silent on `ok`; it blocks only when a repo sets `machine.block`. Its promise
 is deterministic and unit-tested like the secret guard's; the eval case
-`dispatch-machine-throttle` covers the matching `parallel-dispatch` change. It costs one Bun start
-and two short commands, 70 to 80 ms per call measured at a load of 117, and no tokens on `ok`
-([ADR 0015](0015-machine-guard.md)).
+`dispatch-machine-throttle` covers the matching `parallel-dispatch` change, with the guard
+switched off in eval runs. It costs one Bun start and two short commands, under 100 ms per call
+even on a heavily loaded laptop, and no tokens on `ok` ([ADR 0015](0015-machine-guard.md)).

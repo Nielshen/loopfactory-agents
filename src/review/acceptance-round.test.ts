@@ -8,7 +8,9 @@ import { reviewConfig } from './config.ts';
 import { mediaInside } from './guard.ts';
 import { listRounds, readRound } from './store.ts';
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'acceptance-review-')));
+const base = realpathSync(
+  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-review-')),
+);
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

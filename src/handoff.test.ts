@@ -119,7 +119,7 @@ describe('parseHandoffArgs', () => {
 
 describe('handoff --init', () => {
   test('writes the skeleton of the configured sections above the handoff, never over a file', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lf-handoff-init-'));
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-handoff-init-'));
     made.push(dir);
     await writeFile(
       join(dir, 'harness.config.ts'),

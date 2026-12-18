@@ -14,7 +14,9 @@ import { runAcceptance, sentenceNumber, suiteLine } from './run.ts';
 import type { RunOptions } from './run.ts';
 
 const SUITE = join(import.meta.dir, 'suite.ts');
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'acceptance-run-')));
+const base = realpathSync(
+  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-run-')),
+);
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });

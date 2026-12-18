@@ -134,7 +134,7 @@ const FRAME = Buffer.from(
   'base64',
 );
 describe('clip', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'review-clip-'));
+  const dir = mkdtempSync(join(tmpdir(), 'lf-test-review-clip-'));
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
   });

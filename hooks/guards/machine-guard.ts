@@ -13,10 +13,12 @@
  * a section it cannot read gives the defaults. It fails open: any error, an
  * unreadable event or a sample slower than `DEADLINE_MS` means silence
  * (exit 0, no output), because the guard must never trap a session.
+ * `LOOPFACTORY_MACHINE_GUARD=off` silences it (the eval runner sets it, so
+ * the load of the machine running the evals never reaches a run).
  *
  * Cost: one Bun start and two short commands (`sysctl`, `memory_pressure`
- * on macOS; two file reads on Linux), about 40 ms, per `Agent` call and
- * session start; no tokens on `ok`.
+ * on macOS; two file reads on Linux), under 100 ms even on a heavily loaded
+ * laptop, per `Agent` call and session start; no tokens on `ok`.
  */
 import { join } from 'node:path';
 import { takeSample } from '../../src/machine/sample.ts';
@@ -42,6 +44,7 @@ export async function guard(
   deadlineMs = DEADLINE_MS,
 ): Promise<Answer | undefined> {
   if (eventName(input) === undefined) return undefined;
+  if (probes.env.LOOPFACTORY_MACHINE_GUARD === 'off') return undefined;
   const root = projectRoot(input, probes.env);
   const work = (async () => {
     const limits = await probes.limits(root);
@@ -93,20 +96,24 @@ export function decide(
 }
 
 /**
- * `machine: { … }` of `harness.config.ts` read as text: plain `key: number`
- * and `key: true|false` pairs; the defaults when the file, the section or a
- * value cannot be read.
+ * `machine: { … }` of `harness.config.ts` read as text: the top-level key
+ * only (comments and strings skipped), and only when every entry is a plain
+ * `key: number` or `key: true|false`. Anything else (a nested object, a
+ * computed value, a spread) gives the defaults, as does a missing file or
+ * section: the guard may then differ from `loopfactory machine`, which runs
+ * the file.
  */
 export async function repoLimits(root: string): Promise<Thresholds> {
   const file = Bun.file(join(root, 'harness.config.ts'));
   if (!(await file.exists())) return DEFAULT_THRESHOLDS;
-  const source = (await file.text()).replace(/\/\/[^\n]*/g, '');
-  const section = /\bmachine\s*:\s*\{([^{}]*)\}/.exec(source);
-  if (section === null) return DEFAULT_THRESHOLDS;
+  const body = topLevelSection(blankCommentsAndStrings(await file.text()));
+  if (body === undefined) return DEFAULT_THRESHOLDS;
   const values: Record<string, number | boolean> = {};
-  for (const pair of (section[1] ?? '').matchAll(
-    /\b(\w+)\s*:\s*(true|false|\d+(?:\.\d+)?)\b/g,
-  )) {
+  for (const entry of body.split(',')) {
+    const text = entry.trim();
+    if (text === '') continue;
+    const pair = /^(\w+)\s*:\s*(true|false|\d+(?:\.\d+)?)$/.exec(text);
+    if (pair === null) return DEFAULT_THRESHOLDS;
     const [, key = '', value = ''] = pair;
     values[key] =
       value === 'true' || value === 'false' ? value === 'true' : Number(value);
@@ -118,8 +125,65 @@ export async function repoLimits(root: string): Promise<Thresholds> {
   }
 }
 
+/** The body of `machine: { … }` one brace deep (inside the default export), flat only. */
+function topLevelSection(code: string): string | undefined {
+  for (const match of code.matchAll(/\bmachine\s*:\s*\{/g)) {
+    const before = code.slice(0, match.index);
+    const depth = before.split('{').length - before.split('}').length;
+    if (depth !== 1) continue;
+    const open = match.index + match[0].length;
+    const close = code.indexOf('}', open);
+    const body = code.slice(open, close === -1 ? open : close);
+    return close === -1 || body.includes('{') ? undefined : body;
+  }
+  return undefined;
+}
+
+/** The source with comments and string contents replaced by spaces. */
+function blankCommentsAndStrings(source: string): string {
+  let out = '';
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index] ?? '';
+    const two = source.slice(index, index + 2);
+    let end: number;
+    if (two === '//') end = lineEnd(source, index);
+    else if (two === '/*') end = blockEnd(source, index);
+    else if (char === "'" || char === '"' || char === '`')
+      end = quoteEnd(source, index, char);
+    else {
+      out += char;
+      index += 1;
+      continue;
+    }
+    out +=
+      char === "'" || char === '"' || char === '`' ? `${char}${char}` : ' ';
+    index = end;
+  }
+  return out;
+}
+
+function lineEnd(source: string, from: number): number {
+  const at = source.indexOf('\n', from);
+  return at === -1 ? source.length : at;
+}
+
+function blockEnd(source: string, from: number): number {
+  const at = source.indexOf('*/', from + 2);
+  return at === -1 ? source.length : at + 2;
+}
+
+function quoteEnd(source: string, from: number, quote: string): number {
+  let index = from + 1;
+  while (index < source.length && source[index] !== quote)
+    index += source[index] === '\\' ? 2 : 1;
+  return index + 1;
+}
+
 function message(verdict: Verdict): string {
   const why = verdict.reasons.join('; ');
+  if (verdict.verdict === 'throttle' && verdict.safeAgents === 0)
+    return `Machine guard: throttle (${why}). Start no more agents now; let the running ones finish and check \`loopfactory machine\` again before the next wave.`;
   if (verdict.verdict === 'throttle')
     return `Machine guard: throttle (${why}). Start at most ${verdict.safeAgents} more agent${verdict.safeAgents === 1 ? '' : 's'} now, and size the next dispatch wave to that; \`loopfactory machine\` shows the readings, \`loopfactory machine --leftovers\` what to clean.`;
   return `Machine guard: STOP (${why}). Do not start new agents now. Let the running ones finish, run \`loopfactory machine --leftovers\` and \`loopfactory machine --leftovers --clean\`, and check \`loopfactory machine\` again before the next wave.`;

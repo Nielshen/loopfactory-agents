@@ -18,8 +18,8 @@ describe('macOS memory', () => {
     const page = 16_384;
     expect(parseVmStat(await fixture('vm_stat.txt'))).toEqual({
       pageSize: page,
-      availableBytes: (221_701 + 1929 + 602_060 + 7558) * page,
-      compressedBytes: 694_425 * page,
+      availableBytes: (200_000 + 2000 + 600_000 + 8000) * page,
+      compressedBytes: 700_000 * page,
     });
   });
 

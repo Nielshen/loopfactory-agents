@@ -10,7 +10,9 @@ import {
 } from './config.ts';
 
 function base(): string {
-  return realpathSync(mkdtempSync(path.join(tmpdir(), 'review-config-')));
+  return realpathSync(
+    mkdtempSync(path.join(tmpdir(), 'lf-test-review-config-')),
+  );
 }
 
 describe('parseReviewSection', () => {

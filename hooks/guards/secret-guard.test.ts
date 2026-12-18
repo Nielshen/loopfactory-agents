@@ -196,7 +196,7 @@ describe('secret guard: guard-blocks-dump', () => {
 
 describe('secret guard: repo config', () => {
   test('secretGuard.commands is read without running the file', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'secret-guard-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-secret-guard-'));
     try {
       expect(await repoCommands(root)).toEqual([]);
       await writeFile(
@@ -210,7 +210,7 @@ describe('secret guard: repo config', () => {
   });
 
   test('the script asks with JSON, prints nothing otherwise, fails open', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'secret-guard-'));
+    const root = await mkdtemp(join(tmpdir(), 'lf-test-secret-guard-'));
     try {
       await writeFile(
         join(root, 'harness.config.ts'),

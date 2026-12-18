@@ -64,7 +64,7 @@ const IN_ORDER = lines(
 );
 
 async function project(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'lf-step-down-fix-'));
+  const root = await mkdtemp(join(tmpdir(), 'lf-test-step-down-fix-'));
   await mkdir(join(root, 'src'));
   await writeFile(
     join(root, 'package.json'),

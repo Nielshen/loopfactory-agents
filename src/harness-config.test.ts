@@ -18,7 +18,7 @@ afterAll(async () => {
 });
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'lf-config-'));
+  const dir = await mkdtemp(join(tmpdir(), 'lf-test-config-'));
   made.push(dir);
   return dir;
 }

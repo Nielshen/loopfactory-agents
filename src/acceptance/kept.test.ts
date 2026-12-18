@@ -12,7 +12,9 @@ import { exec } from '../check/shared.ts';
 import { codeKey, keptFiles, keptFixture, readKept } from './kept.ts';
 import type { KeptRequest } from './kept.ts';
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'acceptance-kept-')));
+const base = realpathSync(
+  mkdtempSync(join(tmpdir(), 'lf-test-acceptance-kept-')),
+);
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });
