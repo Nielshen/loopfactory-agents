@@ -28,5 +28,7 @@
 - [0013-language-quality-contract.md](0013-language-quality-contract.md): a quality
   contract every language fills through a shape and a toolchain module, filled first by Rust for
   wasm components.
+- [0014-wasm-app-architecture.md](0014-wasm-app-architecture.md): proposed; a wasm app is one
+  component with an embedded frontend, one host seam, generated types and no state in memory.
 
 Up: [docs](../index.md).

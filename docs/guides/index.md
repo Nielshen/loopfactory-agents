@@ -5,3 +5,4 @@
 - [quality-contract.md](quality-contract.md): the gates every language provides, and how a language is added as a shape plus a toolchain module.
 - [rust.md](rust.md): how Rust fills the contract, the reasons behind the `rust-wasm` shape's configs, and the offline mirror.
 - [public-switch.md](public-switch.md): the owner's ordered checklist for making the repo public with the agent token, the `foreign-pr` environment and the rulesets.
+- [wasm-app-architecture.md](wasm-app-architecture.md): proposed; the reference pattern for a Rust WebAssembly component with an embedded React frontend, from shared types to upgrades.
