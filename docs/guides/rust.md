@@ -1,0 +1,289 @@
+---
+type: guide
+title: Rust in a loopfactory product
+description: How Rust fills the quality contract, first for wasm32-wasip2 components on wasmCloud 2.14.0, with the reasons behind each config of the rust-wasm shape and how it runs offline from a mirror.
+---
+
+# Rust in a loopfactory product
+
+Accepted with [ADR 0013](../decisions/0013-language-quality-contract.md) (owner, 2026-12-18).
+This guide fills the language-agnostic [quality contract](quality-contract.md) for Rust. The configs are the project
+pieces of the shape `rust-wasm` (`shapes/rust-wasm/project/`); the steps are the toolchain module
+`src/toolchains/cargo.ts`. Neither runs in `check` yet ([step 22](../plan/build/step-22-toolchains.md)).
+Versions were read from each project's releases on 2026-12-18.
+
+The first target is an app written in Rust and compiled to a `wasm32-wasip2` component for
+wasmCloud 2.14.0, as in the kit's `wasm-app` template: the routes on plain types, tested
+natively against in-memory fakes; one `host` module, compiled for `wasm32` only, the sole place
+that sees the WIT bindings.
+
+## How Rust fills the gates
+
+| Gate | Rust step (`src/toolchains/cargo.ts`) |
+|---|---|
+| `format` | `cargo fmt --check` |
+| `lint`, `build` | `cargo clippy --locked --all-targets`, and again with `--target wasm32-wasip2`; `-- -D warnings` at `error` |
+| `test` | `cargo nextest run --locked`, then `cargo test --doc --locked` (nextest runs no doc tests) |
+| `docs` | `cargo doc --no-deps --locked`; `RUSTDOCFLAGS=-D warnings` at `error` |
+| `unused` | `cargo machete` |
+| `advisories`, `licences`, `sources` | `cargo deny --locked check` (bans included), never cached |
+| `artifact` | `cargo build --release --target wasm32-wasip2`, its size budget, `wasm-tools validate`, `wasm-tools component wit` against a committed snapshot |
+| `coverage` | `cargo llvm-cov nextest`, CI only |
+| `mutation` | `cargo mutants --in-diff <diff> --test-tool nextest --cap-lints=true`, CI only |
+
+Offline, every `--locked` becomes `--frozen` and `cargo deny` gets `--offline`. The steps that
+build share cargo's `target/` lock and run in one lane; fmt, machete and deny run beside it.
+
+**Strictness** is the repo's `check.lint` ([contract](quality-contract.md#strictness)). The shape
+`rust-wasm` is what customers get, so a new repo of it starts at `'warn'`: Clippy and rustdoc
+print their findings and pass. Our repos run at `'error'`, and so does every agent's run. In both,
+rustc's and Clippy's deny-by-default lints (the `correctness` group) fail the build, as do
+formatting, tests, `cargo-machete` and `cargo-deny`; checked on Rust 1.96: at `'warn'` a style
+finding passes and a `correctness` finding (`absurd_extreme_comparisons`) fails.
+
+## The tools
+
+| Tool | Version | Ships as |
+|---|---|---|
+| Rust toolchain with `rustfmt` and `clippy` | 1.100.1 | dist manifest pinned by SHA-256 |
+| `cargo-nextest` | 0.9.154 | release archive with `.sha256` |
+| `cargo-deny` | 0.22.3 | release archive with `.sha256` |
+| `cargo-machete` | 0.10.1 | release archive with `.sha256` |
+| `wasm-tools` | 1.264.0 | release archive, no checksum file |
+| `cargo-llvm-cov` | 0.9.4 | release archive, no checksum file |
+| `cargo-mutants` | 27.1.0 | archive for x86_64 only; built from source for Apple silicon |
+| `wash` | 2.14.0 | release binary, for the product's smoke test |
+
+Where a project publishes no checksum, the hash is taken once when the archive enters the
+mirror. `insta` 1.49.0 and `proptest` 1.12.0 are dev-dependencies, not tools; `cargo-insta` is
+not needed, as a snapshot is accepted with `INSTA_UPDATE=always` and reviewed in the git diff.
+
+## rust-toolchain.toml
+
+An exact channel and the component target ([the file](../../shapes/rust-wasm/project/rust-toolchain.toml)).
+The MSRV is this channel: `rust-version` in `Cargo.toml` names its minor version, and Clippy
+reads it from there. rustup checks each component against the channel manifest, so CI pins that
+manifest's SHA-256 and compares the hashes rustup used with it, as the kit's workflow already
+does. The coverage job adds `llvm-tools` for its run.
+
+## Cargo.toml: lints and profiles
+
+[The template](../../shapes/rust-wasm/project/Cargo.toml.tmpl) holds `[workspace.lints]` and the
+release profile. Checked with Rust 1.96 on 2026-12-18: every lint name is known, and the
+expectation rule below behaves as described.
+
+- **Levels.** Lints are `warn` in the file, so the red phase of a test still compiles and
+  `cargo-mutants` can build its mutants; at `'error'` `check` passes `-D warnings`. Four lints
+  are `deny` at both levels: `unsafe_code`, `unsafe_op_in_unsafe_fn`, `allow_attributes` and
+  `allow_attributes_without_reason`. The last two keep the deny-by-default lints failing at
+  `'warn'`: without them, a bare `#[allow(clippy::absurd_extreme_comparisons)]` or
+  `#[allow(unsafe_code)]` passes a `warn` run (checked with Rust 1.96 on 2026-12-18; with them
+  it fails).
+- **Groups.** Clippy's default groups as they come: `correctness` denies, `suspicious`, `style`,
+  `complexity` and `perf` warn. The file does not name `clippy::all`: setting it to `warn` would
+  lower `correctness` too. `pedantic` is on as a group, with `priority = -1` so a single lint
+  overrides it; `must_use_candidate` and
+  `missing_errors_doc` are allowed. `nursery` is off: its lints have known false positives.
+  `restriction` is never a group (Clippy itself warns against it), only fourteen picks: the five
+  the kit's template already denies (`unwrap_used`, `expect_used`, `panic`, `indexing_slicing`,
+  `dbg_macro`), the other panic paths (`todo`, `unimplemented`, `unreachable`, `string_slice`),
+  output (`print_stdout`, `print_stderr`), the expectation rule (`allow_attributes`,
+  `allow_attributes_without_reason`) and exhaustive matches (`wildcard_enum_match_arm`). `cargo`
+  is off; its lints target published crates.
+- **rustc and rustdoc.** `missing_docs`, `missing_debug_implementations` (the Rust API
+  guidelines' C-DEBUG), `unreachable_pub`, `unused_qualifications`, `let_underscore_drop`, the
+  trivial casts and `rust_2018_idioms`; the rustdoc lints for broken and private links, bare
+  URLs, HTML, backticks, redundant links and crate docs. They fire only under `cargo doc`.
+- **Loosening.** `#[expect(clippy::indexing_slicing, reason = "…")]` on the smallest item. An
+  expectation that no longer fires is itself a warning (`unfulfilled_lint_expectations`), so a
+  fixed finding forces the expectation out in the same PR: the shrinking baseline of
+  [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file. `allow_attributes`
+  checks outer attributes only: an inner `#![allow(lint, reason = "…")]` passes Clippy, so
+  step 22's `loosened` rule lists it beside every `#[expect]`.
+- **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
+  bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
+  pure library crate may still add `#![forbid(unsafe_code)]`.
+- **Logging.** A component's stderr is the host's log. One function writes to it, with an
+  expectation for `print_stderr`; everything else calls that function.
+- **Profiles.** `wasm32-wasip2` aborts on a panic anyway; `panic = "abort"` says so and keeps
+  unwinding tables out. `opt-level = "s"` against `"z"` is measured per app against the size
+  budget. `overflow-checks = true` makes an arithmetic overflow trap instead of wrapping silently,
+  for a little size and speed.
+- **Unused crates.** `unused_crate_dependencies` stays off: it fires per build target, so every
+  integration test reports the library's dependencies. `cargo-machete` covers it, in its default
+  text mode: `--with-metadata` may rewrite `Cargo.lock`. A false positive is named in
+  `[package.metadata.cargo-machete] ignored`.
+
+## clippy.toml and rustfmt.toml
+
+[clippy.toml](../../shapes/rust-wasm/project/clippy.toml) lets a test unwrap, expect, panic,
+index and print: a panic there is a failing test, and integration tests under `tests/` are built
+with `cfg(test)`, so they need no `#![allow(clippy::indexing_slicing)]`.
+`avoid-breaking-exported-api = false` lets Clippy suggest signature changes, since an app is not a
+published crate. `doc-valid-idents` adds the platform's mixed-case names. `disallowed-methods`
+and `disallowed-types` start empty; a product adds an entry after a real failure, with a
+`reason`.
+
+[rustfmt.toml](../../shapes/rust-wasm/project/rustfmt.toml) uses stable options only: the
+toolchain is stable, and unstable ones such as `group_imports` are ignored there with a warning.
+The width stays at rustfmt's default of 100, the width of nearly all Rust an agent has read.
+
+## Tests
+
+[.config/nextest.toml](../../shapes/rust-wasm/project/.config/nextest.toml) requires the pinned
+nextest, stops at the first failure locally, kills a test after ten seconds, never retries (a
+flaky test is fixed, not retried), and writes JUnit in the `ci` profile.
+
+```toml
+[dev-dependencies]
+insta = { version = "=1.49.0", default-features = false, features = ["json"] }
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+```
+
+- `insta`: under `CI=true`, which `check` sets for tests, a changed snapshot fails and nothing is
+  written. Snapshots live in `snapshots/` beside the test and are committed.
+- `proptest`: the regression files (`proptest-regressions/`) are committed; `check` fixes the case
+  count with `PROPTEST_CASES`. Without default features it drops its fork, timeout and regex
+  strategies and most of its tree.
+- Both run natively only and never reach the component.
+
+## deny.toml
+
+[The file](../../shapes/rust-wasm/project/deny.toml) marks the product's own lists; the rest is
+the harness's.
+
+- **Advisories** come from a mirrored RustSec database (`db-urls`); a database older than seven
+  days is red, an ignored advisory needs a reason, yanked crates are red.
+- **Licences** are permissive only (Apache-2.0, with or without the LLVM exception, MIT,
+  BSD-3-Clause, ISC, Unicode-3.0, Zlib); a product adds one with a pull request of its own.
+- **Bans.** Two versions of one crate are red unless the product names the duplicate with a
+  reason; wildcards are red. `[bans.build]` refuses executables and scripts in the crates that
+  run at build time (build scripts and proc macros), and `allow-build-scripts` lists the crates
+  whose build script may run. The shape ships it empty: an absent list allows every build script,
+  an empty one none ([cargo-deny, `[bans.build]`](https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html)).
+  With a curated list the entries are few and reviewed, and a new `build.rs` shows there first.
+  The graph targets are the component, x86_64 and aarch64 Linux and aarch64 macOS.
+- **Sources.** Source replacement keeps the crates.io id in `Cargo.lock` while every download
+  goes to the mirror, so `allow-registry` names crates.io and everything else (another registry,
+  any git source) is red. That the download really went to the mirror is the job of
+  `.cargo/config.toml` and of the network, not of `cargo-deny`.
+
+## The mirror
+
+[.cargo/config.toml](../../shapes/rust-wasm/project/.cargo/config.toml) replaces crates.io with
+the product's sparse mirror; the product names its index there.
+
+- Cargo assumes a replacement source holds the same crates as the original; a mirror that holds
+  only the curated versions makes every other version unresolvable, which is the point.
+- `Cargo.lock` is committed; after `cargo fetch --locked`, `check` runs `--frozen`.
+- The toolchain comes from a mirrored dist server (`RUSTUP_DIST_SERVER`), its channel manifest
+  pinned by SHA-256; each tool binary from the mirror at its version and hash; the advisory
+  database from a git mirror, refreshed daily.
+
+## The component
+
+- **Both targets.** The host module is compiled only for `wasm32`, so a native-only Clippy run
+  never lints it.
+- **WIT snapshot.** `wasm-tools component wit` prints the component's real imports and exports.
+  Using `std::fs`, `println!` or a crate that does adds a `wasi:filesystem` or `wasi:cli` import
+  the world never named; the committed snapshot shows it in review, as the manifest check shows a
+  new grant.
+- **Size budget.** The embedded frontend counts.
+- **`wit-bindgen`** is pinned exactly (`=0.60.0` in the kit; upstream is at 0.64.1). Its version
+  moves only with the host: a bump is a kit pull request with the smoke test green.
+- **Tests in a host.** The app runs natively against the fakes in every `check`; the component
+  runs under `wash dev` in the product's CI smoke test. `wasmtime serve` cannot stand in: it
+  provides `wasi:http` but none of the host's own interfaces. An own wasmtime host with
+  fake host interfaces comes only after a failure the fakes missed.
+- **`no_std`** is not used: `wasm32-wasip2` has `std`, and the embedded frontend dominates the
+  size. `wit-bindgen` with `async-spawn` builds under `no_std` with `alloc` if a budget ever
+  needs it.
+
+## Red first and mutation in Rust
+
+- **Red.** A test against a missing function does not compile, so the stub returns a plain value
+  (`Default::default()`, an empty list), never `todo!()`: its panic is not an assertion, and
+  `todo` is linted. `loopfactory red` reads nextest's JUnit report and accepts a failure whose
+  message is an assertion (`assertion failed`, ``assertion `left == right` failed``, an `insta`
+  snapshot mismatch, a `proptest` failure with its minimal case).
+- **Mutation.** `check` runs `cargo mutants --in-diff` with `--test-tool nextest` and
+  `--cap-lints=true` (mutants that delete code would otherwise trip the lints); the shape has no
+  `.cargo/mutants.toml`. The score is caught over caught plus
+  missed, timeouts counted as caught, unviable mutants left out. Behaviour covered only by a doc
+  test shows as missed under nextest: test it in a unit test.
+
+## Speed
+
+Rust has no counterpart to oxc for its linter: Clippy is a driver of `rustc` and needs its type
+information, so linting costs a type check of the crate. The levers are the compiler's, decided
+by the owner on 2026-12-18. Three defaults are owner-confirmed: `opt-level = 2` for
+dependencies in the dev profile, mold for native Linux builds only, and sccache in CI but off
+locally (read-only on agents' and developers' machines).
+
+| Lever | What it buys | Decision |
+|---|---|---|
+| `cargo-nextest` | tests in parallel processes, fail-fast | in the shape |
+| `cargo check` and [bacon](https://github.com/Canop/bacon) for the inner loop, Clippy in the gate | type checking without code generation, on every save; Clippy is a check plus lints | the default; bacon is a developer's tool from the mirror, not a `check` step |
+| `cargo-machete` over `cargo-udeps` | a text scan instead of a nightly build | in the shape |
+| `[profile.dev.package."*"] opt-level = 2` | dependencies optimised once, the app's own code at `opt-level` 0 and quick to rebuild; tests that lean on a dependency (parsing, hashing) run faster | in the shape. A shared read-only build cache must be built with the same profile, or every lookup misses |
+| `debug = "line-tables-only"` in `[profile.dev]` | less debug info to write and link | in the shape |
+| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on CI runners and remote dev VMs, set in the build image or environment (clang as the linker with `-C link-arg=-fuse-ld=mold`, through `RUSTFLAGS` or the image's own Cargo config), never in the repo's `.cargo/config.toml`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
+| Linker on macOS | Apple's `ld` | the default, unchanged |
+| Linker for `wasm32-wasip2` | links through `wasm-component-ld` on LLVM's `wasm-ld` | nothing to choose; a native linker gains nothing there |
+| [sccache](https://github.com/mozilla/sccache) | a compile cache shared across machines | in CI and on build runners, which alone write it; agents' and developers' machines read it only (sccache's read-only mode for a shared bucket); off for local incremental dev builds. It caches dependencies, not the project's own `cdylib` or incremental crates |
+| [cargo-hakari](https://github.com/guppy-rs/guppy/tree/main/tools/hakari) | one "workspace-hack" crate so dependencies build once with unified features | not a default; adopted when a workspace grows past about 5 crates, or when the same dependency is seen building twice with different features |
+| [wild](https://github.com/davidlattimore/wild) | a faster linker still | not adopted: experimental; Linux only |
+| Cranelift backend, parallel frontend | faster dev code generation, a parallel `rustc` frontend | not adopted: both need nightly `-Z` flags, and the toolchain is pinned to stable for reproducibility and the supply chain; Cranelift has no `wasm32` target. Re-checked when either reaches stable |
+
+What remains is a warm `target/`: each working copy keeps its own, and a shared read-only build
+cache fills it for a cold start. No speed figure here is measured; step 22's spike times the
+template with and without each lever.
+
+## Sources
+
+Read on 2026-12-18.
+
+- Cargo: [the `[lints]` table](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section),
+  [source replacement](https://doc.rust-lang.org/cargo/reference/source-replacement.html).
+- Clippy: [lint configuration](https://doc.rust-lang.org/clippy/lint_configuration.html),
+  [lint groups](https://doc.rust-lang.org/clippy/lints.html).
+- [rustdoc lints](https://doc.rust-lang.org/rustdoc/lints.html);
+  [Rust API guidelines](https://rust-lang.github.io/api-guidelines/checklist.html): every public
+  type implements `Debug` (C-DEBUG), crate docs with examples (C-CRATE-DOC, C-EXAMPLE).
+- Lint sets of large projects: [Bevy's `Cargo.toml`](https://github.com/bevyengine/bevy/blob/main/Cargo.toml),
+  [Embark's shared lints](https://github.com/EmbarkStudios/rust-ecosystem/blob/main/lints.toml).
+- [nextest configuration](https://nexte.st/docs/configuration/);
+  [cargo-mutants: nextest, strict lints, `--in-diff`](https://github.com/sourcefrog/cargo-mutants/tree/main/book/src);
+  [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov).
+- [cargo-deny checks](https://embarkstudios.github.io/cargo-deny/checks/index.html);
+  [cargo-machete](https://github.com/bnjbvr/cargo-machete);
+  [cargo-vet](https://mozilla.github.io/cargo-vet/).
+- Bytecode Alliance: [wit-bindgen releases](https://github.com/bytecodealliance/wit-bindgen/releases),
+  [wasm-tools](https://github.com/bytecodealliance/wasm-tools),
+  [WASI P3 and `wasmtime serve`](https://wasi.dev/releases/wasi-p3).
+- [wasmCloud releases](https://github.com/wasmCloud/wasmCloud/releases) (2.14.0 of 2026-12-16).
+- Speed: [rust-lld default on x86_64 Linux in 1.90](https://blog.rust-lang.org/2025/09/18/Rust-1.90.0/),
+  [sccache read-only mode](https://github.com/mozilla/sccache/blob/main/docs/S3.md),
+  [Cranelift backend](https://github.com/rust-lang/rustc_codegen_cranelift),
+  [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides); bacon
+  3.27.0, mold 3.0.0, wild 0.11.0, sccache 0.21.0.
+
+## Unverified
+
+To settle in step 22's spike, before anything is wired:
+
+- that `wit_bindgen::generate!` output triggers `unsafe_code`, and whether `allow_attributes`
+  (now `deny`, so a hit fails the build) and `pedantic` fire on the generated module;
+- that `wasm-tools validate` 1.264.0 accepts a WASI P3 component with async exports without
+  `--features`;
+- that `Cargo.lock` keeps the crates.io source id under source replacement to a sparse mirror,
+  so the `[sources]` section passes;
+- that `cargo deny` takes `--locked`, `--frozen` and `--offline` before `check`;
+- `insta`'s and `proptest`'s feature names at the pinned versions, and that `insta` reads `CI`;
+- the lints and configs on Rust 1.100.1 (checked on 1.96 only);
+- that Claude Code sets `CLAUDECODE=1` in every shell an agent runs `check` from;
+- that aarch64 Linux still links with the system linker on Rust 1.100.1, and the gain of mold
+  and of `opt-level = 2` for dependencies on the template (no figure is measured);
+- the time budgets of the [contract](quality-contract.md#the-local-loop-and-ci).
+
+Up: [guides](index.md).

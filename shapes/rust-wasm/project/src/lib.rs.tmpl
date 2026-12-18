@@ -1,0 +1,14 @@
+//! {{app}}: the code of a wasm component, tested natively.
+
+/// The app's name.
+pub const NAME: &str = "{{app}}";
+
+#[cfg(test)]
+mod tests {
+    use super::NAME;
+
+    #[test]
+    fn names_the_app() {
+        assert_eq!(NAME, "{{app}}");
+    }
+}

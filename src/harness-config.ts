@@ -91,13 +91,17 @@ function parseCheck(value: unknown): CheckConfig {
       );
     return { tests: entry.tests, paths: entry.paths };
   });
-  return { testShards: shards, parallelTests: parallel, testInputs };
+  const lint = value.lint ?? DEFAULT_CHECK.lint;
+  if (lint !== 'error' && lint !== 'warn')
+    throw configError('check.lint', "'error' or 'warn'");
+  return { testShards: shards, parallelTests: parallel, testInputs, lint };
 }
 
 export const DEFAULT_CHECK: CheckConfig = {
   testShards: 1,
   parallelTests: true,
   testInputs: [],
+  lint: 'error',
 };
 
 /** `private.allowInternalRanges`; default on for a product whose data boundary is `internal`. */
@@ -235,7 +239,18 @@ export interface CheckConfig {
    * their own.
    */
   readonly testInputs: readonly TestInputs[];
+  /**
+   * How style, pedantic and restriction lints count in every language
+   * (docs/guides/quality-contract.md): `error` fails `check`, `warn` reports
+   * them and passes. Default `error`; the shapes customers get write `warn`.
+   * Formatting, compile errors, the linters' deny-by-default lints, tests and
+   * the supply-chain gates fail in both, and an agent's run is always
+   * `error`.
+   */
+  readonly lint: LintLevel;
 }
+
+export type LintLevel = 'error' | 'warn';
 
 export interface TestInputs {
   /** Globs of test files, repo-relative. */

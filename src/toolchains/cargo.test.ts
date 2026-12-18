@@ -1,0 +1,247 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SHAPES_DIR } from '../harness-facts.ts';
+import { shapeDefinition } from '../shape.ts';
+import { RUST_CHANNEL, WASM_TARGET, cargo, cargoSteps } from './cargo.ts';
+import { effectiveLint, missingGates, stepKey } from './toolchain.ts';
+import type { ProjectContext } from './toolchain.ts';
+import { toolchainById, toolchainsAt } from './index.ts';
+
+const PROJECT: ProjectContext = {
+  path: '.',
+  offline: false,
+  ci: false,
+  lint: 'error',
+  artifacts: [],
+};
+const SHAPE_PROJECT = join(SHAPES_DIR, 'rust-wasm', 'project');
+
+describe('the cargo toolchain', () => {
+  test('covers every required gate, online and offline', () => {
+    expect(missingGates(cargo, PROJECT)).toEqual([]);
+    expect(missingGates(cargo, { ...PROJECT, offline: true })).toEqual([]);
+  });
+
+  test('every cargo call is locked, and frozen offline; deny then fetches nothing', () => {
+    const cargoCalls = (offline: boolean): string[][] =>
+      cargoSteps({ ...PROJECT, offline, ci: true, diff: 'pr.diff' })
+        .map((step) => [...step.command])
+        .filter(
+          (command) =>
+            command[0] === 'cargo' &&
+            !['fmt', 'machete', 'mutants'].includes(command[1] ?? ''),
+        );
+    for (const command of cargoCalls(false))
+      expect(command).toContain('--locked');
+    for (const command of cargoCalls(true))
+      expect(command).toContain('--frozen');
+    const deny = cargoSteps({ ...PROJECT, offline: true }).find(
+      (step) => step.name === 'deny',
+    );
+    expect(deny?.command).toEqual([
+      'cargo',
+      'deny',
+      '--frozen',
+      '--offline',
+      'check',
+    ]);
+    expect(deny?.cacheable).toBe(false);
+  });
+
+  test('at warn, clippy and rustdoc report and pass; every other step is the same as at error', () => {
+    const strict = cargoSteps(PROJECT);
+    const lenient = cargoSteps({ ...PROJECT, lint: 'warn' });
+    const lintSteps = new Set(['clippy', `clippy:${WASM_TARGET}`, 'rustdoc']);
+    for (const step of lenient.filter((entry) => lintSteps.has(entry.name))) {
+      expect(step.command).not.toContain('-D');
+      expect(step.env?.RUSTDOCFLAGS).toBeUndefined();
+      expect(step.showOutput).toBe(true);
+    }
+    expect(
+      strict.find((step) => step.name === 'rustdoc')?.env?.RUSTDOCFLAGS,
+    ).toBe('-D warnings');
+    expect(lenient.filter((step) => !lintSteps.has(step.name))).toEqual(
+      strict.filter((step) => !lintSteps.has(step.name)),
+    );
+  });
+
+  test('a step whose result depends on the lint level has another cache key at each level', () => {
+    for (const ci of [false, true]) {
+      const strict = cargoSteps({ ...PROJECT, ci, diff: 'pr.diff' });
+      const lenient = cargoSteps({
+        ...PROJECT,
+        ci,
+        diff: 'pr.diff',
+        lint: 'warn',
+      });
+      const lenientKeys = new Map(
+        lenient.map((step) => [step.name, stepKey(step)]),
+      );
+      const levelBound = strict.filter((step) => step.showOutput === false);
+      expect(levelBound.map((step) => step.name).toSorted()).toEqual(
+        ['clippy', `clippy:${WASM_TARGET}`, 'rustdoc'].toSorted(),
+      );
+      for (const step of levelBound)
+        expect(stepKey(step)).not.toBe(lenientKeys.get(step.name));
+    }
+  });
+
+  test('stepKey takes the command and the environment, in any key order', () => {
+    const step = cargoSteps(PROJECT).find((entry) => entry.name === 'nextest');
+    if (step === undefined) throw new Error('no nextest step');
+    const reordered = {
+      ...step,
+      env: Object.fromEntries(Object.entries(step.env ?? {}).toReversed()),
+    };
+    expect(stepKey(reordered)).toBe(stepKey(step));
+    expect(stepKey({ ...step, env: { ...step.env, TZ: 'CET' } })).not.toBe(
+      stepKey(step),
+    );
+    expect(
+      stepKey({ ...step, command: [...step.command, '--no-fail-fast'] }),
+    ).not.toBe(stepKey(step));
+  });
+
+  test('clippy runs for the host and the component target with warnings as errors', () => {
+    const clippy = cargoSteps(PROJECT).filter((step) =>
+      step.name.startsWith('clippy'),
+    );
+    expect(clippy.map((step) => step.name)).toEqual([
+      'clippy',
+      `clippy:${WASM_TARGET}`,
+    ]);
+    for (const step of clippy)
+      expect(step.command.slice(-3)).toEqual(['--', '-D', 'warnings']);
+  });
+
+  test('the steps that build share one lane; fmt, machete and deny run beside it', () => {
+    const steps = cargoSteps(PROJECT);
+    const free = steps
+      .filter((step) => step.lane === undefined)
+      .map((step) => step.name);
+    expect(free).toEqual(['rustfmt', 'machete', 'deny']);
+    expect(
+      new Set(
+        steps.flatMap((step) => (step.lane === undefined ? [] : [step.lane])),
+      ).size,
+    ).toBe(1);
+  });
+
+  test('a component is built within its budget, validated and its interface compared when a snapshot is named', () => {
+    const steps = cargoSteps({
+      ...PROJECT,
+      artifacts: [
+        { path: 'target/wasm32-wasip2/release/app.wasm', maxBytes: 2_000_000 },
+        {
+          path: 'target/wasm32-wasip2/release/other.wasm',
+          maxBytes: 1000,
+          interfaceSnapshot: 'wit/component.snapshot.wit',
+        },
+      ],
+    }).filter((step) => step.gates.includes('artifact'));
+    expect(steps.map((step) => step.name)).toEqual([
+      'component:target/wasm32-wasip2/release/app.wasm',
+      'validate:target/wasm32-wasip2/release/app.wasm',
+      'component:target/wasm32-wasip2/release/other.wasm',
+      'validate:target/wasm32-wasip2/release/other.wasm',
+      'wit:target/wasm32-wasip2/release/other.wasm',
+    ]);
+    expect(steps[0]?.sizeBudget).toEqual({
+      path: 'target/wasm32-wasip2/release/app.wasm',
+      maxBytes: 2_000_000,
+    });
+    expect(steps[4]?.stdoutEquals).toBe('wit/component.snapshot.wit');
+  });
+
+  test('coverage is a CI step; mutation runs only on a diff', () => {
+    const ci = (diff?: string): string[] =>
+      cargoSteps({ ...PROJECT, ...(diff === undefined ? {} : { diff }) })
+        .filter((step) => step.when === 'ci')
+        .map((step) => step.name);
+    expect(ci()).toEqual(['llvm-cov']);
+    expect(ci('pr.diff')).toEqual(['llvm-cov', 'mutants']);
+  });
+
+  test('nextest uses the ci profile in CI', () => {
+    const profile = (ci: boolean): string | undefined => {
+      const command = cargoSteps({ ...PROJECT, ci }).find(
+        (step) => step.name === 'nextest',
+      )?.command;
+      return command?.[command.indexOf('--profile') + 1];
+    };
+    expect(profile(false)).toBe('default');
+    expect(profile(true)).toBe('ci');
+  });
+});
+
+describe('effectiveLint', () => {
+  test("the repo's level, except that an agent's run is always error", () => {
+    expect(effectiveLint('warn', {})).toBe('warn');
+    expect(effectiveLint('error', {})).toBe('error');
+    expect(effectiveLint('warn', { CLAUDECODE: '1' })).toBe('error');
+    expect(effectiveLint('warn', { LOOPFACTORY_AGENT: '1' })).toBe('error');
+    expect(effectiveLint('warn', { CLAUDECODE: '0' })).toBe('warn');
+  });
+});
+
+describe('toolchainsAt', () => {
+  test('finds cargo by its Cargo.toml and nothing in an empty directory', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lf-test-toolchains-'));
+    try {
+      expect(toolchainsAt(dir)).toEqual([]);
+      await writeFile(join(dir, 'Cargo.toml'), '[package]\n');
+      expect(toolchainsAt(dir)).toEqual([cargo]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the rust-wasm shape and the cargo module agree', () => {
+  test('the shape names the toolchain, and holds its marker and every config it lists', async () => {
+    expect(shapeDefinition('rust-wasm').toolchain).toBe('cargo');
+    expect(toolchainById('cargo')).toBe(cargo);
+    await readFile(join(SHAPE_PROJECT, 'Cargo.toml.tmpl'), 'utf8');
+    for (const config of cargo.configs)
+      expect(await readFile(join(SHAPE_PROJECT, config), 'utf8')).not.toBe('');
+  });
+
+  test('Cargo.toml denies #[allow] at every level, so a deny-by-default lint is loosened only by #[expect] with a reason', async () => {
+    const manifest = await readFile(
+      join(SHAPE_PROJECT, 'Cargo.toml.tmpl'),
+      'utf8',
+    );
+    expect(manifest).toContain('\nallow_attributes = "deny"\n');
+    expect(manifest).toContain('\nallow_attributes_without_reason = "deny"\n');
+    expect(manifest).not.toMatch(/^all = /mu);
+  });
+
+  test('deny.toml ships an empty build-script allow list, as an absent one allows every build script', async () => {
+    const policy = await readFile(join(SHAPE_PROJECT, 'deny.toml'), 'utf8');
+    expect(policy).toMatch(/^allow-build-scripts = \[\]$/mu);
+    for (const target of [
+      WASM_TARGET,
+      'x86_64-unknown-linux-gnu',
+      'aarch64-unknown-linux-gnu',
+      'aarch64-apple-darwin',
+    ])
+      expect(policy).toContain(`"${target}"`);
+  });
+
+  test('the shape pins the toolchain and nextest the module pins', async () => {
+    const toolchain = await readFile(
+      join(SHAPE_PROJECT, 'rust-toolchain.toml'),
+      'utf8',
+    );
+    expect(toolchain).toContain(`channel = "${RUST_CHANNEL}"`);
+    expect(toolchain).toContain(`"${WASM_TARGET}"`);
+    const nextest = await readFile(
+      join(SHAPE_PROJECT, '.config', 'nextest.toml'),
+      'utf8',
+    );
+    const pinned = cargo.tools.find((tool) => tool.name === 'cargo-nextest');
+    expect(nextest).toContain(`required = "${pinned?.version}"`);
+  });
+});

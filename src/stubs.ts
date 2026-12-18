@@ -33,8 +33,9 @@ import {
 } from './harness-facts.ts';
 import type { HarnessFacts } from './harness-facts.ts';
 import { staticConfig } from './placement/static-config.ts';
-import { parseProduct, shapedProjects } from './shape.ts';
+import { parseProduct, shapeDefinition, shapedProjects } from './shape.ts';
 import type { Product, ShapedProject } from './shape.ts';
+import type { ToolchainId } from './toolchains/toolchain.ts';
 
 const USAGE = 'usage: loopfactory stubs [--write] [--sha <sha>]';
 const APP_START = 'loopfactory:app-start';
@@ -178,13 +179,16 @@ export async function renderRepo(
       files.set(path, content);
   for (const entry of input.projects)
     for (const [path, content] of await renderProject(input, entry))
-      files.set(
-        path,
-        path === 'package.json'
-          ? mergeJson(files.get(path) ?? '{}', content)
-          : content,
-      );
+      files.set(path, merged(path, files.get(path), content));
   return files;
+}
+
+/** A root `package.json` merges into the base one and a root `.gitignore` adds its lines; anything else replaces. */
+function merged(path: string, base: string | undefined, extra: string): string {
+  if (base === undefined) return extra;
+  if (path === 'package.json') return mergeJson(base, extra);
+  if (path === '.gitignore') return mergeLines(base, extra);
+  return extra;
 }
 
 /** The project pieces of one project, at its path. */
@@ -259,6 +263,13 @@ function values(input: StubInput): Record<string, string> {
   return {
     app: input.app,
     shape: input.projects[0]?.shape ?? 'bun-web',
+    languages: languages(input.projects),
+    checkLint: checkLintLine(input.projects),
+    agentLintDuty:
+      checkLintLine(input.projects) === ''
+        ? ''
+        : "- Agents leave zero lint warnings, whatever `check.lint` says; `'warn'` is for people's edits.",
+    acceptanceLine: acceptanceLine(input.projects),
     summary: input.product.summary,
     domain: input.product.domain,
     dataBoundary: input.product.dataBoundary,
@@ -280,6 +291,43 @@ function values(input: StubInput): Record<string, string> {
       .map((entry) => `/${entry.path}/ @${input.product.owner}`)
       .join('\n'),
   };
+}
+
+/**
+ * The `check.lint` line of a new repo's `harness.config.ts`; none at the
+ * default `error`. The level is the repo's, so the strictest shape decides:
+ * one project of ours keeps the whole repo at `error`.
+ */
+function checkLintLine(projects: readonly ShapedProject[]): string {
+  const levels = projects.map((entry) => shapeDefinition(entry.shape).lint);
+  if (levels.length === 0 || levels.includes('error')) return '';
+  return "  check: { lint: 'warn' },";
+}
+
+/** The languages line of a new repo's `AGENTS.md`, one entry per toolchain; Bun without a project. */
+function languages(projects: readonly ShapedProject[]): string {
+  const ids = new Set(
+    projects.map((entry) => shapeDefinition(entry.shape).toolchain),
+  );
+  if (ids.size === 0) ids.add('bun');
+  return [...ids].map((id) => LANGUAGES[id]).join('; ');
+}
+
+const LANGUAGES: Readonly<Record<ToolchainId, string>> = {
+  bun: 'Bun and TypeScript',
+  cargo: 'Rust as a wasm component, checked through Bun',
+};
+
+/** The acceptance line of a new repo's `AGENTS.md`: suites only where a shape has an adapter. */
+function acceptanceLine(projects: readonly ShapedProject[]): string {
+  const runnable =
+    projects.length === 0 ||
+    projects.some(
+      (entry) => shapeDefinition(entry.shape).acceptance !== undefined,
+    );
+  return runnable
+    ? '- Acceptance: sentences in `docs/specs/`, suites in `acceptance/`, run with\n  `bunx loopfactory acceptance`.'
+    : '- Acceptance: sentences in `docs/specs/`; this shape has no acceptance runner yet.';
 }
 
 /** A TypeScript string literal in the formatter's quotes: single, unless the text holds more of them. */
@@ -336,6 +384,15 @@ async function filesUnder(dir: string): Promise<string[]> {
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name))
     .toSorted();
+}
+
+/** The lines of `base`, then those of `extra` that `base` lacks. */
+function mergeLines(base: string, extra: string): string {
+  const have = new Set(base.split('\n'));
+  const added = extra
+    .split('\n')
+    .filter((line) => line !== '' && !have.has(line));
+  return `${base.replace(/\n*$/, '\n')}${added.map((line) => `${line}\n`).join('')}`;
 }
 
 /** `extra` merged into `base`, both JSON objects; nested objects merge, other values from `extra`. */

@@ -1,0 +1,163 @@
+/**
+ * The language-agnostic quality contract (docs/decisions/0013-language-quality-contract.md,
+ * accepted): the gates every language provides, and the one interface a
+ * language module implements. A language is a shape (`shapes/<name>/`, its
+ * config files) plus one module here; `check`, `affected` and the CLI stay
+ * free of language knowledge.
+ *
+ * A module is data and pure functions: which files mark a project of it,
+ * which files can change a result, which configs its shape writes, which
+ * tool binaries it needs, and the steps of each gate for one project. The
+ * caller runs the steps, caches them and reports them.
+ *
+ * Strictness is the repo's `check.lint` (`error` or `warn`): only a
+ * linter's style, pedantic and restriction findings follow it; everything
+ * else fails in both. An agent's run is always `error` (`effectiveLint`).
+ *
+ * Not wired into `check` yet (docs/plan/build/step-22-toolchains.md); the
+ * Bun toolchain moves behind this interface in the same step.
+ */
+import type { LintLevel } from '../harness-config.ts';
+
+/** Gates every language must provide; `check` is red for a project without one. */
+const REQUIRED_GATES = [
+  'format',
+  'lint',
+  'build',
+  'test',
+  'unused',
+  'advisories',
+  'licences',
+  'sources',
+] as const;
+
+/** Gates a language provides where its tools allow; CI runs them, a local check may not. */
+const OPTIONAL_GATES = ['docs', 'coverage', 'mutation', 'artifact'] as const;
+
+/**
+ * The lint level a run uses: the repo's, except that a coding agent's run is
+ * always `error`, so agents leave no warning behind in a `warn` repo either.
+ * Claude Code sets `CLAUDECODE=1` in the shells it starts; `LOOPFACTORY_AGENT=1`
+ * does the same for another agent.
+ */
+export function effectiveLint(
+  configured: LintLevel,
+  env: Readonly<Record<string, string | undefined>>,
+): LintLevel {
+  const agent = env.CLAUDECODE === '1' || env.LOOPFACTORY_AGENT === '1';
+  return agent ? 'error' : configured;
+}
+
+/**
+ * What a cached pass is keyed on besides the files git sees: the command and
+ * its environment. Every input that changes a step's result, such as the
+ * effective lint level, must show in one of them, so a pass at `warn` is
+ * never reused for a run at `error`.
+ */
+export function stepKey(step: Step): string {
+  const env = Object.entries(step.env ?? {}).toSorted(([left], [right]) =>
+    left < right ? -1 : 1,
+  );
+  return JSON.stringify([step.command, env]);
+}
+
+/** The required gates no step of `toolchain` covers for `project`. */
+export function missingGates(
+  toolchain: Toolchain,
+  project: ProjectContext,
+): RequiredGate[] {
+  const covered = new Set(
+    toolchain.steps(project).flatMap((step) => step.gates),
+  );
+  return REQUIRED_GATES.filter((gate) => !covered.has(gate));
+}
+
+export interface Toolchain {
+  /** The name a shape gives in `toolchain`, e.g. `cargo`. */
+  readonly id: ToolchainId;
+  /** Project-relative files whose presence marks a project of this toolchain. */
+  readonly markers: readonly string[];
+  /** Project-relative globs whose change can change a result (`check --changed`). */
+  readonly affects: readonly string[];
+  /** Project-relative config files the shape writes and a drift rule compares. */
+  readonly configs: readonly string[];
+  /** The tool binaries beside the toolchain itself, each at an exact version. */
+  readonly tools: readonly PinnedTool[];
+  /** Every step of every gate for one project, in the order they run within a lane. */
+  readonly steps: (project: ProjectContext) => readonly Step[];
+  /** The steps of `check --fix`: formatting and lint fixes. */
+  readonly fixes: (project: ProjectContext) => readonly Step[];
+}
+
+export interface ProjectContext {
+  /** Repo-relative directory of the project; steps run there. */
+  readonly path: string;
+  /** No network: dependencies, databases and tools are already local. */
+  readonly offline: boolean;
+  /** The run is CI's: CI-only gates run and reports are written. */
+  readonly ci: boolean;
+  /** The effective lint level of this run (`effectiveLint`). */
+  readonly lint: LintLevel;
+  /** Built artifacts to check, from `harness.config.ts`. */
+  readonly artifacts: readonly ArtifactBudget[];
+  /** A diff file of the change, for gates that look only at changed code. */
+  readonly diff?: string;
+}
+
+export interface ArtifactBudget {
+  /** Project-relative path of the built file. */
+  readonly path: string;
+  /** Largest allowed size in bytes. */
+  readonly maxBytes: number;
+  /** Project-relative file the artifact's printed interface must equal. */
+  readonly interfaceSnapshot?: string;
+}
+
+export interface Step {
+  /** The name in the report, unique within the toolchain, e.g. `clippy:wasm32-wasip2`. */
+  readonly name: string;
+  /** The gates a pass of this step satisfies. */
+  readonly gates: readonly Gate[];
+  readonly command: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+  /**
+   * Steps of one lane run one after another, as they share a lock (cargo's
+   * `target/`); steps without a lane run side by side.
+   */
+  readonly lane?: string;
+  /**
+   * A pass is cached on the files git sees plus `stepKey` (the command and
+   * its environment); false when the result depends on more (an advisory
+   * database, the clock).
+   */
+  readonly cacheable: boolean;
+  /** `check`: every run; `ci`: CI and on request only. */
+  readonly when: 'check' | 'ci';
+  /** Print the output of a pass too: the findings a `warn` run reports without failing. */
+  readonly showOutput?: boolean;
+  /** The step's stdout must equal this project-relative file (an interface snapshot). */
+  readonly stdoutEquals?: string;
+  /** After a pass, this project-relative file must exist and be at most this many bytes. */
+  readonly sizeBudget?: { readonly path: string; readonly maxBytes: number };
+}
+
+export interface PinnedTool {
+  readonly name: string;
+  readonly version: string;
+  /** Prints the version, which must contain `version`. */
+  readonly versionCommand: readonly string[];
+  /**
+   * The SHA-256 of the binary per platform, taken when it enters the
+   * product's mirror; empty until then (step 22).
+   */
+  readonly sha256: Readonly<Record<string, string>>;
+}
+
+/** The toolchains a shape can name; `bun` is described by `check` itself until step 22 moves it here. */
+export type ToolchainId = 'bun' | 'cargo';
+
+type Gate = RequiredGate | OptionalGate;
+
+type RequiredGate = (typeof REQUIRED_GATES)[number];
+
+type OptionalGate = (typeof OPTIONAL_GATES)[number];

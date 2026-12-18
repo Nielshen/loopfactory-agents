@@ -38,13 +38,16 @@ describe('harness config', () => {
           testShards: 3,
           parallelTests: false,
           testInputs: [{ tests: ['test/a.test.ts'], paths: ['jobs/**'] }],
+          lint: 'warn',
         },
       }).check,
     ).toEqual({
       testShards: 3,
       parallelTests: false,
       testInputs: [{ tests: ['test/a.test.ts'], paths: ['jobs/**'] }],
+      lint: 'warn',
     });
+    expect(DEFAULT_CHECK.lint).toBe('error');
     for (const check of [
       'all',
       { testShards: 0 },
@@ -54,6 +57,8 @@ describe('harness config', () => {
       { testInputs: {} },
       { testInputs: [{ tests: [], paths: [] }] },
       { testInputs: [{ tests: ['a'], paths: 'b' }] },
+      { lint: 'off' },
+      { lint: true },
     ])
       expect(() => parseHarnessConfig({ check })).toThrow('check');
   });
