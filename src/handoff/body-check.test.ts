@@ -99,6 +99,14 @@ describe('Lesson lines', () => {
       'x → no rule possible: TBD',
       'x → no rule possible: tool limit',
       'TODO → rule: #4',
+      'x → rule: `TBD later`',
+      'x → rule: `todo: add`',
+      'x → rule: `none yet`',
+      'x → rule: `see below`',
+      'x → rule: none, see #5',
+      'x → no rule possible: soon we will see',
+      "x → no rule possible: I don't know",
+      'x → no rule possible: unknown for now really',
     ])
       expect({ line, form: parseLesson(line).form }).toEqual({
         line,

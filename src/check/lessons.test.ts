@@ -162,6 +162,30 @@ describe('lessons rule', () => {
     ]);
   });
 
+  test('a future date, pull request number 0 and prose files in any case are refused', async () => {
+    const root = await repo({
+      'a.md': lesson('date: 2099-01-01\nenforced_by: "#12"'),
+      'b.md': lesson(
+        'date: 2026-12-10\nenforced_by:\n  - "#0"\n  - x#0\n  - https://github.com/o/r/pull/0',
+      ),
+      'c.md': lesson('enforced_by: DOCS/guides/x.md'),
+      'd.md': lesson('enforced_by:\n  - README.md\n  - src/AGENTS.md'),
+    });
+    await mkdir(join(root, 'DOCS/guides'), { recursive: true });
+    await writeFile(join(root, 'DOCS/guides/x.md'), 'x\n');
+    await writeFile(join(root, 'README.md'), 'x\n');
+    await writeFile(join(root, 'src/AGENTS.md'), 'x\n');
+    expect(await messages(root)).toEqual([
+      'docs/lessons/a.md: the date 2099-01-01 lies after today: a lesson is dated when it was learned',
+      'docs/lessons/b.md: enforced_by "#0": no pull request has the number 0',
+      'docs/lessons/b.md: enforced_by "x#0": no pull request has the number 0',
+      'docs/lessons/b.md: enforced_by "https://github.com/o/r/pull/0": no pull request has the number 0',
+      'docs/lessons/c.md: enforced_by "DOCS/guides/x.md": a doc holds no rule; name the check, lint config, test or skill that does',
+      'docs/lessons/d.md: enforced_by "README.md": a doc holds no rule; name the check, lint config, test or skill that does',
+      'docs/lessons/d.md: enforced_by "src/AGENTS.md": a doc holds no rule; name the check, lint config, test or skill that does',
+    ]);
+  });
+
   test('at warn the findings are warnings; an agent run stays red', async () => {
     const root = await repo({ 'a.md': lesson('enforced_by: gone.ts') });
     const lenient = await checkLessons(root, 'warn', {}, TODAY);

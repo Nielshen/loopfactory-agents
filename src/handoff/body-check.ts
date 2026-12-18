@@ -47,11 +47,16 @@ const LESSON_FORM =
 const RULE_PLACES =
   /(?<![\w&])(?:[\w.-]+\/)?[\w.-]*#\d+\b|https?:\/\/\S+|`[^`]*`|(?<![\w/])[\w.-]+(?:\/[\w.-]+)*\/[\w-]+\.\w+(?![\w/])/g;
 /** Text that stands in for a rule or a reason not written yet. */
-const PLACEHOLDER =
-  /^(?:tbd|tba|todo|fixme|wip|later|soon|n\/?a|none|nothing|unknown|placeholder|xxx+|\?+|-+|\.+|…)$/i;
-/** A rule or reason that starts with a placeholder word (`TODO, see a/b.c`). */
-const PLACEHOLDER_START =
-  /^(?:tbd|tba|todo|fixme|wip|later|n\/a|placeholder|xxx+)\b/i;
+const PLACEHOLDER_WORDS = String.raw`tbd|tba|todo|fixme|wip|later|soon|n\/?a|none|nothing|unknown|placeholder|xxx+|see below|see above|i don'?t know|don'?t know|dunno|not sure`;
+const PLACEHOLDER = new RegExp(
+  String.raw`^(?:${PLACEHOLDER_WORDS}|\?+|-+|\.+|…)$`,
+  'i',
+);
+/** A rule, reason or backticked place that starts with a placeholder word (`TODO, see a/b.c`). */
+const PLACEHOLDER_START = new RegExp(
+  String.raw`^(?:${PLACEHOLDER_WORDS})(?!\p{L})`,
+  'iu',
+);
 /** A reason has at least this many words with letters in them. */
 const MIN_REASON_WORDS = 3;
 const LESSON_FILL =
@@ -242,7 +247,11 @@ function namesPlace(rest: string): boolean {
 function isPlace(place: string): boolean {
   if (place.startsWith('`')) {
     const inner = place.slice(1, -1).trim();
-    return /\p{L}/u.test(inner) && !PLACEHOLDER.test(inner);
+    return (
+      /\p{L}/u.test(inner) &&
+      !PLACEHOLDER.test(inner) &&
+      !PLACEHOLDER_START.test(inner)
+    );
   }
   const number = /#(\d+)$/.exec(place)?.[1];
   return number === undefined || Number(number) > 0;

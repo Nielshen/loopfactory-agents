@@ -26,10 +26,15 @@ Lesson: the admission CLI fills a field the real webhook does not → no rule po
 - After `rule:` comes a place: a pull request or issue (`#12`, `repo#12`, `owner/repo#12`, a
   URL), a path or rule id in backticks, or a bare path with a file name. An open pull request
   counts, so no merge waits for the rule's repository. A placeholder is no place: `TBD`,
-  `TODO`, `n/a`, `-`, `.` and the like, in backticks or at the start, `#0`, a bare directory
-  (`later/`), or backticks around punctuation only.
+  `TODO`, `n/a`, `none`, `see below`, `-`, `.` and the like, as the whole text or its first
+  word, in backticks or not; `#0`; a bare directory (`later/`); backticks around punctuation
+  only.
 - After `no rule possible:` comes the reason, in at least three words with letters, and what
-  catches the mistake instead; a placeholder is no reason. The lesson itself needs letters.
+  catches the mistake instead; a reason that is or starts with a placeholder (`soon`, `unknown`,
+  `I don't know`) is none. The lesson itself needs letters.
+
+The parser is a guard against carelessness, not a judge of intent: a reviewer still reads
+whether the named rule really holds the lesson.
 - A line that is quoted, a list item or bold counts; one in fenced code or a comment does not.
 
 `pr-body` in `check` and `loopfactory handoff --check` refuse a `Lesson:` line that has text but
@@ -48,13 +53,15 @@ A lesson with lasting value becomes a file `docs/lessons/<date>-<slug>.md` with 
 | `type` | `Lesson` |
 | `kind` | `boundary`, `contract`, `error-path`, `async`, `authz`, `secret`, `state`, `test-gap`, `perf`, `a11y`, `duplication`, `naming`, `docs`, `process`, `tooling` or `other` |
 | `scope` | `generic` (the harness), `template`, `cluster` or `app` |
-| `date` | `YYYY-MM-DD`; required when `enforced_by` names a pull request |
+| `date` | `YYYY-MM-DD`, not after today; required when `enforced_by` names a pull request |
 | `enforced_by` | a file path, `<path>#<text>`, or a pull request (`#12`, `repo#12`, `owner/repo#12`, its URL); one or a list of text entries |
 | `not_enforced` | `true`, instead of `enforced_by`, with `reason` (at least three words: why no rule holds it yet) and `recheck` (`YYYY-MM-DD`, at most a year ahead) |
 
 The rule `lessons` in `check` is red when a lesson has neither `enforced_by` nor `not_enforced`,
 or both; when an entry of `enforced_by` is not text, does not exist, lies outside the repo, is a
-directory or is a doc (anything under `docs/lessons/`, any `.md` under `docs/`); when the file of
+directory or is a doc (anything under `docs/lessons/`, any `.md` under `docs/`, any `README.md`,
+`AGENTS.md` or `CLAUDE.md`, in any letter case); when a pull request has the number 0; when the
+file of
 `<path>#<text>` no longer contains the text; when a reason is shorter than three words; and when a
 `recheck` date has passed or lies more than a year ahead. Dates are compared in UTC. So a rule
 that is deleted later takes its lesson red with it, and a lesson no rule could hold is looked at
@@ -68,6 +75,8 @@ An entry `<name>#<number>` is a pull request unless `<name>` is a path of the re
 extension (`src/a.ts#12` is a path with text). `check` reads no network: it counts pull requests
 in a notice, and once a lesson's `date` is 14 days old it warns, per pull request, to replace it
 with the rule's path. A merged pull request proves nothing about the rule staying; a path does.
+That stays a warning on purpose: without the network `check` cannot tell an open pull request
+from a merged or closed one, and an open one counts (E4). `lessons --open` tells them apart.
 
 ## Rules that are not merged yet
 

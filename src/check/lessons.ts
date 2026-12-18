@@ -64,7 +64,9 @@ const LESSON_KINDS = [
 const LESSON_SCOPES = ['generic', 'template', 'cluster', 'app'] as const;
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const PULL_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+const PULL_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)$/;
+/** Prose files that describe rules but hold none, at any depth. */
+const PROSE_FILES = new Set(['readme.md', 'agents.md', 'claude.md']);
 /** `#12`, `repo#12`, `owner/repo#12`: an entry whose text after `#` is a number names a pull request. */
 const PULL_REF = /^((?:[\w-]+\/)?[\w.-]*)#\d+$/;
 /** A lesson that names a pull request warns after this many days: replace it with the rule's path. */
@@ -150,7 +152,7 @@ export function readLesson(
   const problems = [
     ...fieldProblems(meta),
     ...enforcementProblems(root, meta, today),
-    ...datedProblems(meta, pullRequests),
+    ...datedProblems(meta, pullRequests, today),
   ];
   return {
     file,
@@ -204,7 +206,10 @@ function enforcementProblems(
 
 /** What is wrong with one `enforced_by` entry; a pull request is not checked here. */
 function entryProblems(root: string, entry: string): string[] {
-  if (isPullRequestRef(root, entry)) return [];
+  if (isPullRequestShape(root, entry))
+    return pullNumber(entry) > 0
+      ? []
+      : [`enforced_by "${entry}": no pull request has the number 0`];
   const hash = entry.indexOf('#');
   const path = hash === -1 ? entry : entry.slice(0, hash);
   const text = hash === -1 ? undefined : entry.slice(hash + 1);
@@ -214,10 +219,11 @@ function entryProblems(root: string, entry: string): string[] {
     normalize(path).split(/[\\/]/).includes('..')
   )
     return [`enforced_by "${entry}": the path must be inside the repo`];
-  const relative = normalize(path).replaceAll('\\', '/');
+  const relative = normalize(path).replaceAll('\\', '/').toLowerCase();
   if (
     relative.startsWith(`${LESSONS_DIR}/`) ||
-    (relative.startsWith('docs/') && relative.endsWith('.md'))
+    (relative.startsWith('docs/') && relative.endsWith('.md')) ||
+    PROSE_FILES.has(relative.split('/').at(-1) ?? '')
   )
     return [
       `enforced_by "${entry}": a doc holds no rule; name the check, lint config, test or skill that does`,
@@ -273,13 +279,18 @@ function reasonProblems(
 function datedProblems(
   meta: Record<string, unknown>,
   pullRequests: readonly string[],
+  today: string,
 ): string[] {
   if (pullRequests.length === 0) return [];
-  return typeof meta.date === 'string' && isDate(meta.date)
-    ? []
-    : [
-        '`enforced_by` names a pull request: give the lesson a `date` (YYYY-MM-DD), so its age can be told',
-      ];
+  if (typeof meta.date !== 'string' || !isDate(meta.date))
+    return [
+      '`enforced_by` names a pull request: give the lesson a `date` (YYYY-MM-DD), so its age can be told',
+    ];
+  return meta.date > today
+    ? [
+        `the date ${meta.date} lies after today: a lesson is dated when it was learned`,
+      ]
+    : [];
 }
 
 /** A warning per pull request named for `PULL_REQUEST_DAYS` days or more. */
@@ -304,6 +315,16 @@ function agedWarnings(
  * a path with text).
  */
 function isPullRequestRef(root: string, entry: string): boolean {
+  return isPullRequestShape(root, entry) && pullNumber(entry) > 0;
+}
+
+/** The number after `#` or `/pull/`. */
+function pullNumber(entry: string): number {
+  return Number(/(?:#|\/pull\/)(\d+)$/.exec(entry)?.[1] ?? 0);
+}
+
+/** Whether an entry is written as a pull request, whatever its number. */
+function isPullRequestShape(root: string, entry: string): boolean {
   if (PULL_URL.test(entry)) return true;
   const name = PULL_REF.exec(entry)?.[1];
   if (name === undefined) return false;
