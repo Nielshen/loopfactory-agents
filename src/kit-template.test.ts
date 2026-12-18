@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exec } from './check/shared.ts';
 import { harnessFacts } from './harness-facts.ts';
@@ -184,10 +184,23 @@ describe('the kit template over the shape', () => {
       0,
     );
     expect((await stat(join(out, 'README.md'))).mode & 0o111).toBe(0);
+    // --into leaves out a file the lock lists: it leaves the lock.
+    await rm(join(out, 'test', 'smoke.sh'));
+    await relockKit(out);
+    const relocked = JSON.parse(
+      await Bun.file(join(out, 'kit.lock')).text(),
+    ) as { files: Record<string, string>; executable?: string[] };
+    expect(Object.keys(relocked.files)).toContain('README.md');
+    expect(Object.keys(relocked.files)).not.toContain('test/smoke.sh');
+    expect(relocked.executable).toBeUndefined();
 
     await symlink('README.md', join(dir, 'tpl', 'link.md'));
     expect(await readTree(join(dir, 'tpl'))).toBe(
       'link.md is a symbolic link; the copy takes regular files only',
+    );
+    await symlink(join(dir, 'tpl'), join(dir, 'linked'));
+    expect(await readTree(join(dir, 'linked'))).toBe(
+      'the template directory is a symbolic link; the copy takes regular files only',
     );
   });
 
@@ -216,9 +229,18 @@ describe('fetching the kit template', () => {
     const pin = await kitPin('rust-wasm');
     if (pin === undefined) throw new Error('rust-wasm has no kit pin');
     expect(pin.repository).toBe(KIT_REPOSITORY);
-    expect(await fetchKitTemplate(pin, {})).toBe(
-      'a test fetches from the network only with LOOPFACTORY_NETWORK=1',
-    );
+    const before = process.env.NODE_ENV;
+    try {
+      for (const mode of ['test', 'development']) {
+        process.env.NODE_ENV = mode;
+        expect(await fetchKitTemplate(pin, {})).toBe(
+          'a test fetches from the network only with LOOPFACTORY_NETWORK=1',
+        );
+      }
+    } finally {
+      if (before === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = before;
+    }
   });
 
   test('at a full commit only, and the checked-out commit must be the pin: a branch name, a tag object or another protocol is refused', async () => {
@@ -244,6 +266,17 @@ describe('fetching the kit template', () => {
     await git('tag', '-a', 'v1', '-m', 'v1');
     const commit = await git('rev-parse', 'HEAD');
     const tag = await git('rev-parse', 'v1');
+    // What a caller's environment could hold to point git elsewhere: an
+    // insteadOf rewrite to a repo that does not exist, and another GIT_DIR.
+    const elsewhere = join(dir, 'elsewhere');
+    const hostile = {
+      ...process.env,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.file://${join(dir, 'missing')}.insteadOf`,
+      GIT_CONFIG_VALUE_0: `file://${repo}`,
+      GIT_CONFIG_PARAMETERS: `'url.file://${join(dir, 'missing')}.insteadof'='file://${repo}'`,
+      GIT_DIR: elsewhere,
+    };
     const fetch = async (
       at: string,
       protocol: 'https' | 'file' = 'file',
@@ -253,11 +286,12 @@ describe('fetching the kit template', () => {
         protocol,
         commit: at,
         path: 'templates/wasm-app',
-        env: process.env,
+        env: hostile,
       });
       return typeof got === 'string' ? got : Object.fromEntries(got.files);
     };
     expect(await fetch(commit)).toEqual({ 'README.md': 'wasm-app\n' });
+    expect(await Bun.file(join(elsewhere, 'HEAD')).exists()).toBe(false);
     expect(await fetch('main')).toBe(
       'main is not a full commit; the template is fetched at a pinned commit only',
     );

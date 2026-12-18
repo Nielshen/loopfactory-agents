@@ -7,6 +7,9 @@
  * killed run left behind is swept by the next run once it is an hour old
  * and its owner process is gone (`sweepRunRoots`).
  *
+ * It also marks the run as a test (`Symbol.for('loopfactory.under-test')`
+ * on `globalThis`), so the kit template fetch stays offline.
+ *
  * Under `bun test --parallel` Bun evaluates the preload once per test file:
  * root, hooks and the leftover check are then per file.
  */
@@ -26,6 +29,8 @@ import {
 const INHERITS = Symbol.for('loopfactory.test-preload.inherit-env');
 const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
 
+// The mark `fetchKitTemplate` reads (src/kit-template.ts): a test is running.
+Object.assign(globalThis, { [Symbol.for('loopfactory.under-test')]: true });
 sweepRunRoots(tmpdir());
 const root = makeRunRoot(tmpdir());
 const removeRoot = (): void => rmSync(root, { recursive: true, force: true });

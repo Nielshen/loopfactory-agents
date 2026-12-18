@@ -51,7 +51,12 @@ describe('checkSecrets', () => {
       'kit.lock',
       keyed(['a8Kd93kLm2Pq7Xz0', 'Vb5Nc1Rt6Yw4Ue9Io3Fh'].join('')),
     );
-    expect((await checkSecrets(planted, 'files')).findings).toHaveLength(1);
+    expect(
+      (await checkSecrets(planted, 'files')).findings.map((finding) => [
+        finding.file,
+        finding.message,
+      ]),
+    ).toEqual([['kit.lock', 'possible secret (generic-api-key), redacted']]);
   });
 
   test('scans only the staged changes in staged mode', async () => {

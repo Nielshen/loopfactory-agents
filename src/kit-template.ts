@@ -100,6 +100,31 @@ export function parseKitPin(text: string): KitPin | undefined {
 export const KIT_REPOSITORY = 'Nielshen/loopfactory-kit';
 /** Set to `1` to let a test fetch from the network. */
 const NETWORK_GATE = 'LOOPFACTORY_NETWORK';
+/** Set by the `bun test` preload (src/machine/test-preload.ts): a test is running. */
+const UNDER_TEST = Symbol.for('loopfactory.under-test');
+/**
+ * The variables git gets from the caller: what it needs to reach GitHub
+ * (a proxy, the CA bundle) and to run. No `GIT_*`: `GIT_CONFIG_*`,
+ * `GIT_CONFIG_PARAMETERS` or `GIT_DIR` could point the fetch elsewhere.
+ */
+const PASSED_ENV = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+  'SYSTEMROOT',
+  'HTTPS_PROXY',
+  'https_proxy',
+  'HTTP_PROXY',
+  'http_proxy',
+  'ALL_PROXY',
+  'all_proxy',
+  'NO_PROXY',
+  'no_proxy',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+];
 
 /**
  * The template's files at the pinned commit, by template-relative path,
@@ -109,8 +134,8 @@ const NETWORK_GATE = 'LOOPFACTORY_NETWORK';
  * - the repository must be `KIT_REPOSITORY`, fetched over https from GitHub;
  * - the pin must be a full 40-hex commit: git fetches that object, never a
  *   branch or a tag name, and the checked-out commit must equal the pin;
- * - under `bun test` (NODE_ENV=test) nothing is fetched unless
- *   `LOOPFACTORY_NETWORK=1`.
+ * - in a test (the preload's `UNDER_TEST` mark, or NODE_ENV=test) nothing
+ *   is fetched unless `LOOPFACTORY_NETWORK=1`.
  */
 export async function fetchKitTemplate(
   pin: KitPin,
@@ -118,7 +143,8 @@ export async function fetchKitTemplate(
 ): Promise<KitTemplate | string> {
   if (pin.repository !== KIT_REPOSITORY)
     return `${pin.repository} is not the kit's repository (${KIT_REPOSITORY}); the template is fetched from there only`;
-  if (process.env.NODE_ENV === 'test' && process.env[NETWORK_GATE] !== '1')
+  const testing = UNDER_TEST in globalThis || process.env.NODE_ENV === 'test';
+  if (testing && process.env[NETWORK_GATE] !== '1')
     return `a test fetches from the network only with ${NETWORK_GATE}=1`;
   return fetchCommit({
     url: `https://github.com/${pin.repository}.git`,
@@ -131,8 +157,9 @@ export async function fetchKitTemplate(
 
 /**
  * The files under `path` at `commit` of the repository at `url`. Git runs
- * without the user's and the system's config (no `url.*.insteadOf` can
- * point it elsewhere), with only `protocol` allowed and no prompt.
+ * without the user's and the system's config and with only the variables
+ * of `PASSED_ENV` (no `url.*.insteadOf` or `GIT_DIR` can point it
+ * elsewhere), with only `protocol` allowed, no HTTP redirect and no prompt.
  */
 export async function fetchCommit(request: {
   readonly url: string;
@@ -156,13 +183,24 @@ async function fetchInto(
   request: Parameters<typeof fetchCommit>[0],
 ): Promise<KitTemplate | string> {
   const env = {
-    ...request.env,
+    ...Object.fromEntries(
+      PASSED_ENV.flatMap((name) => {
+        const value = request.env[name];
+        return value === undefined ? [] : [[name, value]];
+      }),
+    ),
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
     GIT_ALLOW_PROTOCOL: request.protocol,
   };
-  const git = ['git', '-c', 'protocol.allow=never'];
+  const git = [
+    'git',
+    '-c',
+    'protocol.allow=never',
+    '-c',
+    'http.followRedirects=false',
+  ];
   const steps = [
     [...git, 'init', '-q'],
     [
@@ -180,7 +218,7 @@ async function fetchInto(
   for (const command of steps) {
     const result = await exec(command, { cwd: dir, env });
     if (result.code !== 0)
-      return `git ${command[3] ?? ''} failed: ${result.stderr.trim()}`;
+      return `git ${command[git.length] ?? ''} failed: ${result.stderr.trim()}`;
   }
   const head = await exec([...git, 'rev-parse', 'HEAD'], { cwd: dir, env });
   if (head.stdout.trim() !== request.commit)
@@ -193,6 +231,8 @@ async function fetchInto(
  * a string names a binary file or a symbolic link.
  */
 export async function readTree(dir: string): Promise<KitTemplate | string> {
+  if ((await lstat(dir)).isSymbolicLink())
+    return 'the template directory is a symbolic link; the copy takes regular files only';
   const files = new Map<string, string>();
   const executable: string[] = [];
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -314,16 +354,23 @@ export async function relockKit(dir: string): Promise<void> {
   const lock: unknown = JSON.parse(text);
   if (!isRecord(lock) || !isRecord(lock.files)) return;
   const files: Record<string, string> = {};
-  for (const name of Object.keys(lock.files))
-    files[name] = sha256(await readFile(join(dir, name), 'utf8'));
-  for (const name of Array.isArray(lock.executable) ? lock.executable : []) {
-    if (typeof name !== 'string' || !(name in files)) continue;
-    const path = join(dir, name);
-    await chmod(path, (await stat(path)).mode | 0o111);
+  for (const name of Object.keys(lock.files)) {
+    // A file new-app did not write (`--into` leaves out the project's
+    // package.json) leaves the lock.
+    const text = await readFile(join(dir, name), 'utf8').catch(() => undefined);
+    if (text !== undefined) files[name] = sha256(text);
   }
+  const executable = (
+    Array.isArray(lock.executable) ? (lock.executable as unknown[]) : []
+  ).filter((name): name is string => typeof name === 'string' && name in files);
+  for (const name of executable) {
+    const file = join(dir, name);
+    await chmod(file, (await stat(file)).mode | 0o111);
+  }
+  const { executable: _listed, ...rest } = lock;
   await writeFile(
     path,
-    `${JSON.stringify({ ...lock, files }, undefined, 2)}\n`,
+    `${JSON.stringify({ ...rest, files, ...(executable.length === 0 ? {} : { executable }) }, undefined, 2)}\n`,
   );
 }
 
