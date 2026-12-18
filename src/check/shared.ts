@@ -82,15 +82,25 @@ export async function exec(
   options: ExecOptions,
 ): Promise<ExecResult> {
   const { timeoutMs, env } = execDefaults(command, options);
-  const signal =
-    timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+  // A timer of our own, cleared when the command ends, so it never fires
+  // later at a process id the system has given to another process.
+  const controller = new AbortController();
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          controller.abort();
+        }, timeoutMs);
+  const signal = timeoutMs === undefined ? undefined : controller.signal;
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), 'loopfactory-exec-'));
     const stdoutPath = join(dir, 'stdout');
     const stderrPath = join(dir, 'stderr');
+    const group = options.processGroup === true;
     const child = Bun.spawn([...command], {
-      ...(signal === undefined ? {} : { signal }),
+      ...(signal === undefined || group ? {} : { signal }),
+      ...(group ? { detached: true } : {}),
       cwd: options.cwd,
       env: withoutPrivateNames(env),
       stdin:
@@ -100,16 +110,21 @@ export async function exec(
       stdout: Bun.file(stdoutPath),
       stderr: Bun.file(stderrPath),
     });
-    const done = child.exited.then(async (code) => ({
-      code,
-      stdout: await readOutput(stdoutPath),
-      stderr: await readOutput(stderrPath),
-    }));
+    let exited = false;
+    const done = child.exited.then(async (code) => {
+      exited = true;
+      return {
+        code,
+        stdout: await readOutput(stdoutPath),
+        stderr: await readOutput(stderrPath),
+      };
+    });
     if (signal === undefined) return await done;
     const timedOut = new Promise<ExecResult>((resolve) => {
       signal.addEventListener(
         'abort',
         () => {
+          if (group && !exited) killGroup(child.pid);
           resolve({
             code: TIMED_OUT,
             stdout: '',
@@ -127,7 +142,17 @@ export async function exec(
       stderr: error instanceof Error ? error.message : String(error),
     };
   } finally {
+    clearTimeout(timer);
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Kills a process group started with `detached`; it may be gone already. */
+function killGroup(pid: number): void {
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // The group has exited.
   }
 }
 
@@ -232,6 +257,11 @@ export interface ExecOptions {
   readonly stdin?: string;
   /** Kills the command after this many milliseconds; it then exits with 124. */
   readonly timeoutMs?: number;
+  /**
+   * Starts the command in its own process group and kills the whole group
+   * at the timeout, so a tool's children (rustc, test binaries) stop too.
+   */
+  readonly processGroup?: boolean;
 }
 
 export interface ExecResult {

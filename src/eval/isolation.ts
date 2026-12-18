@@ -40,6 +40,8 @@ const FIXED: Readonly<Record<string, string>> = {
   DISABLE_ERROR_REPORTING: '1',
   LOOPFACTORY_MACHINE_GUARD: 'off',
   LOOPFACTORY_EVAL: '1',
+  // An agent's `check` lints at `error` whatever the repo says (effectiveLint).
+  LOOPFACTORY_AGENT: '1',
 };
 
 /** Home-relative secret locations no run may read, with `Bash` or `Read`. */

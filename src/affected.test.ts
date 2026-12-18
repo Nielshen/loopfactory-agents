@@ -1,11 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { planChanged, projectOf, runChangedTools } from './affected.ts';
+import {
+  planChanged,
+  projectOf,
+  runChangedTools,
+  toolchainProjects,
+} from './affected.ts';
 import type { ProjectConfig } from './harness-config.ts';
 import { buildImportGraph, moduleRequests } from './import-graph.ts';
 import { tempRepo } from './stack/test-repo.ts';
 import type { TempRepo } from './stack/test-repo.ts';
+import { cargo } from './toolchains/cargo.ts';
 
 /** Git fixtures and fake `gh` calls take seconds; more under load. */
 const SLOW = 30_000;
@@ -145,6 +151,26 @@ describe('planChanged', () => {
       projectOf('scripts/x.ts', [{ name: 'root', path: '.', stages: {} }])
         ?.name,
     ).toBe('root');
+  });
+});
+
+describe('toolchainProjects', () => {
+  test("a project runs its toolchain's steps when a changed file under it matches the toolchain's affects", () => {
+    const projects: ProjectConfig[] = [
+      { name: 'root', path: '.', stages: {} },
+      { name: 'app', path: 'apps/app', stages: {} },
+    ];
+    const toolchainsOf = (dir: string) =>
+      dir.endsWith('apps/app') ? [cargo] : [];
+    const picked = (changed: string[]): string[] =>
+      toolchainProjects('/repo', projects, changed, toolchainsOf).map(
+        (project) => project.name,
+      );
+    expect(picked(['apps/app/src/lib.rs'])).toEqual(['app']);
+    expect(picked(['apps/app/Cargo.lock', 'README.md'])).toEqual(['app']);
+    expect(picked(['apps/app/wit/world.wit'])).toEqual(['app']);
+    expect(picked(['apps/app/README.md', 'src/lib.rs'])).toEqual([]);
+    expect(picked(['harness.config.ts'])).toEqual(['app']);
   });
 });
 

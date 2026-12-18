@@ -9,7 +9,7 @@ description: How Rust fills the quality contract, first for wasm32-wasip2 compon
 Accepted with [ADR 0013](../decisions/0013-language-quality-contract.md) (owner, 2026-12-18).
 This guide fills the language-agnostic [quality contract](quality-contract.md) for Rust. The configs are the project
 pieces of the shape `rust-wasm` (`shapes/rust-wasm/project/`); the steps are the toolchain module
-`src/toolchains/cargo.ts`. Neither runs in `check` yet ([step 22](../plan/build/step-22-toolchains.md)).
+`src/toolchains/cargo.ts`, which `check` runs ([step 22](../plan/build/step-22-toolchains.md)).
 Versions were read from each project's releases on 2026-12-18.
 
 The first target is an app written in Rust and compiled to a `wasm32-wasip2` component for
@@ -97,9 +97,63 @@ expectation rule below behaves as described.
 - **Loosening.** `#[expect(clippy::indexing_slicing, reason = "…")]` on the smallest item. An
   expectation that no longer fires is itself a warning (`unfulfilled_lint_expectations`), so a
   fixed finding forces the expectation out in the same PR: the shrinking baseline of
-  [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file. `allow_attributes`
-  checks outer attributes only: an inner `#![allow(lint, reason = "…")]` passes Clippy, so
-  step 22's `loosened` rule lists it beside every `#[expect]`.
+  [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file.
+- **The compiler forbids lowering these; the scan lists the rest.** At both lint levels clippy
+  runs with `-F` (forbid) for every lint rustc and Clippy deny by default on the stable channel
+  and every lint the shape denies except `unsafe_code` (`FORBIDDEN_LINTS` in
+  `src/toolchains/cargo-lints.ts`, which the fixture test compares with the pinned toolchain).
+  The flags travel in `CARGO_ENCODED_RUSTFLAGS`, not after `--`: those arguments reach clippy as
+  `CLIPPY_ARGS`, which a build script can replace for its crate. rustc then refuses any `allow`, `warn`
+  or `expect` of one of them, and an `allow` of a group that holds one (E0453), however the
+  attribute is spelled or built: `r#allow`, a macro's `$level(…)` or `$meta`, `cfg_attr`,
+  `include!`. `unsafe_code` stays at `deny`, as the bindings need their `#[expect]`. The
+  `loosened` rule lists every `allow`, `expect` and `warn` attribute with its reason and what it
+  weakens, and an attribute a macro builds as unread; it is a list for review, not the guard.
+  Its findings are the loosenings the compiler cannot see: in `[workspace.lints]` a lint of the
+  shape dropped or lowered, any `allow`, a deny-by-default lint or a group holding one below
+  `deny`, a group below `deny` at priority 0 or more; and the configuration below.
+- **Every crate is in the workspace, and builds as the shape builds.** The steps run with
+  `--workspace`, so `loosened` reports a package that the root's `members` and the path
+  dependencies of members do not reach, `exclude`, a `[workspace]` in any other `Cargo.toml`
+  (such a crate builds outside the project, with its own lints) and a path dependency outside
+  the project. `default-members` is fine: `--workspace` ignores it. A build script can set
+  `CLIPPY_ARGS` or `CLIPPY_CONF_DIR` for its crate, so it is part of the closed set by content:
+  a `build.rs` must equal the shape's copy (`shapes/rust-wasm/allowed/build.rs`, the kit's
+  `web/dist` embedder) apart from line endings, and a `package.build` naming another file is a
+  finding. A build script that mentions `rustc-env=CLIPPY` or `CLIPPY_ARGS` is a finding even
+  as a copy. An artifact in `harness.config.ts` lies under `target/`, so its budget, validation
+  and interface check read what the build wrote.
+- **The configuration is a closed set the shape owns.** Anything outside it is a finding, not a
+  pattern to recognise. The repo's own `.cargo/config.toml` (the project's, or one above it
+  inside the repo) may set only `source.*` and what the shape's copy sets, so flags, an argfile,
+  `[env]`, `[alias]`, another rustc or a wrapper and a runner are findings of `loosened`. A cargo
+  config outside the repo (`~/.cargo`, `CARGO_HOME`, a directory above the repo) is the
+  developer's machine, so beside `source.*` it may also set the key families below, as none of
+  them changes what a lint reports; every other key in it stays a finding:
+
+  | Keys | Why a lint cannot change |
+  | --- | --- |
+  | `net.*`, `http.*` | retries, proxies, TLS and timeouts of downloads; the crates are still pinned by `Cargo.lock` and checked by `cargo-deny` |
+  | `registries.*`, `registry.*`, `credential-provider` | where a named registry is and how cargo logs in to it; the sources a build may use are `deny.toml`'s |
+  | `term.*` | colours and progress output |
+  | `cargo-new.*` | what `cargo new` writes, never run by `check` |
+  | `install.*` | where `cargo install` puts binaries; the tools are pinned by version |
+  | `build.jobs` | parallelism; the same code is compiled with the same flags |
+  | `build.target-dir` | where the output lands; the artifact steps read the component from the target directory `cargo metadata` reports, so they follow it |
+  | `profile.*.debug`, `profile.*.incremental` | debug info and incremental reuse; no lint reads them |
+
+  In the environment, any of `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUSTC`, `RUSTDOC`, `RUSTC_WRAPPER`,
+  `RUSTC_WORKSPACE_WRAPPER`, `RUSTUP_TOOLCHAIN`, `CARGO_ENCODED_*`, `CARGO_BUILD_RUST*`,
+  `CARGO_BUILD_TARGET`, `CARGO_ALIAS_*`, `CARGO_PROFILE_*`, `CARGO_UNSTABLE_*`,
+  `CLIPPY_CONF_DIR`, `CLIPPY_ARGS` and `CARGO_TARGET_*_{RUSTFLAGS,RUNNER}` that is set is a
+  finding. One exception: the rustc wrapper `sccache`, by its bare name found on `PATH`, which
+  passes rustc's arguments through unchanged and only caches the result; it may be set as
+  `RUSTC_WRAPPER` or `RUSTC_WORKSPACE_WRAPPER`, or as `build.rustc-wrapper` or
+  `build.rustc-workspace-wrapper` in a config outside the repo. A path may name any script, so
+  it stays a finding.
+  `toolchain-config` reports a `.clippy.toml`, a `.rustfmt.toml`, a `rust-toolchain` without
+  extension and any nested `clippy.toml` or `rustfmt.toml`, which the tools would read instead of
+  or on top of the shape's copies.
 - **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
   bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
   pure library crate may still add `#![forbid(unsafe_code)]`.
@@ -240,7 +294,7 @@ locally (read-only on agents' and developers' machines).
 | `cargo-machete` over `cargo-udeps` | a text scan instead of a nightly build | in the shape |
 | `[profile.dev.package."*"] opt-level = 2` | dependencies optimised once, the app's own code at `opt-level` 0 and quick to rebuild; tests that lean on a dependency (parsing, hashing) run faster | in the shape. A shared read-only build cache must be built with the same profile, or every lookup misses |
 | `debug = "line-tables-only"` in `[profile.dev]` | less debug info to write and link | in the shape |
-| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on CI runners and remote dev VMs, set in the build image or environment (clang as the linker with `-C link-arg=-fuse-ld=mold`, through `RUSTFLAGS` or the image's own Cargo config), never in the repo's `.cargo/config.toml`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
+| [mold](https://github.com/rui314/mold) | the fastest maintained linker for native Linux builds | on CI runners and remote dev VMs, set in the build image's environment as the linker, never through flags or a Cargo config, which `loosened` refuses: `CARGO_TARGET_<TRIPLE>_LINKER` names a wrapper script that runs `clang -fuse-ld=mold "$@"`; needs clang and a pinned, mirrored mold. `x86_64-unknown-linux-gnu` already defaults to `rust-lld` since Rust 1.90, so mold matters most on aarch64 Linux, which still links with the system linker |
 | Linker on macOS | Apple's `ld` | the default, unchanged |
 | Linker for `wasm32-wasip2` | links through `wasm-component-ld` on LLVM's `wasm-ld` | nothing to choose; a native linker gains nothing there |
 | [sccache](https://github.com/mozilla/sccache) | a compile cache shared across machines | in CI and on build runners, which alone write it; agents' and developers' machines read it only (sccache's read-only mode for a shared bucket); off for local incremental dev builds. It caches dependencies, not the project's own `cdylib` or incremental crates |
@@ -291,9 +345,10 @@ To settle in step 22's spike, before anything is wired:
   `--features`;
 - that `Cargo.lock` keeps the crates.io source id under source replacement to a sparse mirror,
   so the `[sources]` section passes;
-- that `cargo deny` takes `--locked`, `--frozen` and `--offline` before `check`;
 - `insta`'s and `proptest`'s feature names at the pinned versions, and that `insta` reads `CI`;
-- the lints and configs on Rust 1.100.1 (checked on 1.96 only);
+- the lints and configs on Rust 1.100.1 beyond the shape's one-file project, which passes every
+  gate there (settled for that project in step 22: `cargo deny` 0.22.3 also takes `--locked`,
+  `--frozen` and `--offline` before `check`);
 - that Claude Code sets `CLAUDECODE=1` in every shell an agent runs `check` from;
 - that aarch64 Linux still links with the system linker on Rust 1.100.1, and the gain of mold
   and of `opt-level = 2` for dependencies on the template (no figure is measured);

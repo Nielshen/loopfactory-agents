@@ -88,6 +88,16 @@ describe('parts', () => {
     expect(parseCheckArgs(['--shard', '1/1'])?.shard).toBe('1/1');
     expect(parseCheckArgs(['--no-cache'])?.noCache).toBe(true);
     expect(parseCheckArgs(['--ci-plan'])?.ciPlan).toBe(true);
+    expect(parseCheckArgs(['--ci', '--offline'])).toMatchObject({
+      ci: true,
+      offline: true,
+    });
+    expect(parseCheckArgs(['--only', 'artifact,static'])?.only).toEqual([
+      'lint',
+      'format',
+      'types',
+      'artifact',
+    ]);
     expect(
       parseCheckArgs(['--changed', '--only', 'tests', '--shard', '1/2']),
     ).toMatchObject({ changed: true, shard: '1/2' });
@@ -109,6 +119,8 @@ describe('parts', () => {
     expect(parseCheckArgs(['--ci-plan', '--fix'])).toBeUndefined();
     expect(parseCheckArgs(['--staged-secrets', '--no-cache'])).toBeUndefined();
     expect(parseCheckArgs(['--baseline', '--only', 'rules'])).toBeUndefined();
+    expect(parseCheckArgs(['--staged-secrets', '--ci'])).toBeUndefined();
+    expect(parseCheckArgs(['--ci-plan', '--offline'])).toBeUndefined();
   });
 
   test('one slice per CI test job', () => {

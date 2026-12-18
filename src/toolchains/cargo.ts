@@ -4,15 +4,31 @@
  * cargo-llvm-cov and cargo-mutants, for the shape `rust-wasm`. Every cargo
  * call is `--locked`, and `--frozen` offline. Lints are warnings in
  * `Cargo.toml`; at the `error` level clippy and rustdoc run with
- * `-D warnings` (in clippy's arguments and in `RUSTDOCFLAGS`, both part of
- * `stepKey`), at `warn` they report and pass. rustc's and Clippy's
- * deny-by-default lints (Clippy's `correctness` group) fail in both, and
- * `Cargo.toml` denies `#[allow]` in both, so they cannot be silenced
- * without an `#[expect]` and its reason.
+ * `-D warnings`, at `warn` they report and pass. At both levels clippy runs
+ * with `-F` for `FORBIDDEN_LINTS` (rustc's and Clippy's deny-by-default
+ * lints and the lints the shape denies), so rustc refuses any `allow`,
+ * `warn` or `expect` of them (E0453), however it is spelled or built; the
+ * `loosened` rule only lists the remaining loosenings with their reasons.
+ * Clippy gets these flags as `CARGO_ENCODED_RUSTFLAGS`, not after `--`:
+ * those arguments travel in `CLIPPY_ARGS`, which a build script can
+ * replace (`cargo::rustc-env=CLIPPY_ARGS=`); the flags are part of
+ * `stepKey`, as are rustdoc's `RUSTDOCFLAGS`. With `--target`, cargo does
+ * not give these flags to host units (build scripts, proc macros), so the
+ * wasm step does not forbid there; the host step, which always runs with
+ * it, does, and build scripts are a closed set (`cargo-workspace.ts`).
+ * Every step that builds takes `--workspace`, so no member is left out.
  *
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it.
  */
+import { join } from 'node:path';
+import { exec, isRecord } from '../check/shared.ts';
+import { FORBIDDEN_LINTS } from './cargo-lints.ts';
+import {
+  ancestors,
+  cargoConfigFiles,
+  cargoLoosenings,
+} from './cargo-loosened.ts';
 import type {
   ArtifactBudget,
   PinnedTool,
@@ -26,6 +42,17 @@ export const RUST_CHANNEL = '1.100.1';
 /** The component target. */
 export const WASM_TARGET = 'wasm32-wasip2';
 const TARGET_LANE = 'cargo-target';
+/** Cargo's target directory when nothing moves it. */
+const DEFAULT_TARGET = 'target';
+/** What separates the flags of `CARGO_ENCODED_RUSTFLAGS`. */
+const UNIT_SEPARATOR = '\u001F';
+/** The files clippy and rustfmt also look for in every directory above the project. */
+const TOOL_CONFIGS = [
+  'clippy.toml',
+  '.clippy.toml',
+  'rustfmt.toml',
+  '.rustfmt.toml',
+];
 
 export const cargo: Toolchain = {
   id: 'cargo',
@@ -35,8 +62,11 @@ export const cargo: Toolchain = {
     '**/Cargo.toml',
     'Cargo.lock',
     'rust-toolchain.toml',
-    'rustfmt.toml',
-    'clippy.toml',
+    'rust-toolchain',
+    '**/rustfmt.toml',
+    '**/.rustfmt.toml',
+    '**/clippy.toml',
+    '**/.clippy.toml',
     'deny.toml',
     '.cargo/**',
     '.config/nextest.toml',
@@ -49,6 +79,49 @@ export const cargo: Toolchain = {
     'deny.toml',
     '.config/nextest.toml',
   ],
+  narrowable: {
+    'deny.toml': ['licenses.allow', 'sources.allow-registry'],
+    'clippy.toml': ['doc-valid-idents'],
+  },
+  strays: [
+    '**/.clippy.toml',
+    '**/clippy.toml',
+    '**/.rustfmt.toml',
+    '**/rustfmt.toml',
+    'rust-toolchain',
+  ],
+  loosenings: cargoLoosenings,
+  keyInputs: {
+    env: (name) => /^(?:CARGO|RUST|CLIPPY)/u.test(name),
+    commands: [
+      ['rustc', '-Vv'],
+      ['cargo', '-V'],
+      ['cargo', 'clippy', '-V'],
+      ['rustfmt', '--version'],
+      ['rustdoc', '--version'],
+    ],
+    files: (dir, env) => [
+      ...cargoConfigFiles(dir, env, true),
+      ...ancestors(dir).flatMap((at) =>
+        TOOL_CONFIGS.map((name) => join(at, name)),
+      ),
+    ],
+  },
+  buildDir: async (dir, env) => {
+    const metadata = await exec(
+      ['cargo', 'metadata', '--format-version', '1', '--no-deps'],
+      { cwd: dir, env, timeoutMs: 60_000 },
+    );
+    if (metadata.code !== 0) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(metadata.stdout);
+      return isRecord(parsed) && typeof parsed.target_directory === 'string'
+        ? parsed.target_directory
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  },
   tools: [
     tool('cargo-nextest', '0.9.154', ['cargo', 'nextest', '--version']),
     tool('cargo-deny', '0.22.3', ['cargo', 'deny', '--version']),
@@ -57,6 +130,7 @@ export const cargo: Toolchain = {
     tool('cargo-llvm-cov', '0.9.4', ['cargo', 'llvm-cov', '--version']),
     tool('cargo-mutants', '27.1.0', ['cargo', 'mutants', '--version']),
   ],
+  artifactRoot: DEFAULT_TARGET,
   steps: cargoSteps,
   fixes: () => [
     {
@@ -73,7 +147,12 @@ export const cargo: Toolchain = {
 export function cargoSteps(project: ProjectContext): Step[] {
   const lock = project.offline ? '--frozen' : '--locked';
   const strict = project.lint === 'error';
-  const denyWarnings = strict ? ['--', '-D', 'warnings'] : [];
+  const lintFlags = {
+    CARGO_ENCODED_RUSTFLAGS: [
+      ...FORBIDDEN_LINTS.flatMap((lint) => ['-F', lint]),
+      ...(strict ? ['-D', 'warnings'] : []),
+    ].join(UNIT_SEPARATOR),
+  };
   return [
     {
       name: 'rustfmt',
@@ -85,7 +164,8 @@ export function cargoSteps(project: ProjectContext): Step[] {
     {
       name: 'clippy',
       gates: ['lint', 'build'],
-      command: ['cargo', 'clippy', lock, '--all-targets', ...denyWarnings],
+      command: ['cargo', 'clippy', lock, '--workspace', '--all-targets'],
+      env: lintFlags,
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
@@ -98,10 +178,11 @@ export function cargoSteps(project: ProjectContext): Step[] {
         'cargo',
         'clippy',
         lock,
+        '--workspace',
         '--target',
         WASM_TARGET,
-        ...denyWarnings,
       ],
+      env: lintFlags,
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
@@ -111,7 +192,7 @@ export function cargoSteps(project: ProjectContext): Step[] {
     {
       name: 'rustdoc',
       gates: ['docs'],
-      command: ['cargo', 'doc', lock, '--no-deps'],
+      command: ['cargo', 'doc', lock, '--workspace', '--no-deps'],
       ...(strict ? { env: { RUSTDOCFLAGS: '-D warnings' } } : {}),
       lane: TARGET_LANE,
       cacheable: true,
@@ -138,7 +219,9 @@ export function cargoSteps(project: ProjectContext): Step[] {
       cacheable: false,
       when: 'check',
     },
-    ...project.artifacts.flatMap((artifact) => artifactSteps(artifact, lock)),
+    ...project.artifacts.flatMap((artifact) =>
+      artifactSteps(artifact, builtPath(artifact.path, project.buildDir), lock),
+    ),
     ...ciSteps(project, lock),
   ];
 }
@@ -155,6 +238,7 @@ function testSteps(project: ProjectContext, lock: string): Step[] {
         'nextest',
         'run',
         lock,
+        '--workspace',
         '--profile',
         project.ci ? 'ci' : 'default',
       ],
@@ -166,7 +250,7 @@ function testSteps(project: ProjectContext, lock: string): Step[] {
     {
       name: 'doctest',
       gates: ['test'],
-      command: ['cargo', 'test', lock, '--doc'],
+      command: ['cargo', 'test', lock, '--workspace', '--doc'],
       env,
       lane: TARGET_LANE,
       cacheable: true,
@@ -175,8 +259,24 @@ function testSteps(project: ProjectContext, lock: string): Step[] {
   ];
 }
 
+/**
+ * Where cargo writes an artifact configured under `target/`: in the target
+ * directory `cargo metadata` reports, which `CARGO_TARGET_DIR` or
+ * `build.target-dir` may have moved.
+ */
+function builtPath(path: string, buildDir: string | undefined): string {
+  const prefix = `${DEFAULT_TARGET}/`;
+  return buildDir === undefined || !path.startsWith(prefix)
+    ? path
+    : join(buildDir, path.slice(prefix.length));
+}
+
 /** The release component: build within its budget, validate, compare its interface. */
-function artifactSteps(artifact: ArtifactBudget, lock: string): Step[] {
+function artifactSteps(
+  artifact: ArtifactBudget,
+  built: string,
+  lock: string,
+): Step[] {
   const snapshot = artifact.interfaceSnapshot;
   return [
     {
@@ -186,12 +286,12 @@ function artifactSteps(artifact: ArtifactBudget, lock: string): Step[] {
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
-      sizeBudget: { path: artifact.path, maxBytes: artifact.maxBytes },
+      sizeBudget: { path: built, maxBytes: artifact.maxBytes },
     },
     {
       name: `validate:${artifact.path}`,
       gates: ['artifact'],
-      command: ['wasm-tools', 'validate', artifact.path],
+      command: ['wasm-tools', 'validate', built],
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
@@ -202,7 +302,7 @@ function artifactSteps(artifact: ArtifactBudget, lock: string): Step[] {
           {
             name: `wit:${artifact.path}`,
             gates: ['artifact'] as const,
-            command: ['wasm-tools', 'component', 'wit', artifact.path],
+            command: ['wasm-tools', 'component', 'wit', built],
             lane: TARGET_LANE,
             cacheable: true,
             when: 'check' as const,
@@ -217,7 +317,7 @@ function ciSteps(project: ProjectContext, lock: string): Step[] {
   const coverage: Step = {
     name: 'llvm-cov',
     gates: ['coverage'],
-    command: ['cargo', 'llvm-cov', 'nextest', lock],
+    command: ['cargo', 'llvm-cov', 'nextest', lock, '--workspace'],
     lane: TARGET_LANE,
     cacheable: true,
     when: 'ci',

@@ -3,7 +3,10 @@
 # parallel jobs: `rules`, `static` (lint, format, types) and one `tests` job per shard that
 # `check.testShards` in the caller's `harness.config.ts` asks for (`check --ci-plan`). The job
 # `check` waits for all of them and is the one result: its name stays `check / check`, the
-# required check. A product's stub pins this file to the harness tag's commit SHA:
+# required check. The plan job also reads every commit of a pull request once, with the full
+# history, and tells the other jobs whether an agent wrote it (`LOOPFACTORY_AGENT_PR`), so
+# their toolchain steps lint at `error` in a `warn` repo (src/toolchains/runner.ts).
+# A product's stub pins this file to the harness tag's commit SHA:
 #   uses: Nielshen/loopfactory-agents/.github/workflows/check.yml@<sha>
 # Read-only token, every action pinned to a commit SHA. The install reads the
 # harness package from GitHub Packages with the caller's own GITHUB_TOKEN
@@ -49,10 +52,14 @@ jobs:
       packages: read
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
+      agent: ${{ steps.plan.outputs.agent }}
     steps:
+      # Full history on a pull request or merge group: whether an agent wrote it reads every one
+      # of its commits. A push needs one commit (`push && 1 || 0`: a `cond && 0 || 1` is always 1).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && 1 || 0 }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: ${{ inputs.bun-version-file }}
@@ -63,10 +70,13 @@ jobs:
         run: |
           plan="$(bun run --silent check --ci-plan)"
           shards="$(jq -ce .shards <<<"$plan")"
+          agent="$(jq -r .agent <<<"$plan")"
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "agent=$agent" >> "$GITHUB_OUTPUT"
 
   rules:
     name: rules
+    needs: plan
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -99,9 +109,11 @@ jobs:
       - run: bun run check --only rules
         env:
           LOOPFACTORY_PRIVATE_NAMES: ${{ secrets.private-names }}
+          LOOPFACTORY_AGENT_PR: ${{ needs.plan.outputs.agent }}
 
   static:
     name: static
+    needs: plan
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -124,6 +136,8 @@ jobs:
           key: check-static-${{ github.sha }}
           restore-keys: check-static-
       - run: bun run check --only static
+        env:
+          LOOPFACTORY_AGENT_PR: ${{ needs.plan.outputs.agent }}
       - if: success() && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -145,6 +159,7 @@ jobs:
     env:
       SHARD: ${{ matrix.shard }}
       EVENT: ${{ github.event_name }}
+      LOOPFACTORY_AGENT_PR: ${{ needs.plan.outputs.agent }}
     steps:
       # Depth 2: `--skip-unaffected` compares the merge commit with its first parent.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

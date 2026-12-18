@@ -41,6 +41,8 @@ import {
 } from './check/shared.ts';
 import type { ProjectConfig } from './harness-config.ts';
 import { MODULE_FILE, buildImportGraph } from './import-graph.ts';
+import { toolchainsAt } from './toolchains/index.ts';
+import type { Toolchain } from './toolchains/toolchain.ts';
 
 export const TEST_FILE = /(?:^|[./_])(?:test|spec)\.[cm]?[jt]sx?$/;
 export const ROOT_CONFIG =
@@ -286,6 +288,57 @@ function typeTools(
       skip: '',
     })),
   ];
+}
+
+/**
+ * Every path the branch changed (existing, deleted and other), against
+ * `--base <ref>` or the default base; undefined when git cannot compare,
+ * which `runChangedTools` reports.
+ */
+export async function changedPaths(
+  root: string,
+  base: string | undefined,
+  env: Record<string, string | undefined>,
+): Promise<string[] | undefined> {
+  const commit =
+    base === undefined
+      ? await baseCommit(root, env)
+      : await mergeBase(root, base, env);
+  if (commit === undefined) return undefined;
+  try {
+    const change = await changedFiles(root, commit, env);
+    return [...change.files, ...change.deleted, ...(change.other ?? [])];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The projects whose toolchain steps a change runs: those with a changed
+ * file under them that matches one of their toolchains' `affects` globs, or
+ * all of them when `harness.config.ts` changed (an artifact's budget or
+ * snapshot). A project runs whole, as an incremental build makes that cheap.
+ */
+export function toolchainProjects(
+  root: string,
+  projects: readonly ProjectConfig[],
+  changed: readonly string[],
+  toolchainsOf: (dir: string) => readonly Toolchain[] = toolchainsAt,
+): ProjectConfig[] {
+  const config = changed.includes('harness.config.ts');
+  return projects.filter((project) => {
+    if (config) return toolchainsOf(join(root, project.path)).length > 0;
+    const prefix = project.path === '.' ? '' : `${project.path}/`;
+    const inside = changed
+      .filter((file) => file.startsWith(prefix))
+      .map((file) => file.slice(prefix.length));
+    return toolchainsOf(join(root, project.path)).some((toolchain) =>
+      toolchain.affects.some((pattern) => {
+        const glob = new Bun.Glob(pattern);
+        return inside.some((file) => glob.match(file));
+      }),
+    );
+  });
 }
 
 /**
