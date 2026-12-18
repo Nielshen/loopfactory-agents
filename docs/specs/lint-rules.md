@@ -212,7 +212,8 @@ compiler rules, zero warnings, no cache.
 `lintConfig()` gives, plus the rules below. It takes the options of `lintConfig()`, and two more:
 `files`, the files that get the React and `jsx-a11y` rules (default every `.ts` and `.tsx` file,
 since hooks live in `.ts` files too), and `castFree`, the zone without type assertions. A
-`loosen()` without files reaches the rules the preset sets per file group too.
+`loosen()` without files reaches the rules the preset sets per file group too, except where the
+preset switches a rule off (test files keep their exemption from `max-lines-per-function`).
 
 - **React**, on top of the `react` preset (2.11): `react/exhaustive-deps`, `react/jsx-key`,
   `react/no-array-index-key`, `react/button-has-type`, `react/jsx-no-useless-fragment`,
@@ -228,9 +229,11 @@ since hooks live in `.ts` files too), and `castFree`, the zone without type asse
   `insertAdjacentHTML`, `document.write` and `document.writeln`.
 - **No `in` on data**: `loopfactory/restricted-syntax` with `NO_IN_OPERATOR`, in test files too.
   `'constructor' in value` is true for every object, and a parsed JSON object can carry an own
-  `__proto__`, so a key check with `in` lets both through. Use `Object.hasOwn(value, key)`, a
-  `Set`, a `Map` or a guard helper that refuses `__proto__`, `constructor` and `prototype`. A
-  private brand check (`#field in value`) stays allowed. Base 2.2 and 2.6 add
+  `__proto__`, so a key check with `in` lets both through. Look a key up with
+  `Object.hasOwn(value, key)`, a `Set`, a `Map` or a guard helper that refuses `__proto__`,
+  `constructor` and `prototype`. `Object.hasOwn` does not narrow a type, so a union is narrowed by
+  a discriminant field (`value.kind === 'file'`) or a type guard helper instead of
+  `'kind' in value`. A private brand check (`#field in value`) stays allowed. Base 2.2 and 2.6 add
   `typescript/no-for-in-array` and `guard-for-in` everywhere.
 - **Type-aware**: `typescript/strict-boolean-expressions` with `allowString`, `allowNumber` and
   `allowNullableObject` all false, so `if (count)` and `if (user)` must say what they test;
@@ -246,14 +249,19 @@ since hooks live in `.ts` files too), and `castFree`, the zone without type asse
 
 `BOUNDARY_RULES` names the rules a `warn` lowering must leave at `error`: `no-restricted-imports`,
 `loopfactory/layer-imports`, `loopfactory/restricted-syntax`, `no-restricted-properties`,
-`no-implied-eval`, `unicorn/no-document-cookie`, `react/no-danger`, `react/jsx-no-script-url`.
+`typescript/consistent-type-assertions` (the cast-free zone), `no-implied-eval`, `unicorn/no-document-cookie`, `react/no-danger`, `react/jsx-no-script-url`.
 
 **Compiler flags.** `tsconfig.base.json` adds `noFallthroughCasesInSwitch`,
 `allowUnreachableCode: false`, `allowUnusedLabels: false` and `erasableSyntaxOnly` (no enum,
-namespace or parameter property compiles, which backs 3.6). `tsconfig.web.json` extends the base
+namespace or parameter property compiles, which backs 3.6). No lint rule banned parameter
+properties before, so a product that uses them fails `tsc` at the harness bump that brings this
+flag: it turns them into plain fields, or sets `erasableSyntaxOnly: false` with a reason. `tsconfig.web.json` extends the base
 and adds `lib` (ES and DOM), `jsx: react-jsx`, `types: []` (no Node or Bun globals in browser
 code; a project adds the ones it needs), `paths` from the source root (`${configDir}/src/*`, for
-the `absolute` import style) and `noPropertyAccessFromIndexSignature`. That flag stays out of the
+the `absolute` import style) and `noPropertyAccessFromIndexSignature`. The `*` mapping tries the
+source root before `node_modules`, so a file or folder under `src/` named like a package
+(`src/react.ts`, `src/zod/`) shadows that package for `tsc`; name local modules so they cannot
+collide. That flag stays out of the
 base: it reported 852 errors in 127 files of the harness alone, where a record read through
 `isRecord` is the common shape. `typescript/dot-notation` respects it.
 

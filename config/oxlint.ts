@@ -211,20 +211,28 @@ function optionalRules(options: BaseOptions): DummyRuleMap {
  * A loosening without files of a rule that a preset override sets, repeated
  * on that override's files: the override would set the rule again. It names
  * the override's plugins, since Oxlint ignores a plugin rule in an override
- * that does not name the plugin.
+ * that does not name the plugin. An override that switches the rule off
+ * (the test-file exemption of `max-lines-per-function`) keeps it off.
  */
 function reloosened(
   override: OxlintOverride,
   loosened: readonly Loosening[],
 ): OxlintOverride[] {
-  const set = override.rules ?? {};
+  const set: Record<string, DummyRule | undefined> = override.rules ?? {};
   const rules: Record<string, DummyRule> = {};
   for (const { rule, setting, files } of loosened)
-    if (files === undefined && Object.hasOwn(set, rule)) rules[rule] = setting;
+    if (files === undefined && sets(set[rule])) rules[rule] = setting;
   if (Object.keys(rules).length === 0) return [];
   const plugins =
     override.plugins === undefined ? {} : { plugins: override.plugins };
   return [{ files: override.files, ...plugins, rules }];
+}
+
+/** Whether an override's setting switches a rule on: present and not `off`. */
+function sets(setting: DummyRule | undefined): boolean {
+  if (setting === undefined) return false;
+  const level = Array.isArray(setting) ? setting[0] : setting;
+  return level !== 'off' && level !== 0;
 }
 
 /**
@@ -313,7 +321,7 @@ export function react(
 export const NO_IN_OPERATOR: SyntaxRestriction = {
   selector: 'BinaryExpression[operator="in"][left.type!="PrivateIdentifier"]',
   message:
-    'No `in` on data: it also finds inherited keys such as constructor and __proto__. Use Object.hasOwn(value, key), a Set, a Map or a guard helper.',
+    'No `in` on data: it also finds inherited keys such as constructor and __proto__. Look a key up with Object.hasOwn(value, key), a Set or a Map; narrow a union by a discriminant field or a type guard helper.',
 };
 
 /**
@@ -326,6 +334,7 @@ export const BOUNDARY_RULES: readonly string[] = [
   'loopfactory/layer-imports',
   'loopfactory/restricted-syntax',
   'no-restricted-properties',
+  'typescript/consistent-type-assertions',
   'no-implied-eval',
   'unicorn/no-document-cookie',
   'react/no-danger',

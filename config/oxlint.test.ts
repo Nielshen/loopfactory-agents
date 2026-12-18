@@ -557,16 +557,28 @@ describe('the web preset', () => {
     );
   }, 60_000);
 
-  test('a loosening without files reaches a rule that a web override sets', async () => {
+  test('a loosening without files reaches a rule that a web override sets, and keeps an exemption', async () => {
     const config = `import { loosen, web } from 'EXPORT';
 
-export default web({ loosened: [loosen('react/button-has-type', 'off', { reason: 'a test' })] });
+export default web({
+  loosened: [
+    loosen('react/button-has-type', 'off', { reason: 'a test' }),
+    loosen('max-lines-per-function', ['error', { max: 40 }], { reason: 'a test' }),
+  ],
+});
 `;
     expect(
-      await lintWeb(config, ['src/ui/button.tsx', 'src/ui/fragment.tsx']),
+      await lintWeb(config, [
+        'src/ui/button.tsx',
+        'src/ui/fragment.tsx',
+        'src/long.ts',
+        'src/long.test.ts',
+      ]),
     ).toEqual({
       'src/ui/button.tsx': [],
       'src/ui/fragment.tsx': ['react(jsx-no-useless-fragment)'],
+      'src/long.ts': ['eslint(max-lines-per-function)'],
+      'src/long.test.ts': [],
     });
   }, 60_000);
 
