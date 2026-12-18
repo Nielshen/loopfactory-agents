@@ -6,6 +6,7 @@ import { checkPrBody } from './check/pr-body.ts';
 import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
 import {
   DEFAULT_CHECK,
+  DEFAULT_PUBLIC_FIXTURES,
   parseHarnessConfig,
   readHarnessConfig,
 } from './harness-config.ts';
@@ -72,6 +73,7 @@ describe('harness config', () => {
       sweepDisposable: [],
       trustedAccounts: [],
       allowInternalRanges: false,
+      publicFixtures: [],
       check: DEFAULT_CHECK,
       copies: [],
     });
@@ -152,6 +154,31 @@ describe('harness config', () => {
       [{ source: 'a', copy: 'b', regions: 'yes' }],
     ])
       expect(() => parseHarnessConfig({ copies })).toThrow('copies');
+  });
+
+  test('public fixtures: defaults on a public boundary, globs to opt in, an error elsewhere', () => {
+    const product = (dataBoundary: string): Record<string, unknown> => ({
+      product: { summary: 'x', domain: 'x', dataBoundary, owner: 'octo' },
+    });
+    expect(parseHarnessConfig(product('public')).publicFixtures).toEqual(
+      DEFAULT_PUBLIC_FIXTURES,
+    );
+    expect(parseHarnessConfig(product('internal')).publicFixtures).toEqual([]);
+    expect(parseHarnessConfig({}).publicFixtures).toEqual([]);
+    expect(
+      parseHarnessConfig({ ...product('public'), publicFixtures: [] })
+        .publicFixtures,
+    ).toEqual([]);
+    expect(
+      parseHarnessConfig({ publicFixtures: ['test/data/**'] }).publicFixtures,
+    ).toEqual(['test/data/**']);
+    expect(() =>
+      parseHarnessConfig({ ...product('internal'), publicFixtures: ['x/**'] }),
+    ).toThrow('publicFixtures must be left out on the internal data boundary');
+    for (const publicFixtures of ['x/**', [1], ['']])
+      expect(() => parseHarnessConfig({ publicFixtures })).toThrow(
+        'publicFixtures must be a list of globs',
+      );
   });
 
   test('a key of the wrong shape is an error', () => {

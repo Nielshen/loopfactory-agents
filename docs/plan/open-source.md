@@ -25,6 +25,15 @@ title: "Open source"
   pass, on by default for `dataBoundary: 'internal'`; a public IP never passes. An entry
   without a reason, with a broader pattern or that allows nothing is red; the file itself is
   scanned like any other. It never allows a private name, and gitleaks has no such list.
+  In a repo whose data boundary is public, the files of `publicFixtures` (by default the
+  directories `fixtures`, `testdata`, `__fixtures__`, `__snapshots__`, `__mocks__`, `cassettes`,
+  `recordings` and `__recordings__`, and `*.har` files) are held to an allow-list: host names
+  only under `example.com`, `example.org`, `example.net`, `.example`, `.test`, `.invalid` or
+  `localhost`, IPv4 only from the documentation ranges and loopback, IPv6 only from
+  `2001:db8::/32` and `::1`. How the scan tells a host from a file name or a version is written in
+  `src/check/public-fixtures.ts`; an exception is an entry of the same allowlist, with a reason of
+  three words or more. The scan catches a real host written down carelessly; deliberate
+  obfuscation is the reviewer's job.
 - **Scrub rule.** A skill, tool or rule extracted from a private repo keeps the technique and
   loses the source: names, paths, numbers and data become generic examples. The history starts
   fresh; nothing is imported with its commits. The reviewer checks this on every extraction PR.

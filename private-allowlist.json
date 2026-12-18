@@ -1,0 +1,12 @@
+[
+  {
+    "path": "src/release/fixtures/*.json",
+    "pattern": "api\\.github\\.com",
+    "reason": "recorded responses of the public GitHub API, kept as GitHub sent them"
+  },
+  {
+    "path": "src/fixtures/*-refusal.txt",
+    "pattern": "docs\\.github\\.com",
+    "reason": "GitHub's recorded refusal text links its public documentation"
+  }
+]

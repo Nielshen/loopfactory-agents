@@ -12,12 +12,21 @@
  * product whose `dataBoundary` is `internal`) they pass. A public IP never
  * does. A four-part version (`v1.2.3.4`, `1.2.3.4-beta`) is no IP.
  *
+ * In a repo whose data boundary is public, the files of `publicFixtures`
+ * are held to an allow-list of documentation hosts and addresses
+ * (`public-fixtures.ts`): there every IPv4 outside the documentation ranges
+ * and loopback is red whatever the switch says, an e-mail domain must be
+ * reserved too, and host names and IPv6 addresses are scanned as well. A
+ * fixture line is read unescaped (`\/`, `%XX`), and a four-part version
+ * after a package name (`pkg==1.2.3.x`) or as a `version` value is no IP.
+ *
  * `private-allowlist.json` allows a legitimate match: a list of
  * `{ path, pattern, reason }`, where `path` is a repo file or a glob over
  * repo files (one entry for a generated tree, never wildcards alone) and `pattern` the
  * found text as a masked literal, every `.` and `/` escaped and no wildcard
  * (a public support address, a documented IP). It never allows a listed
- * private name, and secrets stay with gitleaks. An entry without a reason,
+ * private name, and secrets stay with gitleaks. An entry without a reason
+ * of three words or more,
  * with a pattern that is no masked literal or that allows nothing is red, so
  * the list stays minimal. The allowlist is scanned like any other file: the
  * masking keeps a pattern from matching itself, a `reason` gets no pass.
@@ -25,6 +34,15 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {
+  fixtureKind,
+  fixtureMatches,
+  isReservedHost,
+  isReservedIpv4,
+  isVersionContext,
+  normaliseFixtureLine,
+} from './public-fixtures.ts';
+import type { FixtureKind } from './public-fixtures.ts';
 import { isRecord, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
@@ -61,7 +79,10 @@ const ALLOWED_IP =
 /** RFC 1918, link-local and CGNAT: an address plan, no one's private data. */
 const INTERNAL_IP =
   /^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168|169\.254|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d+\.\d+$/;
+/** The text before the user part of a URL: `scheme://` and maybe `user:`. */
+const URL_USER = /:\/\/[^\s/?#@]*$/;
 const MAX_BYTES = 2_000_000;
+const MIN_REASON_WORDS = 3;
 /** An allowlist path of wildcards, slashes and dots only: it would allow a pattern repo-wide. */
 const EVERY_FILE = /^[*/.]+$/;
 /** Plain characters and backslash escapes of punctuation; `.` and `/` only escaped. */
@@ -72,22 +93,34 @@ export async function checkPrivate(
   options: PrivateOptions,
 ): Promise<RuleResult> {
   const names = options.names ?? [];
-  const ranges = { allowInternalRanges: options.allowInternalRanges === true };
+  const allowInternalRanges = options.allowInternalRanges === true;
+  const fixtureGlobs = (options.publicFixtures ?? []).map(
+    (glob) => new Bun.Glob(glob),
+  );
   const files = await repoFiles(root);
   const allowlist = await readAllowlist(root);
   const used = new Set<AllowEntry>();
   const scanned = await Promise.all(
     files.map(async (file) => {
-      const inPath = lineMatches(file, names, ranges).map((found) => ({
+      const inPath = lineMatches(file, names, {
+        allowInternalRanges,
+      }).map((found) => ({
         ...found,
         file,
         message: `in the file path: ${found.message}`,
       }));
       const bytes = await readFile(join(root, file));
       if (bytes.length > MAX_BYTES || bytes.includes(0)) return inPath;
+      const fixture = fixtureGlobs.some((glob) => glob.match(file))
+        ? fixtureKind(file)
+        : undefined;
+      const mode: ScanMode =
+        fixture === undefined
+          ? { allowInternalRanges }
+          : { allowInternalRanges, fixture };
       return [
         ...inPath,
-        ...fileMatches(file, bytes.toString('utf8'), names, ranges),
+        ...fileMatches(file, bytes.toString('utf8'), names, mode),
       ];
     }),
   );
@@ -126,9 +159,9 @@ export function privateFindings(
   file: string,
   text: string,
   names: readonly string[],
-  ranges: IpRanges = { allowInternalRanges: false },
+  mode: ScanMode = { allowInternalRanges: false },
 ): Finding[] {
-  return fileMatches(file, text, names, ranges).map(({ line, message }) => ({
+  return fileMatches(file, text, names, mode).map(({ line, message }) => ({
     file,
     ...(line === undefined ? {} : { line }),
     message,
@@ -139,11 +172,11 @@ function fileMatches(
   file: string,
   text: string,
   names: readonly string[],
-  ranges: IpRanges,
+  mode: ScanMode,
 ): Match[] {
   const found: Match[] = [];
   for (const [index, line] of text.split('\n').entries())
-    for (const match of lineMatches(line, names, ranges))
+    for (const match of lineMatches(line, names, mode))
       found.push({ ...match, file, line: index + 1 });
   return found;
 }
@@ -159,7 +192,7 @@ function allows(entry: AllowEntry, found: Match): boolean {
 function lineMatches(
   line: string,
   names: readonly string[],
-  ranges: IpRanges,
+  mode: ScanMode,
 ): Omit<Match, 'file'>[] {
   const found: Omit<Match, 'file'>[] = [];
   for (const match of line.matchAll(HOME_PATTERN)) {
@@ -172,24 +205,54 @@ function lineMatches(
   for (const match of line.matchAll(ROOT_HOME_PATTERN)) {
     found.push({ message: `home-directory path: ${match[0]}`, text: match[0] });
   }
-  for (const match of line.matchAll(MAIL_PATTERN)) {
-    if (match[1] !== 'git' && !EXAMPLE_DOMAIN.test(match[2] ?? ''))
-      found.push({ message: `e-mail address: ${match[0]}`, text: match[0] });
-  }
-  for (const match of line.matchAll(IP_PATTERN)) {
-    const octets = match.slice(1, 5).map(Number);
-    if (
-      octets.every((octet) => octet <= 255) &&
-      !ALLOWED_IP.test(match[0]) &&
-      !(ranges.allowInternalRanges && INTERNAL_IP.test(match[0]))
-    )
-      found.push({ message: `IP address: ${match[0]}`, text: match[0] });
-  }
+  const text = mode.fixture === undefined ? line : normaliseFixtureLine(line);
+  found.push(...mailMatches(text, mode), ...ipMatches(text, mode));
+  if (mode.fixture !== undefined)
+    found.push(...fixtureMatches(text, mode.fixture));
   for (const [index, name] of names.entries()) {
     if (namePattern(name).test(line))
       found.push({
         message: `private name #${index + 1} from the private names list`,
       });
+  }
+  return found;
+}
+
+/**
+ * E-mail addresses. In a public fixture the domain must be a reserved one,
+ * `git@` included, and the user part of a URL is left to its host check.
+ */
+function mailMatches(line: string, mode: ScanMode): Omit<Match, 'file'>[] {
+  const found: Omit<Match, 'file'>[] = [];
+  for (const match of line.matchAll(MAIL_PATTERN)) {
+    const domain = match[2] ?? '';
+    const allowed =
+      mode.fixture === undefined
+        ? match[1] === 'git' || EXAMPLE_DOMAIN.test(domain)
+        : isReservedHost(domain) || URL_USER.test(line.slice(0, match.index));
+    if (!allowed)
+      found.push({ message: `e-mail address: ${match[0]}`, text: match[0] });
+  }
+  return found;
+}
+
+/** IPv4 addresses; in a public fixture only the documentation ranges and loopback pass. */
+function ipMatches(line: string, mode: ScanMode): Omit<Match, 'file'>[] {
+  const found: Omit<Match, 'file'>[] = [];
+  for (const match of line.matchAll(IP_PATTERN)) {
+    const ip = match[0];
+    const octets = match.slice(1, 5).map(Number);
+    if (
+      octets.some((octet) => octet > 255) ||
+      (mode.fixture !== undefined && isVersionContext(line, match.index))
+    )
+      continue;
+    const allowed =
+      mode.fixture === undefined
+        ? ALLOWED_IP.test(ip) ||
+          (mode.allowInternalRanges && INTERNAL_IP.test(ip))
+        : isReservedIpv4(ip);
+    if (!allowed) found.push({ message: `IP address: ${ip}`, text: ip });
   }
   return found;
 }
@@ -234,6 +297,13 @@ async function readAllowlist(root: string): Promise<Allowlist> {
       findings.push({
         file: PRIVATE_ALLOWLIST,
         message: `entry ${index} needs a path, a pattern and a reason`,
+      });
+      continue;
+    }
+    if (reason.trim().split(/\s+/).length < MIN_REASON_WORDS) {
+      findings.push({
+        file: PRIVATE_ALLOWLIST,
+        message: `entry ${index} needs a reason of ${MIN_REASON_WORDS} words or more: say why the match is public`,
       });
       continue;
     }
@@ -293,10 +363,14 @@ interface PrivateOptions {
   readonly names: readonly string[] | undefined;
   /** Let RFC 1918, link-local and CGNAT addresses pass (`private.allowInternalRanges`). */
   readonly allowInternalRanges?: boolean;
+  /** Globs of the files held to the documentation allow-list (`publicFixtures`). */
+  readonly publicFixtures?: readonly string[];
 }
 
-interface IpRanges {
+/** How a file is scanned: the internal-ranges switch, and whether it is a public fixture. */
+interface ScanMode {
   readonly allowInternalRanges: boolean;
+  readonly fixture?: FixtureKind;
 }
 
 /** A found private text; `text` is what an allowlist pattern is matched against (none for a name). */

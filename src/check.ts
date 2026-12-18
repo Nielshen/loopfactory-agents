@@ -281,6 +281,7 @@ async function runRules(
       checkPrivate(root, {
         names: await privateNames(env),
         allowInternalRanges: config.allowInternalRanges,
+        publicFixtures: config.publicFixtures,
       }),
     ),
     safely('secrets', async () => checkSecrets(root, 'files', env)),

@@ -213,14 +213,14 @@ describe('the private allowlist', () => {
   test('a pattern is a masked literal: a wildcard or a partial match is red', async () => {
     const root = await repo({ 'contact.md': `mail ${ALLOWED_MAIL}\n` }, [
       { path: 'contact.md', pattern: 'support', reason: 'only a part' },
-      { path: 'contact.md', pattern: 'support@.*', reason: 'too wide' },
-      { path: 'contact.md', pattern: '.+@.+', reason: 'too wide' },
+      { path: 'contact.md', pattern: 'support@.*', reason: 'far too wide' },
+      { path: 'contact.md', pattern: '.+@.+', reason: 'far too wide' },
       {
         path: 'contact.md',
         pattern: ['', 'Users', '.*'].join(String.raw`\/`),
-        reason: 'x',
+        reason: 'a home path',
       },
-      { path: 'contact.md', pattern: '(', reason: 'broken' },
+      { path: 'contact.md', pattern: '(', reason: 'a broken pattern' },
     ]);
     const masked = 'is no masked literal: escape every . and /, no wildcards';
     expect(await found(root)).toEqual([
@@ -259,7 +259,7 @@ describe('the private allowlist', () => {
       ['*', '**', '**/*'].map((path) => ({
         path,
         pattern: String.raw`support@shop\.test-domain\.io`,
-        reason: 'too broad',
+        reason: 'far too broad',
       })),
     );
     expect(await found(root)).toEqual([
@@ -277,7 +277,7 @@ describe('the private allowlist', () => {
         pattern: String.raw`support@shop\.test-domain\.io`,
         reason: ' ',
       },
-      { path: 'gone.md', pattern: 'x', reason: 'stale' },
+      { path: 'gone.md', pattern: 'x', reason: 'a stale entry' },
     ]);
     expect(await found(root)).toEqual([
       `${PRIVATE_ALLOWLIST}: entry 1 needs a path, a pattern and a reason`,
@@ -299,7 +299,7 @@ describe('the private allowlist', () => {
       {
         path: 'notes.md',
         pattern: 'x',
-        reason: `ask ${ALLOWED_MAIL}`,
+        reason: `ask ${ALLOWED_MAIL} for it`,
       },
     ]);
     const lines = await found(root, ['acme']);

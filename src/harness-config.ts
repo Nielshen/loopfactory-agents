@@ -1,7 +1,7 @@
 /**
  * The parts of a repo's `harness.config.ts` that the stack, handoff and
  * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
- * `trustedAccounts`, `private`, `check` and `copies`.
+ * `trustedAccounts`, `private`, `publicFixtures`, `check` and `copies`.
  * The file's default export is a plain object; a missing file or key gives
  * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
  * in `defineConfig`; this reader takes the same object.
@@ -55,6 +55,7 @@ export function parseHarnessConfig(value: unknown): HarnessConfig {
     sweepDisposable: parseSweep(config.sweep),
     trustedAccounts: parseTrusted(config.trustedAccounts),
     allowInternalRanges: parsePrivate(config.private, config.product),
+    publicFixtures: parsePublicFixtures(config.publicFixtures, config.product),
     check,
     copies: parseCopies(config.copies),
   };
@@ -160,6 +161,44 @@ function isRepoPath(value: unknown): value is string {
       .split('/')
       .every((segment) => segment !== '' && segment !== '..' && segment !== '.')
   );
+}
+
+/** The fixture globs a public product gets when it names none. */
+export const DEFAULT_PUBLIC_FIXTURES: readonly string[] = [
+  '**/fixtures/**',
+  '**/testdata/**',
+  '**/__fixtures__/**',
+  '**/__snapshots__/**',
+  '**/__mocks__/**',
+  '**/cassettes/**',
+  '**/recordings/**',
+  '**/__recordings__/**',
+  '**/*.har',
+];
+
+/**
+ * `publicFixtures`: globs of the files held to the documentation hosts and
+ * addresses (`src/check/public-fixtures.ts`). The defaults apply on a
+ * `public` data boundary; `[]` turns the scan off. A repo with no product
+ * section (the harness itself) opts in by listing globs; on another data
+ * boundary the key is an error, since such a repo publishes no fixtures.
+ */
+function parsePublicFixtures(
+  value: unknown,
+  product: unknown,
+): readonly string[] {
+  const declared = isRecord(product) ? product.dataBoundary : undefined;
+  const boundary = typeof declared === 'string' ? declared : undefined;
+  if (value === undefined)
+    return boundary === 'public' ? DEFAULT_PUBLIC_FIXTURES : [];
+  if (!isStringList(value) || value.some((glob) => glob.trim() === ''))
+    throw configError('publicFixtures', 'a list of globs');
+  if (boundary !== undefined && boundary !== 'public')
+    throw configError(
+      'publicFixtures',
+      `left out on the ${boundary} data boundary (it is for public repos only)`,
+    );
+  return value;
 }
 
 function parseBodyRules(value: unknown): BodyRules {
@@ -268,6 +307,12 @@ export interface HarnessConfig {
    * pass (`private.allowInternalRanges`; default on for `dataBoundary: 'internal'`).
    */
   readonly allowInternalRanges: boolean;
+  /**
+   * Globs of the files whose hosts and addresses must be the reserved
+   * documentation ones (`publicFixtures`); empty unless the data boundary is
+   * `public` or the repo declares none and lists them.
+   */
+  readonly publicFixtures: readonly string[];
   readonly check: CheckConfig;
   /** Files kept as copies of others, and where they may differ (`src/check/copies.ts`). */
   readonly copies: readonly CopyPair[];
