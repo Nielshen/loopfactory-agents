@@ -2,7 +2,7 @@
  * The parts of a repo's `harness.config.ts` that the stack, handoff and
  * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
  * `trustedAccounts`, `private`, `publicFixtures`, `check`, `copies`,
- * `fileSize`, `generated` and `interfaces`.
+ * `fileSize`, `generated`, `interfaces` and `rust`.
  * The file's default export is a plain object; a missing file or key gives
  * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
  * in `defineConfig`; this reader takes the same object.
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isGlob } from './check/copies.ts';
 import type { CopyPair } from './check/copies.ts';
+import type { CrateLayers } from './check/crate-layers.ts';
 import { DEFAULT_FILE_SIZE, isLanguage } from './check/file-size.ts';
 import type { FileSizeLimits } from './check/file-size.ts';
 import type { GeneratedTree } from './check/generated.ts';
@@ -68,7 +69,31 @@ export function parseHarnessConfig(value: unknown): HarnessConfig {
     fileSize: parseFileSize(config.fileSize),
     generated: parseGenerated(config.generated),
     interfaces: parseInterfaces(config.interfaces),
+    rust: parseRust(config.rust),
   };
+}
+
+/** `rust`: the crate table of the `crate-layers` rule (`src/check/crate-layers.ts`); other keys are other rules'. */
+function parseRust(value: unknown): RustConfig {
+  if (value === undefined) return { layers: undefined };
+  if (!isRecord(value)) throw configError('rust', 'an object');
+  if (value.layers === undefined) return { layers: undefined };
+  if (!isRecord(value.layers))
+    throw configError('rust.layers', 'an object of crate rows');
+  const layers: Record<string, { deps: string[]; pure: boolean }> = {};
+  for (const [name, row] of Object.entries(value.layers)) {
+    const where = `rust.layers.${name}`;
+    if (!isRecord(row) || !isStringList(row.deps))
+      throw configError(
+        where,
+        'an object with `deps` (the package names the crate may depend on) and an optional `pure`',
+      );
+    const pure = row.pure ?? false;
+    if (typeof pure !== 'boolean')
+      throw configError(`${where}.pure`, 'true or false');
+    layers[name] = { deps: row.deps, pure };
+  }
+  return { layers };
 }
 
 /** `fileSize`: the most lines a file of a language may hold (`src/check/file-size.ts`); the defaults fill the rest. */
@@ -444,6 +469,13 @@ export interface HarnessConfig {
   readonly generated: readonly GeneratedTree[];
   /** Interface snapshots that may only grow within a version (`src/check/interfaces.ts`). */
   readonly interfaces: readonly InterfaceSnapshot[];
+  readonly rust: RustConfig;
+}
+
+/** The `rust` section. */
+interface RustConfig {
+  /** Each crate's allowed dependencies (`src/check/crate-layers.ts`); undefined: the rule runs nothing. */
+  readonly layers: CrateLayers | undefined;
 }
 
 /** The `check` section (`src/check.ts`). */

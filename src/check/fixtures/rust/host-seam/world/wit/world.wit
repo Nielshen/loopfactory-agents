@@ -1,0 +1,10 @@
+package example:app;
+
+world app {
+  import wasi:config/store@0.2.0-rc.1;
+  import wasmcloud:secrets/store@0.1.0;
+  import clock: func() -> u64;
+  include example:other/imports;
+
+  export wasi:http/handler@0.3.2;
+}

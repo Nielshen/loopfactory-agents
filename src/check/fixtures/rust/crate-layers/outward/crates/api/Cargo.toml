@@ -1,0 +1,12 @@
+# A build dependency counts too.
+[package]
+name = "app-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+app-domain = { path = "../domain" }
+
+[build-dependencies]
+app-kit = { path = "../kit" }

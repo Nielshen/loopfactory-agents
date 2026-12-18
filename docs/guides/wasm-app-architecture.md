@@ -37,10 +37,14 @@ Rust quality guide's.
    and no binding type appears in a signature outside it. _Why:_ the component can move to
    another host, such as Spin or a plain Wasmtime host, by replacing `host.rs`, without
    rewriting the app; and a host upgrade changes one file.
-   _Enforced by a test:_ it searches every `.rs` file of the app and the kit except
-   `src/host.rs`, comments aside, and fails on `wasmcloud::`, on a `wasmcloud:` interface name
-   and on `generate!(`. A second case fails when `wit/world.wit` imports a package that is
-   neither `wasi:` nor on the kit's list of host interfaces.
+   _Enforced by the `check` rule `host-seam`_ ([src/check/host-seam.ts](../../src/check/host-seam.ts)):
+   it searches every production `.rs` file of each app (`app.toml` beside `Cargo.toml`) and of
+   every crate the app reaches through path dependencies, the kit included, except the app's
+   `src/host.rs`, comments and test code aside. It fails on `wasmcloud::`, on a `wasmcloud:`
+   interface name, on `wit_bindgen` and on `generate!`, and when `wit/world.wit` imports a
+   package that is neither `wasi:` nor one of the platform's host interfaces. A binding under
+   another name (`wasmcloud_component::`, a renamed `generate`, `include!` of a file that is not
+   `.rs`) is not seen; the component's committed import snapshot is the backstop.
 2. **Only the curated list.** See above. _Why:_ every dependency is code that runs with the
    build's rights (build scripts, procedural macros) and that someone must answer for.
 3. **Stateless per request.** The host may create a fresh instance for every request. Keep
@@ -61,8 +65,9 @@ Rust quality guide's.
 9. **Errors carry a code, logs carry the detail.** A client never sees host, upstream or
    database text; a log line never holds a secret.
 10. **Every name the app uses is in `app.toml`.** Subjects, buckets, streams, outgoing hosts and
-    platform capabilities are denied unless named there, and a test compares the constants in
-    the code with the manifest.
+    platform capabilities are denied unless named there, and the `check` rule `manifest-names`
+    ([src/check/manifest-names.ts](../../src/check/manifest-names.ts)) compares the constants in
+    the code with the manifest, both ways.
 
 ## Reference layout
 
@@ -117,7 +122,9 @@ A product repo is a Bun workspace with a Cargo workspace inside it. One app per 
   `domain` at most. The component crate depends on both and on `kit`. Only the component crate
   has `wit-bindgen`, and only for `wasm32`. _Why crates and not modules:_ Cargo then refuses an
   import that breaks the direction, and a pure crate can later move behind a platform
-  capability unchanged.
+  capability unchanged. The `check` rule `crate-layers`
+  ([src/check/crate-layers.ts](../../src/check/crate-layers.ts)) holds each crate to its row of
+  `rust.layers` in `harness.config.ts`, and a pure crate to `#![forbid(unsafe_code)]`.
 - **Shared code moves up only when a second app needs it:** Rust to `crates/`, TypeScript to
   `packages/`. Do not start there.
 - **`app.toml` sits beside the code it describes.** It is the app's whole request to the
@@ -327,7 +334,7 @@ A hexagonal split, with the ports being the kit traits.
 | Domain | `crates/domain`: pure functions and types, property tests where rules have many cases | native, every `check` |
 | Types | `crates/api`: validation limits; every golden fixture parses, and serialises back to the same JSON | native, every `check` |
 | Routes | the real router against the kit fakes: status, headers, cookies, CSRF refusals, error mapping, compare-and-set under concurrent writers, idempotency replays | native, every `check` |
-| Seam | the grep test of [core rule 1](#core-rules); `app.toml` against the constants and the local grants | every `check` |
+| Seam | the rules `host-seam` ([core rule 1](#core-rules)) and `manifest-names`; `app.toml` against the local grants | every `check` |
 | Frontend | `client.ts` against a fake `fetch` and a fake clock (timeout, retry, backoff, 401); guards against the same golden fixtures; components with Testing Library and axe | `bun test`, every `check` |
 | Smoke | the built component under `wash dev` with a local NATS and a small responder that answers capability subjects from the fixtures | the product's CI |
 | End to end | the product's acceptance specs against a preview deployment: sign in, one read, one write | before release |
