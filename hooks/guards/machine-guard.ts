@@ -16,8 +16,9 @@
  * `LOOPFACTORY_MACHINE_GUARD=off` silences it (the eval runner sets it, so
  * the load of the machine running the evals never reaches a run); a
  * project's settings can set it too, so at session start the user sees a
- * notice (`systemMessage`) unless `LOOPFACTORY_EVAL` is set. Settings
- * looser than the defaults are named the same way.
+ * notice (`systemMessage`) unless `LOOPFACTORY_EVAL` is `1`. Settings
+ * looser than the defaults are named the same way; that notice is read
+ * outside the sample's deadline, so a slow machine does not drop it.
  *
  * Cost: one Bun start and two short commands (`sysctl`, `memory_pressure`
  * on macOS; two file reads on Linux), under 100 ms even on a heavily loaded
@@ -52,31 +53,33 @@ export async function guard(
   const event = eventName(input);
   if (event === undefined) return undefined;
   if (probes.env.LOOPFACTORY_MACHINE_GUARD === 'off')
-    return event === 'SessionStart' && probes.env.LOOPFACTORY_EVAL === undefined
+    return event === 'SessionStart' && probes.env.LOOPFACTORY_EVAL !== '1'
       ? { systemMessage: OFF_NOTICE }
       : undefined;
   const root = projectRoot(input, probes.env);
-  const work = (async (): Promise<Output | undefined> => {
-    const limits = await probes.limits(root);
-    const verdict = judgeMachine(await probes.sample(root), limits);
-    const answer = decide(input, verdict, limits);
-    const looser = looserThanDefaults(limits);
-    if (event !== 'SessionStart' || looser.length === 0) return answer;
-    return {
-      ...answer,
-      systemMessage: `Machine guard: harness.config.ts sets machine looser than the defaults: ${looser.join(', ')}.`,
-    };
-  })();
+  let limits: Thresholds;
+  try {
+    limits = await probes.limits(root);
+  } catch {
+    return undefined;
+  }
+  const looser = looserThanDefaults(limits);
+  const notice =
+    event === 'SessionStart' && looser.length > 0
+      ? {
+          systemMessage: `Machine guard: harness.config.ts sets machine looser than the defaults: ${looser.join(', ')}.`,
+        }
+      : undefined;
+  const work = (async (): Promise<Answer | undefined> =>
+    decide(input, judgeMachine(await probes.sample(root), limits), limits))();
   const late = new Promise<undefined>((resolve) => {
     setTimeout(() => {
       resolve(undefined);
     }, deadlineMs).unref();
   });
-  try {
-    return await Promise.race([work, late]);
-  } catch {
-    return undefined;
-  }
+  const answer = await Promise.race([work, late]).catch(() => undefined);
+  if (notice === undefined) return answer;
+  return { ...answer, ...notice };
 }
 
 /** The hook's answer to one event, `undefined` for silence. */

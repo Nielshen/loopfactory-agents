@@ -22,7 +22,7 @@
  *   a temp dir of the harness that holds a git repo, a large entry of the
  *   given scratchpad. A name it does not know is left alone.
  */
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import { inspect, processCwds } from '../sweep.ts';
@@ -34,7 +34,7 @@ import {
 import type { WorktreeEntry } from '../sweep/judge.ts';
 import { git, mainCheckout } from '../worktree.ts';
 import type { Env } from '../worktree.ts';
-import { HARNESS_TEMP_PREFIXES } from './temp-prefixes.ts';
+import { HARNESS_TEMP_PREFIXES, TRASH_PREFIX } from './temp-prefixes.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -43,7 +43,7 @@ const MINUTES_PER_HOUR = 60;
 const RECENT_MS = HOUR;
 const IDLE_DAYS = 7;
 /** Build output and caches beyond `DISPOSABLE` that a removal may delete. */
-export const BUILD_DIRS = [
+const BUILD_DIRS = [
   'target',
   '.turbo',
   '.next',
@@ -54,8 +54,11 @@ export const BUILD_DIRS = [
 const SCRATCH_MIN_BYTES = 100e6;
 const FIND_TIMEOUT_MS = 120_000;
 const BATCH = 4;
+/** How many of a walk's recent paths are timed to tell the hour from the window. */
+const RECENCY_SAMPLE = 200;
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
-export const HIDDEN =
+const UNREADABLE = 'could not read all its files (permission or timeout)';
+const HIDDEN =
   'files hidden from git status (skip-worktree or assume-unchanged)';
 /** A reflog entry that made a commit on the branch itself. */
 const OWN_COMMIT = /^(?:commit|cherry-pick)\b/;
@@ -156,8 +159,11 @@ export async function judgeWorktree(
   };
   const first = classifyWorktree(facts, classify);
   if (!first.safe) return first;
-  const touched = await modifiedWithin(entry.path, windowOf(options));
-  return classifyWorktree({ ...facts, touched }, classify);
+  const walked = await walk(entry.path, windowOf(options));
+  return classifyWorktree(
+    { ...facts, touched: walked?.touched ?? 'unreadable' },
+    classify,
+  );
 }
 
 /**
@@ -183,6 +189,7 @@ export function classifyWorktree(
   if (facts.inUse) return keep('in use');
   if (facts.dirty) return keep('uncommitted changes');
   if (facts.hidden) return keep(HIDDEN);
+  if (facts.touched === 'unreadable') return keep(UNREADABLE);
   const idle = options.now - facts.lastActive;
   if (idle < RECENT_MS || facts.touched === true)
     return keep('modified in the last hour');
@@ -204,6 +211,10 @@ export function classifyWorktree(
     if (facts.touched === 'window')
       return review(
         `${why}, but a file changed in the last ${options.leftoverHours} h`,
+      );
+    if (facts.submodules)
+      return review(
+        `${why}, but holds submodules, which git worktree remove refuses`,
       );
     return { candidate: true, safe: true, reason: `${why}, ${hours}` };
   }
@@ -229,7 +240,7 @@ async function worktreeFacts(
     locked: entry.locked,
     inUse: repo.inUse.has(entry.path),
     dirty: worktree.dirty,
-    hidden: await hasHiddenFiles(entry.path, env),
+    ...(await indexFlags(entry.path, env)),
     lastActive: worktree.lastActive,
     branch: entry.branch,
     ownCommits:
@@ -243,16 +254,23 @@ async function worktreeFacts(
 }
 
 /**
- * Tracked files git status does not show: `git ls-files -v` tags them `S`
- * (skip-worktree) or in lower case (assume-unchanged). A local edit there is
- * invisible to `git worktree remove`, so the worktree is never safe.
+ * From one `git ls-files -v -s`: `hidden`, tracked files git status does
+ * not show, tagged `S` (skip-worktree, every file outside a sparse
+ * checkout's cone too) or in lower case (assume-unchanged), whose local
+ * edits `git worktree remove` would not see; `submodules`, gitlink entries
+ * (mode 160000), which `git worktree remove` refuses.
  */
-export async function hasHiddenFiles(path: string, env: Env): Promise<boolean> {
-  const listed = await git(['ls-files', '-v'], path, env);
-  if (listed.code !== 0) return true;
-  return listed.stdout
-    .split('\n')
-    .some((line) => line.startsWith('S ') || /^[a-z] /.test(line));
+async function indexFlags(
+  path: string,
+  env: Env,
+): Promise<{ hidden: boolean; submodules: boolean }> {
+  const listed = await git(['ls-files', '-v', '-s'], path, env);
+  if (listed.code !== 0) return { hidden: true, submodules: true };
+  const lines = listed.stdout.split('\n');
+  return {
+    hidden: lines.some((line) => line.startsWith('S ') || /^[a-z] /.test(line)),
+    submodules: lines.some((line) => /^\S+ 160000 /.test(line)),
+  };
 }
 
 /** The branch's reflog holds a commit made on it, beyond its creation. */
@@ -379,12 +397,23 @@ async function tempLeftovers(
   repo: RepoContext | undefined,
   options: LeftoverOptions,
 ): Promise<Unsized[]> {
-  const names = await readdir(options.tmpDir).catch(() => []);
+  const tmpDir = await realpath(options.tmpDir).catch(() => options.tmpDir);
+  const names = await readdir(tmpDir).catch(() => []);
   const candidates: { path: string; idle: number }[] = [];
+  const found: Unsized[] = [];
   for (const name of names) {
+    if (name.startsWith(TRASH_PREFIX)) {
+      found.push({
+        kind: 'temp-dir',
+        path: join(tmpDir, name),
+        reason: 'left by a removal that stopped halfway; remove it by hand',
+        safe: false,
+      });
+      continue;
+    }
     if (!HARNESS_TEMP_PREFIXES.some((prefix) => name.startsWith(prefix)))
       continue;
-    const path = join(options.tmpDir, name);
+    const path = join(tmpDir, name);
     const info = await lstat(path).catch(() => undefined);
     if (info === undefined || !info.isDirectory()) continue;
     if (process.getuid !== undefined && info.uid !== process.getuid()) continue;
@@ -396,7 +425,6 @@ async function tempLeftovers(
     cwds: candidates.length === 0 ? [] : await processCwds(options.env),
     windowMs: windowOf(options),
   };
-  const found: Unsized[] = [];
   for (let index = 0; index < candidates.length; index += BATCH) {
     const batch = candidates.slice(index, index + BATCH);
     const blockers = await Promise.all(
@@ -418,55 +446,28 @@ async function tempLeftovers(
 /**
  * Why a harness temp dir must stay: it is or holds a worktree of the repo,
  * a process works in it, it holds a git repo (`.git`, or a bare repo's
- * `HEAD` beside `objects/` and `refs/`) at any depth, or a file in it
- * changed within `windowMs`.
+ * `HEAD` beside `objects/` and `refs/`) at any depth, a file in it changed
+ * within `windowMs`, or it cannot be read. Paths are compared as real
+ * paths: `lsof` reports `/private/var/…` where the temp dir says `/var/…`.
  */
 export async function tempBlocker(
   path: string,
   context: TempContext,
 ): Promise<string | undefined> {
-  const registered = context.repo?.entries.find(
-    (entry) => entry.path === path || entry.path.startsWith(`${path}/`),
-  );
+  const real = await realpath(path).catch(() => path);
+  const within = (other: string): boolean =>
+    other === real || other.startsWith(`${real}/`);
+  const registered = context.repo?.entries.find((entry) => within(entry.path));
   if (registered !== undefined) return `holds the worktree ${registered.path}`;
-  if (context.cwds.some((cwd) => cwd === path || cwd.startsWith(`${path}/`)))
-    return 'in use';
-  if (await holdsRepo(path)) return 'holds a git repo or worktree';
-  const touched = await modifiedWithin(path, context.windowMs);
-  if (touched === true) return 'modified in the last hour';
-  if (touched === 'window')
+  if (context.cwds.some(within)) return 'in use';
+  const walked = await walk(real, context.windowMs);
+  if (walked === undefined || walked.touched === 'unreadable')
+    return UNREADABLE;
+  if (walked.repo) return 'holds a git repo or worktree';
+  if (walked.touched === true) return 'modified in the last hour';
+  if (walked.touched === 'window')
     return `a file changed in the last ${Math.round(context.windowMs / HOUR)} h`;
   return undefined;
-}
-
-/** A `.git` entry, or a bare repo, anywhere below `path`; true when it cannot tell. */
-async function holdsRepo(path: string): Promise<boolean> {
-  const found = await exec(
-    [
-      'find',
-      path,
-      '-name',
-      '.git',
-      '-print',
-      '-prune',
-      '-o',
-      '-type',
-      'f',
-      '-name',
-      'HEAD',
-      '-print',
-    ],
-    { cwd: '/', timeoutMs: FIND_TIMEOUT_MS },
-  );
-  if (found.code !== 0) return true;
-  for (const line of found.stdout.split('\n')) {
-    if (line === '') continue;
-    if (basename(line) === '.git') return true;
-    const dir = dirname(line);
-    if ((await isDir(join(dir, 'objects'))) && (await isDir(join(dir, 'refs'))))
-      return true;
-  }
-  return false;
 }
 
 /** The scratchpad's entries of 100 MB or more; listed, never removed. */
@@ -505,36 +506,73 @@ async function diskUsage(entry: Unsized | Leftover): Promise<number> {
 }
 
 /**
- * `'hour'` when a file below `path` changed in the last hour, `'window'`
- * when within `windowMs`, else `false`.
+ * One walk of the tree below `path`, symlinks not followed: whether it holds
+ * a git repo (a `.git` entry, or a `HEAD` file beside `objects/` and
+ * `refs/`, a bare repo), and how recently a file outside `.git` changed.
+ * Undefined when `find` fails or times out.
  */
-export async function modifiedWithin(
-  path: string,
+async function walk(path: string, windowMs: number): Promise<Walk | undefined> {
+  const minutes = String(Math.ceil(windowMs / (HOUR / MINUTES_PER_HOUR)));
+  const found = await exec(
+    [
+      'find',
+      path,
+      '-name',
+      '.git',
+      '-print',
+      '-prune',
+      '-o',
+      '-mmin',
+      `-${minutes}`,
+      '-print',
+      '-o',
+      '-type',
+      'f',
+      '-name',
+      'HEAD',
+      '-print',
+    ],
+    { cwd: '/', timeoutMs: FIND_TIMEOUT_MS },
+  );
+  if (found.code !== 0) return undefined;
+  let repo = false;
+  const recent: string[] = [];
+  for (const line of found.stdout.split('\n')) {
+    if (line === '') continue;
+    if (basename(line) === '.git') {
+      repo = true;
+      continue;
+    }
+    const dir = dirname(line);
+    if (
+      basename(line) === 'HEAD' &&
+      (await isDir(join(dir, 'objects'))) &&
+      (await isDir(join(dir, 'refs')))
+    )
+      repo = true;
+    recent.push(line);
+  }
+  return { repo, touched: await recency(recent, windowMs) };
+}
+
+/** Of the paths `find` printed as changed within the window, whether one changed in the last hour. */
+async function recency(
+  paths: readonly string[],
   windowMs: number,
 ): Promise<Touched> {
-  const look = async (ms: number): Promise<boolean | undefined> => {
-    const minutes = String(Math.ceil(ms / (HOUR / MINUTES_PER_HOUR)));
-    const found = await exec(
-      [
-        'find',
-        path,
-        '-name',
-        '.git',
-        '-prune',
-        '-o',
-        '-mmin',
-        `-${minutes}`,
-        '-print',
-        '-quit',
-      ],
-      { cwd: '/', timeoutMs: FIND_TIMEOUT_MS },
-    );
-    return found.code === 0 ? found.stdout.trim() !== '' : undefined;
-  };
-  const hour = await look(RECENT_MS);
-  if (hour !== false) return true;
-  const window = await look(windowMs);
-  if (window !== false) return 'window';
+  const hour = Date.now() - RECENT_MS;
+  const window = Date.now() - windowMs;
+  const times = await Promise.all(
+    paths.slice(0, RECENCY_SAMPLE).map((each) =>
+      lstat(each).then(
+        (info) => info.mtimeMs,
+        () => 0,
+      ),
+    ),
+  );
+  if (times.some((time) => time >= hour)) return true;
+  if (paths.length > RECENCY_SAMPLE || times.some((time) => time >= window))
+    return 'window';
   return false;
 }
 
@@ -587,6 +625,8 @@ export interface WorktreeFacts {
   readonly dirty: boolean;
   /** Tracked files marked skip-worktree or assume-unchanged. */
   readonly hidden: boolean;
+  /** Gitlink entries: submodules, which `git worktree remove` refuses. */
+  readonly submodules: boolean;
   /** Milliseconds since the epoch: the last commit, index or HEAD change. */
   readonly lastActive: number;
   readonly branch: string | undefined;
@@ -601,9 +641,6 @@ export interface WorktreeFacts {
   /** The newest file: undefined when not looked at yet. */
   readonly touched: Touched | undefined;
 }
-
-/** `true` a file changed in the last hour, `'window'` within `leftoverHours`. */
-type Touched = boolean | 'window';
 
 export interface ClassifyOptions {
   readonly now: number;
@@ -625,6 +662,17 @@ interface TempContext {
   readonly cwds: readonly string[];
   readonly windowMs: number;
 }
+
+interface Walk {
+  readonly repo: boolean;
+  readonly touched: Touched;
+}
+
+/**
+ * `true` a file changed in the last hour, `'window'` within `leftoverHours`,
+ * `'unreadable'` the walk failed (a permission error or the timeout).
+ */
+type Touched = boolean | 'window' | 'unreadable';
 
 export interface RepoContext {
   readonly root: string;

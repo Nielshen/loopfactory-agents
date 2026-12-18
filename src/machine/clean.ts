@@ -1,21 +1,16 @@
 /**
  * `loopfactory machine --leftovers --clean`: removes the leftovers judged
- * safe, each after a fresh judgement and a last look at it moved aside
- * (ADR 0015).
+ * safe, each after a fresh judgement right before; a temp dir after a last
+ * look at it moved aside (ADR 0015).
  */
-import { rename, rm } from 'node:fs/promises';
+import { lstat, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { Io } from '../check.ts';
 import { processCwds } from '../sweep.ts';
-import { DISPOSABLE, unsafeIgnored } from '../sweep/judge.ts';
-import { git, mainCheckout } from '../worktree.ts';
+import { git } from '../worktree.ts';
 import {
-  BUILD_DIRS,
-  HIDDEN,
   formatBytes,
-  hasHiddenFiles,
   judgeWorktree,
-  modifiedWithin,
   repoContext,
   tempBlocker,
   windowOf,
@@ -24,9 +19,9 @@ import type { Leftover, LeftoverOptions } from './leftovers.ts';
 import { TRASH_PREFIX } from './temp-prefixes.ts';
 
 /**
- * Removes the safe leftovers, each after a fresh judgement; prints each
- * removal and the space freed. A leftover that changed since is kept and
- * named.
+ * Removes the safe leftovers, each after a fresh judgement right before its
+ * removal; prints each removal and the space freed. A leftover that changed
+ * since is kept and named.
  */
 export async function cleanLeftovers(
   leftovers: readonly Leftover[],
@@ -41,12 +36,6 @@ export async function cleanLeftovers(
   };
   for (const leftover of leftovers) {
     if (!leftover.safe) continue;
-    const blocker = await stillSafe(leftover, options);
-    if (blocker !== undefined) {
-      result.kept.push({ path: leftover.path, reason: blocker });
-      io.log(`Kept ${leftover.path}: ${blocker}`);
-      continue;
-    }
     const removal = await removeLeftover(leftover, options);
     if (removal.outcome === 'kept') {
       result.kept.push({ path: leftover.path, reason: removal.reason });
@@ -66,130 +55,108 @@ export async function cleanLeftovers(
   return result;
 }
 
-/** Why a safe leftover must stay after all, undefined when it may go. */
-async function stillSafe(
-  leftover: Leftover,
-  options: LeftoverOptions,
-): Promise<string | undefined> {
-  const now = { ...options, now: Date.now() };
-  const repo = await repoContext(now);
-  if (leftover.kind === 'temp-dir')
-    return tempBlocker(leftover.path, {
-      repo,
-      cwds: await processCwds(options.env),
-      windowMs: windowOf(options),
-    });
-  if (leftover.kind !== 'worktree') return 'not a safe class';
-  const entry = repo?.entries.find((each) => each.path === leftover.path);
-  if (repo === undefined || entry === undefined)
-    return 'no longer a worktree of this repo';
-  const verdict = await judgeWorktree(entry, repo, now);
-  if (verdict === undefined) return 'git could not read it';
-  return verdict.safe ? undefined : verdict.reason;
-}
-
-/**
- * Moves the leftover aside first (a `.lf-trash-` sibling), looks once more
- * at the moved folder, and only then deletes it; a leftover that changed is
- * moved back and kept. The aside name keeps every later writer by path out.
- */
 async function removeLeftover(
   leftover: Leftover,
   options: LeftoverOptions,
 ): Promise<Removal> {
-  const aside = join(
-    dirname(leftover.path),
-    `${TRASH_PREFIX}${basename(leftover.path)}-${crypto.randomUUID().slice(0, 8)}`,
-  );
-  if (leftover.kind === 'worktree')
-    return removeWorktree(leftover.path, aside, options);
-  if (leftover.kind !== 'temp-dir')
-    return { outcome: 'failed', reason: 'not a safe class' };
-  try {
-    await rename(leftover.path, aside);
-  } catch (error) {
-    return { outcome: 'failed', reason: message(error) };
-  }
-  const blocker = await tempBlocker(aside, {
-    repo: undefined,
-    cwds: await processCwds(options.env),
-    windowMs: windowOf(options),
-  });
-  if (blocker !== undefined) {
-    const back = await rename(aside, leftover.path).then(
-      () => '',
-      () => `; it stays at ${aside}`,
-    );
-    return { outcome: 'kept', reason: `${blocker}${back}` };
-  }
-  try {
-    await rm(aside, { recursive: true });
-    return { outcome: 'removed', reason: '' };
-  } catch (error) {
-    return { outcome: 'failed', reason: message(error) };
-  }
+  if (leftover.kind === 'worktree') return removeWorktree(leftover, options);
+  if (leftover.kind === 'temp-dir')
+    return removeTempDir(leftover.path, options);
+  return { outcome: 'failed', reason: 'not a safe class' };
 }
 
+/**
+ * Judges the worktree again from fresh facts and, if it is still safe,
+ * removes it at once with `git worktree remove` without force, which itself
+ * refuses a worktree with changes. Its branch stays.
+ */
 async function removeWorktree(
-  path: string,
-  aside: string,
+  leftover: Leftover,
   options: LeftoverOptions,
 ): Promise<Removal> {
-  const root = await mainCheckout(options.cwd, options.env);
-  if (root === undefined)
-    return { outcome: 'failed', reason: 'not in a git repo' };
-  const moved = await git(['worktree', 'move', path, aside], root, options.env);
-  if (moved.code !== 0)
-    return { outcome: 'failed', reason: moved.stderr.trim() };
-  const blocker = await movedWorktreeBlocker(aside, options);
-  if (blocker !== undefined) {
-    const back = await git(
-      ['worktree', 'move', aside, path],
-      root,
-      options.env,
-    );
-    return {
-      outcome: 'kept',
-      reason: back.code === 0 ? blocker : `${blocker}; it stays at ${aside}`,
-    };
-  }
-  const removed = await git(['worktree', 'remove', aside], root, options.env);
+  const now = { ...options, now: Date.now() };
+  const repo = await repoContext(now);
+  const entry = repo?.entries.find((each) => each.path === leftover.path);
+  if (repo === undefined || entry === undefined)
+    return { outcome: 'kept', reason: 'no longer a worktree of this repo' };
+  const verdict = await judgeWorktree(entry, repo, now);
+  if (verdict === undefined)
+    return { outcome: 'kept', reason: 'git could not read it' };
+  if (!verdict.safe) return { outcome: 'kept', reason: verdict.reason };
+  const removed = await git(
+    ['worktree', 'remove', leftover.path],
+    repo.root,
+    options.env,
+  );
   return removed.code === 0
     ? { outcome: 'removed', reason: '' }
     : { outcome: 'failed', reason: removed.stderr.trim() };
 }
 
 /**
- * The last look at a worktree moved aside: a process in it, changes, hidden
- * files, ignored files beyond build output, a file changed in the window.
+ * Judges the temp dir again, moves it aside to a `.lf-trash-` sibling (only
+ * onto a free name, and only while the path is still the folder judged),
+ * judges the moved folder once more, which no writer by path reaches any
+ * more, and only then deletes it. If the last look finds a reason to keep
+ * it, it moves back, unless something took its old path meanwhile: then it
+ * stays aside and the report says where.
  */
-async function movedWorktreeBlocker(
+async function removeTempDir(
   path: string,
   options: LeftoverOptions,
-): Promise<string | undefined> {
-  const cwds = await processCwds(options.env);
-  if (cwds.some((cwd) => cwd === path || cwd.startsWith(`${path}/`)))
-    return 'in use';
-  const status = await git(
-    ['--no-optional-locks', 'status', '--porcelain', '-z', '--ignored'],
-    path,
-    options.env,
+): Promise<Removal> {
+  const judged = await lstat(path).catch(() => undefined);
+  if (judged === undefined) return { outcome: 'kept', reason: 'gone already' };
+  const context = async (): Promise<Parameters<typeof tempBlocker>[1]> => ({
+    repo: await repoContext({ ...options, now: Date.now() }),
+    cwds: await processCwds(options.env),
+    windowMs: windowOf(options),
+  });
+  const first = await tempBlocker(path, await context());
+  if (first !== undefined) return { outcome: 'kept', reason: first };
+  const aside = join(
+    dirname(path),
+    `${TRASH_PREFIX}${basename(path)}-${crypto.randomUUID()}`,
   );
-  if (status.code !== 0) return 'git status failed';
-  const records = status.stdout.split('\0').filter((record) => record !== '');
-  if (records.some((record) => !record.startsWith('!! ')))
-    return 'uncommitted changes';
-  const ignored = unsafeIgnored(
-    records
-      .map((record) => record.slice(3))
-      .filter((_, at) => records[at]?.startsWith('!! ')),
-    [...DISPOSABLE, ...BUILD_DIRS, ...options.disposable],
+  if (await exists(aside))
+    return { outcome: 'kept', reason: `${aside} exists already` };
+  const now = await lstat(path).catch(() => undefined);
+  if (now?.ino !== judged.ino || now.dev !== judged.dev)
+    return { outcome: 'kept', reason: 'replaced since it was judged' };
+  try {
+    await rename(path, aside);
+  } catch (error) {
+    return { outcome: 'failed', reason: message(error) };
+  }
+  const last = await tempBlocker(aside, await context());
+  if (last !== undefined) {
+    if (await exists(path))
+      return {
+        outcome: 'kept',
+        reason: `${last}; its path was taken meanwhile, so it stays at ${aside}`,
+      };
+    const back = await rename(aside, path).then(
+      () => '',
+      (error: unknown) => `; it stays at ${aside} (${message(error)})`,
+    );
+    return { outcome: 'kept', reason: `${last}${back}` };
+  }
+  try {
+    await rm(aside, { recursive: true });
+    return { outcome: 'removed', reason: '' };
+  } catch (error) {
+    return {
+      outcome: 'failed',
+      reason: `${message(error)}; what is left stays at ${aside}, which later runs list but never remove: remove it by hand`,
+    };
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  return lstat(path).then(
+    () => true,
+    () => false,
   );
-  if (ignored.length > 0)
-    return `holds ignored files: ${ignored.slice(0, 3).join(', ')}`;
-  if (await hasHiddenFiles(path, options.env)) return HIDDEN;
-  const touched = await modifiedWithin(path, windowOf(options));
-  return touched === false ? undefined : 'modified within the idle window';
 }
 
 function message(error: unknown): string {

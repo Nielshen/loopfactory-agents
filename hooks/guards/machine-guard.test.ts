@@ -121,6 +121,11 @@ describe('fail open', () => {
     expect(
       await guard(START, probes({ env: { ...off, LOOPFACTORY_EVAL: '1' } })),
     ).toBeUndefined();
+    expect(
+      await guard(START, probes({ env: { ...off, LOOPFACTORY_EVAL: '0' } })),
+    ).toEqual({
+      systemMessage: expect.stringContaining('Machine guard is off') as string,
+    });
     expect(await guard(AGENT, probes({ env: off }))).toBeUndefined();
   });
 
@@ -132,6 +137,21 @@ describe('fail open', () => {
     expect(start?.systemMessage).toContain('stopLoadPerCore 3 (default 2)');
     expect(JSON.stringify(start)).toContain('additionalContext');
     expect((await guard(AGENT, loose))?.systemMessage).toBeUndefined();
+  });
+
+  test('the looser-settings notice survives a sample that misses the deadline', async () => {
+    const slow = probes({
+      limits: async () => ({ ...DEFAULT_THRESHOLDS, maxAgents: 5 }),
+      sample: async () => {
+        await Bun.sleep(200);
+        return BUSY;
+      },
+    });
+    expect(await guard(START, slow, 20)).toEqual({
+      systemMessage: expect.stringContaining(
+        'maxAgents 5 (default 3)',
+      ) as string,
+    });
   });
 
   test('a failing sample or config means silence', async () => {

@@ -41,10 +41,14 @@ loopfactory machine --leftovers --scratch <dir>    # also large entries of a scr
 `--clean` removes only two kinds of leftover, both with no file changed for at least two hours.
 The first is a clean worktree whose branch has commits of its own that are all in the default
 branch, merged or squash-merged. The second is a temp dir the harness itself made that holds no
-git repo (bare ones included) and that no process works in. Before each removal it looks again,
-moves the leftover aside, looks once more, and only then deletes it. It never touches a worktree with changes, with files marked
-`--skip-worktree` or `--assume-unchanged`, or on a branch without commits of its own, nor anything
-modified in the last hour, and it never deletes a branch.
+git repo (bare ones included) and that no process works in, as far as `lsof` shows. Right before
+each removal it looks again. A temp dir is then moved aside to a `.lf-trash-` name, looked at once
+more and only then deleted; one that cannot be put back, or whose deletion stops halfway, stays
+under that name and is listed for you, never removed again. It never touches a worktree with
+changes, with files marked `--skip-worktree` or `--assume-unchanged` (a sparse checkout marks
+every file outside its cone so, so such a worktree is never removed), with submodules, or on a
+branch without commits of its own, nor anything modified in the last hour, and it never deletes a
+branch.
 
 Removing a worktree deletes the files in its ignored build-output folders along with it: whatever
 lies below a folder named `node_modules`, `dist`, `build`, `coverage`, `.cache`, `target`,

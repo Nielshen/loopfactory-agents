@@ -6,6 +6,7 @@ import {
   readdir,
   realpath,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from 'node:fs/promises';
@@ -41,6 +42,7 @@ const MERGED: WorktreeFacts = {
   inUse: false,
   dirty: false,
   hidden: false,
+  submodules: false,
   lastActive: NOW - 5 * HOUR,
   branch: 'feat/a',
   ownCommits: true,
@@ -189,6 +191,8 @@ describe('leftovers in a git repo', () => {
   let options: LeftoverOptions;
   const made: string[] = [];
   let busy: { kill: () => void } | undefined;
+  /** A symlink to `temp`, as `os.tmpdir()` is on macOS (`/var` → `/private/var`). */
+  let link = '';
   const tree = (name: string): string => join(worktrees, name);
 
   beforeAll(async () => {
@@ -235,6 +239,7 @@ describe('leftovers in a git repo', () => {
     };
     for (const name of [
       'skipped',
+      'submod',
       'merged',
       'dirty',
       'recent',
@@ -245,6 +250,16 @@ describe('leftovers in a git repo', () => {
       'pushed',
     ])
       await add(name);
+    const base = (await repo.git('rev-parse', 'HEAD')).trim();
+    await mkdir(join(tree('submod'), 'sub'));
+    await repo.git(
+      '-C',
+      tree('submod'),
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `160000,${base},sub`,
+    );
     await repo.git(
       'worktree',
       'add',
@@ -257,6 +272,7 @@ describe('leftovers in a git repo', () => {
     );
     for (const name of [
       'skipped',
+      'submod',
       'merged',
       'dirty',
       'recent',
@@ -274,7 +290,14 @@ describe('leftovers in a git repo', () => {
       'origin',
       'feat/pushed',
     );
-    for (const name of ['skipped', 'merged', 'dirty', 'recent', 'touched'])
+    for (const name of [
+      'skipped',
+      'submod',
+      'merged',
+      'dirty',
+      'recent',
+      'touched',
+    ])
       await repo.git('merge', '--quiet', '--no-ff', '-m', name, `feat/${name}`);
     await repo.git('merge', '--quiet', '--squash', 'feat/squashed');
     await repo.git('commit', '--quiet', '-m', 'squashed');
@@ -320,6 +343,7 @@ describe('leftovers in a git repo', () => {
       join(temp, 'lf-test-bare', 'remote.git'),
     );
     await mkdir(join(temp, 'lf-test-busy'));
+    await mkdir(join(temp, '.lf-trash-lf-test-half-0000'));
     await mkdir(join(temp, 'loopfactory-review-7-abc'));
     await writeFile(
       join(temp, 'loopfactory-review-7-abc', 'review.md'),
@@ -357,12 +381,16 @@ describe('leftovers in a git repo', () => {
     const fresh = new Date();
     await utimes(join(temp, 'lf-test-new-leak'), fresh, fresh);
     busy = Bun.spawn(['sleep', '300'], { cwd: join(temp, 'lf-test-busy') });
+    const links = await mkdtemp(join(tmpdir(), 'lf-test-machine-link-'));
+    made.push(links);
+    link = join(links, 'tmp');
+    await symlink(temp, link);
     options = {
       cwd: repo.root,
       env: repo.env,
       now: Date.now(),
       leftoverHours: 2,
-      tmpDir: temp,
+      tmpDir: link,
       scratch: undefined,
       disposable: [],
     };
@@ -401,6 +429,10 @@ describe('leftovers in a git repo', () => {
       expect(byPath.get(tree('touched'))?.reason).toContain(
         'a file changed in the last 2 h',
       );
+      expect(byPath.get(tree('submod'))).toMatchObject({
+        safe: false,
+        reason: expect.stringContaining('holds submodules') as string,
+      });
       for (const name of [
         'skipped',
         'dirty',
@@ -414,6 +446,7 @@ describe('leftovers in a git repo', () => {
         ['lf-test-nested', 'a file changed in the last 2 h'],
         ['lf-test-bare', 'holds a git repo or worktree'],
         ['lf-test-busy', 'in use'],
+        ['.lf-trash-lf-test-half-0000', 'stopped halfway'],
       ] as const) {
         expect(byPath.get(join(temp, name))?.safe).toBe(false);
         expect(byPath.get(join(temp, name))?.reason).toContain(reason);
@@ -455,8 +488,8 @@ describe('leftovers in a git repo', () => {
           'lf-test-clone',
           'lf-test-nested',
           'lf-test-bare',
-          'lf-test-busy',
         ].map((name) => forge('temp-dir', join(temp, name))),
+        forge('temp-dir', join(link, 'lf-test-busy')),
       ];
       const out = capture();
       const result = await cleanLeftovers(forged, options, out.io);
@@ -506,6 +539,7 @@ describe('leftovers in a git repo', () => {
         join(tree('dirty'), 'dirty.txt'),
         tree('recent'),
         tree('touched'),
+        tree('submod'),
         tree('gone'),
         tree('fresh'),
         tree('pushed'),
@@ -525,11 +559,10 @@ describe('leftovers in a git repo', () => {
       expect(text).toContain(`Removed ${tree('merged')}`);
       expect(text).toContain(`Removed ${join(temp, 'lf-test-old-leak')}`);
       expect(text).toMatch(/machine: freed \d+ MB/);
-      const aside = [
-        ...(await readdir(temp)),
-        ...(await readdir(worktrees)),
-      ].filter((name) => name.startsWith('.lf-trash-'));
-      expect(aside).toEqual([]);
+      const aside = (await readdir(temp)).filter((name) =>
+        name.startsWith('.lf-trash-'),
+      );
+      expect(aside).toEqual(['.lf-trash-lf-test-half-0000']);
     },
     SLOW,
   );

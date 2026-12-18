@@ -1,6 +1,3 @@
-import { tmpdir } from 'node:os';
-import type { Io } from './check.ts';
-import { configSection, readHarnessConfig } from './harness-config.ts';
 /**
  * `loopfactory machine`: whether this machine can take more agents, and
  * what parallel agents left on its disk (ADR 0015).
@@ -25,6 +22,9 @@ import { configSection, readHarnessConfig } from './harness-config.ts';
  * Exit codes: 0 `ok` or `throttle`, or leftovers listed or cleaned; 1 `stop`,
  * or a removal failed; 2 usage error or a bad `machine` setting.
  */
+import { tmpdir } from 'node:os';
+import type { Io } from './check.ts';
+import { configSection, readHarnessConfig } from './harness-config.ts';
 import { cleanLeftovers } from './machine/clean.ts';
 import { findLeftovers, formatBytes } from './machine/leftovers.ts';
 import type { Leftover } from './machine/leftovers.ts';

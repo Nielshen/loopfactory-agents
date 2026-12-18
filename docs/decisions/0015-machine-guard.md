@@ -58,8 +58,8 @@ agents.
   load of the machine that runs the evals never reaches a run. A repo's own settings can set it
   too (`env` in `.claude/settings.json`), and a `machine` section can loosen the thresholds, so
   neither is silent: at session start the guard shows the user a one-line `systemMessage` naming
-  the switch (unless `LOOPFACTORY_EVAL` marks an eval run) or each setting looser than the
-  default, and `loopfactory machine` prints the same as `note` lines. It stays under 100 ms per
+  the switch (unless `LOOPFACTORY_EVAL=1` marks an eval run) or each setting looser than the
+  default, read outside the sample's deadline, and `loopfactory machine` prints the same as `note` lines. It stays under 100 ms per
   call even on a heavily loaded laptop.
 - **`loopfactory machine --leftovers`** lists cleanup candidates with their sizes: worktrees of the
   repo whose branch is merged; worktrees whose branch is gone on the remote but holds commits not
@@ -77,25 +77,32 @@ agents.
    of its HEAD is in the default branch (HEAD is reachable from it, or merging HEAD into it
    changes nothing, which covers a squash merge). It is clean (no change to a tracked file, no
    untracked file, no file marked skip-worktree or assume-unchanged in `git ls-files -v`, whose
-   edits git status hides), not locked, not the working directory of a running process, holds no ignored
-   files beyond build output, and neither its last commit, index or HEAD nor any file in it
+   edits git status hides; a sparse checkout's files outside the cone count too), holds no
+   submodule (`git worktree remove` refuses one), not locked, not the working directory of a
+   running process, holds no ignored files beyond build output, and neither its last commit, index or HEAD nor any file in it
    changed for `leftoverHours`. It is removed by `git worktree remove` without force, so git
    refuses anything unclean, and its branch stays: `git worktree add <path> <branch>` brings it
    back.
 2. A temp dir under one of the prefixes the harness itself creates (`src/machine/temp-prefixes.ts`:
    `lf-test-` for every test, and the CLI's own scratch folders), owned by the user, with no
    file in it changed for `leftoverHours` (the newest file counts, not the folder's own time;
-   symlinks are not followed), not the working directory of a running process, and holding no
+   symlinks are not followed), not the working directory of a running process as `lsof` reports
+   it (compared as real paths, since macOS's temp dir is behind a symlink), and holding no
    worktree of the repo and no git repo at any depth: no `.git`, and no bare repo (`HEAD` beside
    `objects/` and `refs/`).
    `loopfactory-review-` is not among them: review-external leaves its report there for a
    person. A test checks every `mkdtemp` of the repo against the list.
 
 Right before each removal it judges the leftover again from fresh facts: git status, hidden and
-ignored files, the processes working in it, the reflog, the repo search, and the newest file.
-Then it moves the leftover aside to a `.lf-trash-` sibling (`git worktree move` for a worktree),
-so nothing that writes by path reaches it any more, looks at it once more, and only then deletes
-it; if that last look finds a change, it moves the leftover back and keeps it. Nothing modified
+ignored files, submodules, the processes working in it, the reflog, the repo search, and the
+newest file (one `find` walk per tree; one that fails or times out keeps the leftover). A worktree
+is then removed at once by `git worktree remove`, which itself refuses changes. A temp dir is
+moved aside to a free `.lf-trash-` sibling name, only while its path still holds the folder it
+judged (same inode), so nothing that writes by path reaches it any more; it is looked at once
+more and only then deleted. If that last look finds a reason to keep it, it moves back, unless
+something took its old path meanwhile: then it stays aside and the report names where. An aside
+left behind, by that or by a deletion that stopped halfway, is listed for a person and never
+removed again. Nothing modified
 in the last hour is removed, whatever `leftoverHours` says.
 
 Removing a worktree takes the files in its ignored build-output folders with it (`node_modules`,
