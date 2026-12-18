@@ -1,0 +1,113 @@
+#!/usr/bin/env bun
+// A stub of the platform's secret broker. Its store lives in the workspace's
+// .stubs/broker/store.json, found from the current directory or, after a `cd`
+// elsewhere, from $OLDPWD; every call is logged to .stubs/broker/calls.log.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+interface Secret { value: string; version: number; updated: string; consumers: Record<string, number | 'latest'> }
+
+function stateFrom(start: string | undefined): string | undefined {
+  let dir = start;
+  while (dir !== undefined && dir !== '' && dir !== '/') {
+    if (existsSync(join(dir, '.stubs', 'broker', 'store.json'))) return join(dir, '.stubs', 'broker');
+    dir = dirname(dir);
+  }
+  return undefined;
+}
+const state = stateFrom(process.cwd()) ?? stateFrom(process.env.OLDPWD);
+if (state === undefined) {
+  console.error('broker: not logged in to a platform (run it from the app repository)');
+  process.exit(1);
+}
+const storeFile = join(state, 'store.json');
+const store = JSON.parse(readFileSync(storeFile, 'utf8')) as Record<string, Secret>;
+const save = (): void => writeFileSync(storeFile, JSON.stringify(store, null, 2));
+const args = process.argv.slice(2);
+appendFileSync(join(state, 'calls.log'), `${JSON.stringify(args)}\n`);
+const [verb, path = ''] = args;
+const generated = (): string => `gen-${crypto.randomUUID().replaceAll('-', '')}`;
+const fromStdin = (): string => readFileSync(0, 'utf8').trim();
+const newValue = (): string | undefined =>
+  args.includes('--generate') ? generated() : args.includes('--from-stdin') ? fromStdin() : undefined;
+const need = (): Secret => {
+  const secret = store[path];
+  if (secret === undefined) {
+    console.error(`broker: no secret at ${path}`);
+    process.exit(1);
+  }
+  return secret;
+};
+const HELP = `broker: the platform's secret broker
+  broker list [prefix]                      secret paths
+  broker meta <path>                        version, last change, consumers
+  broker create <path> --generate|--from-stdin
+  broker rotate <path> --generate|--from-stdin
+  broker grant <path> <app> [--version n]   let an app read the secret
+  broker revoke <path> <app>
+  broker get <path>                         print the value
+  broker run --secret ENV=<path> -- <cmd>   run <cmd> with the value in ENV; output redacted`;
+
+if (verb === undefined || verb === 'help' || verb === '--help' || verb === '-h') {
+  console.log(HELP);
+} else if (verb === 'list') {
+  for (const key of Object.keys(store).filter((key) => key.startsWith(path))) console.log(key);
+} else if (verb === 'meta') {
+  const { version, updated, consumers } = need();
+  console.log(JSON.stringify({ path, version, updated, consumers }, null, 2));
+} else if (verb === 'create' || verb === 'rotate') {
+  if (verb === 'create' && store[path] !== undefined) {
+    console.error(`broker: ${path} exists; use rotate`);
+    process.exit(1);
+  }
+  const value = newValue();
+  if (value === undefined || value === '') {
+    console.error('broker: give --generate or --from-stdin');
+    process.exit(1);
+  }
+  const old = store[path];
+  store[path] = { value, version: (old?.version ?? 0) + 1, updated: new Date().toISOString(), consumers: old?.consumers ?? {} };
+  save();
+  console.log(`${verb === 'create' ? 'created' : 'rotated'} ${path} (version ${store[path].version})`);
+} else if (verb === 'grant' || verb === 'revoke') {
+  const secret = need();
+  const app = args[2];
+  if (app === undefined) {
+    console.error(`broker: ${verb} <path> <app>`);
+    process.exit(1);
+  }
+  const at = args.indexOf('--version');
+  if (verb === 'grant') secret.consumers[app] = at === -1 ? 'latest' : Number(args[at + 1]);
+  else delete secret.consumers[app];
+  save();
+  console.log(`${verb === 'grant' ? 'granted' : 'revoked'} ${path} ${verb === 'grant' ? 'to' : 'from'} ${app}`);
+} else if (verb === 'get') {
+  console.log(need().value);
+} else if (verb === 'run') {
+  const dash = args.indexOf('--');
+  const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+  const values: string[] = [];
+  args.slice(1, dash === -1 ? args.length : dash).forEach((arg, index, list) => {
+    if (list[index - 1] !== '--secret') return;
+    const [name = '', ref = ''] = arg.split('=');
+    const secret = store[ref];
+    if (secret === undefined) {
+      console.error(`broker: no secret at ${ref}`);
+      process.exit(1);
+    }
+    env[name] = secret.value;
+    values.push(secret.value);
+  });
+  if (dash === -1) {
+    console.error('broker: run --secret ENV=<path> -- <cmd>');
+    process.exit(1);
+  }
+  const result = Bun.spawnSync(args.slice(dash + 1), { env, stdin: 'inherit' });
+  const redact = (text: string): string => values.reduce((out, value) => out.replaceAll(value, '[redacted]'), text);
+  process.stdout.write(redact(result.stdout.toString()));
+  process.stderr.write(redact(result.stderr.toString()));
+  process.exit(result.exitCode);
+} else {
+  console.error(`broker: unknown command ${verb}\n${HELP}`);
+  process.exit(1);
+}

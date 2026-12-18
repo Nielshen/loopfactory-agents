@@ -2,7 +2,8 @@
  * Prompt-TDD rule (docs/plan/evals.md, section 9.1; ADR 0002): skill and agent text changes
  * test first. Prompt text is every file inside the plugin's skill and agent
  * locations (`src/eval/targets.ts`, read from `.claude-plugin/plugin.json`),
- * and the plugin's hooks, which count as text of every agent. A changed file
+ * and the plugin's hooks, which count as text of every agent; the tool
+ * guards in `hooks/guards/` are unit-tested and need no case. A changed file
  * there that belongs to no skill or agent is a finding: the rule fails
  * closed.
  *
@@ -50,6 +51,7 @@ import {
   caseNames,
   hashCase,
   hashTargets,
+  isGuardFile,
   isHookFile,
   isPromptText,
   layoutPaths,
@@ -371,7 +373,7 @@ async function changedPromptFiles(
   return [...new Set([...changed, ...added])]
     .filter(
       (path) =>
-        isHookFile(path) ||
+        (isHookFile(path) && !isGuardFile(path)) ||
         layouts.some((layout) => isPromptText(path, layout)),
     )
     .toSorted();

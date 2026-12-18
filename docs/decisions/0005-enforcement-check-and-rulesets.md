@@ -73,3 +73,17 @@ every run ([agent baselines](../spikes/agent-baselines.md),
 on main-session turns; it costs one Bun start (about 7 ms, measured over 50 calls) and no tokens
 unless it blocks, and a block costs one more turn of the agent that wrote the long report. Any
 further local hook still needs an eval case that shows it helps and a measured cost per turn.
+
+## Amendment (2026-12-14): a third plugin hook, the secret guard
+
+A `PreToolUse` hook on `Bash`, `Read` and `Grep` (`hooks/guards/secret-guard.ts`, issue #5) holds
+commands that would print a secret value into the session (`cat .env`, `printenv`,
+`kubectl get secret -o yaml`, `bao kv get`, password-manager reads) and reads of secret files with
+`ask`: a person in the permission prompt may allow one
+command, a headless run has nobody to answer and is refused, and the reason names the broker way.
+A repo extends the list under `secretGuard.commands` in `harness.config.ts`, read as text, never
+run. Its promise is deterministic, so unit tests of the matcher stand in for the eval case:
+`prompt-tdd` asks no case for `hooks/guards/`, but the guards stay in the record hashes, so a
+guard change stales the records. It costs one Bun start per call (about 8 ms, measured over 50
+calls) and no tokens unless it asks; the hook entry's timeout bounds a slow repo pattern. Best
+effort: least privilege and short-lived credentials on the platform are the real protection.
