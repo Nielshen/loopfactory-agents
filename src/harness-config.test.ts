@@ -78,6 +78,8 @@ describe('harness config', () => {
       check: DEFAULT_CHECK,
       copies: [],
       fileSize: DEFAULT_FILE_SIZE,
+      generated: [],
+      interfaces: [],
     });
     const dir = await tempDir();
     await writeFile(
@@ -156,6 +158,74 @@ describe('harness config', () => {
       [{ source: 'a', copy: 'b', regions: 'yes' }],
     ])
       expect(() => parseHarnessConfig({ copies })).toThrow('copies');
+  });
+
+  test('generated takes a path, sources and a command; it never regenerates by default', () => {
+    expect(
+      parseHarnessConfig({
+        generated: [
+          {
+            path: 'web/src/api/gen',
+            from: ['crates/api/**', 'crates/api/tests/generate.rs'],
+            command: ['cargo', 'test', '--test', 'generate'],
+          },
+          {
+            path: 'gen',
+            from: ['src'],
+            command: ['make'],
+            cwd: 'tools',
+            regenerate: 'changed',
+          },
+        ],
+      }).generated,
+    ).toEqual([
+      {
+        path: 'web/src/api/gen',
+        from: ['crates/api/**', 'crates/api/tests/generate.rs'],
+        command: ['cargo', 'test', '--test', 'generate'],
+        regenerate: 'never',
+      },
+      {
+        path: 'gen',
+        from: ['src'],
+        command: ['make'],
+        cwd: 'tools',
+        regenerate: 'changed',
+      },
+    ]);
+    const ok = { path: 'gen', from: ['src'], command: ['make'] };
+    for (const generated of [
+      'gen',
+      [{ path: 'gen' }],
+      [{ ...ok, path: '/abs' }],
+      [{ ...ok, path: 'gen/' }],
+      [{ ...ok, from: [] }],
+      [{ ...ok, from: ['../src'] }],
+      [{ ...ok, command: [] }],
+      [{ ...ok, command: 'make' }],
+      [{ ...ok, regenerate: 'ci' }],
+      [{ ...ok, cwd: '../x' }],
+    ])
+      expect(() => parseHarnessConfig({ generated })).toThrow('generated');
+  });
+
+  test('interfaces takes a snapshot file and one of four kinds', () => {
+    const interfaces = [
+      { snapshot: 'routes.snapshot.json', kind: 'routes' },
+      { snapshot: 'test/component.wit.snapshot', kind: 'wit' },
+      { snapshot: 'protocol/v1/ops.v1.json', kind: 'ops' },
+      { snapshot: 'packages/ui/exports.json', kind: 'exports' },
+    ] as const;
+    expect(parseHarnessConfig({ interfaces }).interfaces).toEqual(interfaces);
+    for (const bad of [
+      'x',
+      [{ snapshot: 'a.json' }],
+      [{ snapshot: 'a.json', kind: 'graphql' }],
+      [{ snapshot: '../a.json', kind: 'routes' }],
+    ])
+      expect(() => parseHarnessConfig({ interfaces: bad })).toThrow(
+        'interfaces',
+      );
   });
 
   test('public fixtures: defaults on a public boundary, globs to opt in, an error elsewhere', () => {
