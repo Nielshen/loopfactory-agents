@@ -26,7 +26,7 @@ that sees the WIT bindings.
 | `test` | `cargo nextest run --locked`, then `cargo test --doc --locked` (nextest runs no doc tests) |
 | `docs` | `cargo doc --no-deps --locked`; `RUSTDOCFLAGS=-D warnings` at `error` |
 | `unused` | `cargo machete` |
-| `advisories`, `licences`, `sources` | `cargo deny --locked check` (bans included), never cached |
+| `advisories`, `licences`, `sources` | `cargo deny --locked --workspace check` (bans included), never cached |
 | `artifact` | `cargo build --release --target wasm32-wasip2`, its size budget, `wasm-tools validate`, `wasm-tools component wit` against a committed snapshot |
 | `coverage` | `cargo llvm-cov nextest`, CI only |
 | `mutation` | `cargo mutants --in-diff <diff> --test-tool nextest --cap-lints=true`, CI only |
@@ -69,13 +69,16 @@ does. The coverage job adds `llvm-tools` for its run.
 ## Cargo.toml: lints and profiles
 
 [The template](../../shapes/rust-wasm/project/Cargo.toml.tmpl) holds `[workspace.lints]` and the
-release profile. Checked with Rust 1.96 on 2026-12-18: every lint name is known, and the
-expectation rule below behaves as described.
+release profile. Every lint name is known at the pinned Rust 1.100.1: the fixture test
+`src/toolchains/rust-wasm-lists.test.ts` reads `cargo clippy -- -W help` and `rustdoc -W help`
+in a rendered project and finds each name of the file there.
 
 - **Levels.** Lints are `warn` in the file, so the red phase of a test still compiles and
-  `cargo-mutants` can build its mutants; at `'error'` `check` passes `-D warnings`. Four lints
-  are `deny` at both levels: `unsafe_code`, `unsafe_op_in_unsafe_fn`, `allow_attributes` and
-  `allow_attributes_without_reason`. The last two keep the deny-by-default lints failing at
+  `cargo-mutants` can build its mutants; at `'error'` `check` passes `-D warnings`. Seven lints
+  are `deny` at both levels: `unsafe_code`, `unsafe_op_in_unsafe_fn`, `allow_attributes`,
+  `allow_attributes_without_reason`, and `disallowed_methods`, `disallowed_types` and
+  `disallowed_macros`, which carry the architecture's rules (below), so a boundary holds in a
+  `'warn'` repo too. The last two keep the deny-by-default lints failing at
   `'warn'`: without them, a bare `#[allow(clippy::absurd_extreme_comparisons)]` or
   `#[allow(unsafe_code)]` passes a `warn` run (checked with Rust 1.96 on 2026-12-18; with them
   it fails).
@@ -83,16 +86,36 @@ expectation rule below behaves as described.
   `complexity` and `perf` warn. The file does not name `clippy::all`: setting it to `warn` would
   lower `correctness` too. `pedantic` is on as a group, with `priority = -1` so a single lint
   overrides it; `must_use_candidate` and
-  `missing_errors_doc` are allowed. `nursery` is off: its lints have known false positives.
-  `restriction` is never a group (Clippy itself warns against it), only fourteen picks: the five
-  the kit's template already denies (`unwrap_used`, `expect_used`, `panic`, `indexing_slicing`,
+  `missing_errors_doc` are allowed. `nursery` is off as a group, as its lints have known false
+  positives, and on as sixteen picks that are precise in practice: `use_self`, `or_fun_call`,
+  `needless_collect`, `iter_with_drain`, `collection_is_never_read`,
+  `debug_assert_with_mut_call`, `suspicious_operation_groupings`, `trait_duplication_in_bounds`,
+  `type_repetition_in_bounds`, `derive_partial_eq_without_eq`, `equatable_if_let`,
+  `fallible_impl_from`, `string_lit_as_bytes`, `clear_with_drain`,
+  `significant_drop_in_scrutinee` (the fakes hold a `Mutex`) and `cognitive_complexity`.
+  `restriction` is never a group (Clippy itself warns against it), only picks: the five the
+  kit's template already denied (`unwrap_used`, `expect_used`, `panic`, `indexing_slicing`,
   `dbg_macro`), the other panic paths (`todo`, `unimplemented`, `unreachable`, `string_slice`),
   output (`print_stdout`, `print_stderr`), the expectation rule (`allow_attributes`,
-  `allow_attributes_without_reason`) and exhaustive matches (`wildcard_enum_match_arm`). `cargo`
-  is off; its lints target published crates.
+  `allow_attributes_without_reason`), exhaustive matches (`wildcard_enum_match_arm`), the three
+  `disallowed_*` lists, and:
+
+  | Group | Lints | Why |
+  | --- | --- | --- |
+  | Lossy or silent conversions | `as_conversions`, `lossy_float_literal`, `float_cmp_const` | a truncating `as` is how a sequence or size goes wrong; use `From` and `TryFrom` |
+  | Dropped results and errors | `let_underscore_must_use`, `map_err_ignore`, `unused_result_ok`, `try_err`, `unwrap_in_result`, `panic_in_result_fn`, `get_unwrap` | an error path that disappears |
+  | Shared state, no work after the response | `rc_buffer`, `rc_mutex`, `clone_on_ref_ptr`, `mem_forget`, `infinite_loop`, `exit` | the `Send` lesson of the K2 spike |
+  | One way to write a thing | `if_then_some_else_none`, `rest_pat_in_fully_bound_structs`, `same_name_method`, `str_to_string`, `empty_structs_with_brackets`, `unneeded_field_pattern`, `renamed_function_params`, `missing_assert_message`, `self_named_module_files`, `use_debug`, `undocumented_unsafe_blocks`, `multiple_inherent_impl`, `excessive_nesting` | agents' code looks alike |
+
+  `tests_outside_test_module` is not taken: at 1.100.1 it fires on every `#[test]` of an
+  integration test under `tests/` and inside `proptest!`, 168 times in the kit's two templates,
+  where a test module is no clearer. `missing_assert_message` stays quiet in tests. `cargo` is
+  off; its lints target published crates.
 - **rustc and rustdoc.** `missing_docs`, `missing_debug_implementations` (the Rust API
   guidelines' C-DEBUG), `unreachable_pub`, `unused_qualifications`, `let_underscore_drop`, the
-  trivial casts and `rust_2018_idioms`; the rustdoc lints for broken and private links, bare
+  trivial casts, the lifetime lints (`single_use_lifetimes`, `unused_lifetimes`,
+  `redundant_lifetimes`), `unused_macro_rules`, `unit_bindings`, `non_ascii_idents`,
+  `unnameable_types` and `rust_2018_idioms`; the rustdoc lints for broken and private links, bare
   URLs, HTML, backticks, redundant links and crate docs. They fire only under `cargo doc`.
 - **Loosening.** `#[expect(clippy::indexing_slicing, reason = "…")]` on the smallest item. An
   expectation that no longer fires is itself a warning (`unfulfilled_lint_expectations`), so a
@@ -100,13 +123,15 @@ expectation rule below behaves as described.
   [ADR 0003](../decisions/0003-oxlint-oxfmt-knip.md) without a baseline file.
 - **The compiler forbids lowering these; the scan lists the rest.** At both lint levels clippy
   runs with `-F` (forbid) for every lint rustc and Clippy deny by default on the stable channel
-  and every lint the shape denies except `unsafe_code` (`FORBIDDEN_LINTS` in
+  and every lint the shape denies except those one module may expect (`unsafe_code` and the
+  `disallowed_*` lists, `SHAPE_DENIED_EXPECTED`) (`FORBIDDEN_LINTS` in
   `src/toolchains/cargo-lints.ts`, which the fixture test compares with the pinned toolchain).
   The flags travel in `CARGO_ENCODED_RUSTFLAGS`, not after `--`: those arguments reach clippy as
   `CLIPPY_ARGS`, which a build script can replace for its crate. rustc then refuses any `allow`, `warn`
   or `expect` of one of them, and an `allow` of a group that holds one (E0453), however the
   attribute is spelled or built: `r#allow`, a macro's `$level(…)` or `$meta`, `cfg_attr`,
-  `include!`. `unsafe_code` stays at `deny`, as the bindings need their `#[expect]`. The
+  `include!`. `unsafe_code` stays at `deny`, as the bindings need their `#[expect]`, and so do
+  the `disallowed_*` lints, as `host.rs` reads the clock and `log.rs` writes to stderr. The
   `loosened` rule lists every `allow`, `expect` and `warn` attribute with its reason and what it
   weakens, and an attribute a macro builds as unread; it is a list for review, not the guard.
   Its findings are the loosenings the compiler cannot see: in `[workspace.lints]` a lint of the
@@ -120,7 +145,9 @@ expectation rule below behaves as described.
   `CLIPPY_ARGS` or `CLIPPY_CONF_DIR` for its crate, so it is part of the closed set by content:
   a `build.rs` must equal the shape's copy (`shapes/rust-wasm/allowed/build.rs`, the kit's
   `web/dist` embedder) apart from line endings, and a `package.build` naming another file is a
-  finding. A build script that mentions `rustc-env=CLIPPY` or `CLIPPY_ARGS` is a finding even
+  finding. The copy passes every gate of the shape at `'error'` (a fixture test); its one
+  `#![expect]` says that a build script speaks to cargo through `println!` and reads the
+  environment cargo sets. A build script that mentions `rustc-env=CLIPPY` or `CLIPPY_ARGS` is a finding even
   as a copy. An artifact in `harness.config.ts` lies under `target/`, so its budget, validation
   and interface check read what the build wrote.
 - **The configuration is a closed set the shape owns.** Anything outside it is a finding, not a
@@ -153,7 +180,7 @@ expectation rule below behaves as described.
   it stays a finding.
   `toolchain-config` reports a `.clippy.toml`, a `.rustfmt.toml`, a `rust-toolchain` without
   extension and any nested `clippy.toml` or `rustfmt.toml`, which the tools would read instead of
-  or on top of the shape's copies.
+  or on top of the shape's copies; the member files below aside.
 - **`unsafe`.** `deny`, not `forbid`: `wit_bindgen::generate!` emits `unsafe` code, and only the
   bindings module carries `#[expect(unsafe_code, reason = "wit-bindgen generated bindings")]`. A
   pure library crate may still add `#![forbid(unsafe_code)]`.
@@ -174,9 +201,41 @@ expectation rule below behaves as described.
 index and print: a panic there is a failing test, and integration tests under `tests/` are built
 with `cfg(test)`, so they need no `#![allow(clippy::indexing_slicing)]`.
 `avoid-breaking-exported-api = false` lets Clippy suggest signature changes, since an app is not a
-published crate. `doc-valid-idents` adds the platform's mixed-case names. `disallowed-methods`
-and `disallowed-types` start empty; a product adds an entry after a real failure, with a
-`reason`.
+published crate. `doc-valid-idents` adds the platform's mixed-case names. The caps keep a
+function reviewable in one read: 60 lines (`too_many_lines`), 5 arguments, nesting 4
+(`excessive_nesting`), cognitive complexity 15, type complexity 200.
+
+**The architecture's rules as lists.** `disallowed-methods`, `-types` and `-macros` carry the
+rules that were prose, each entry with the reason Clippy prints:
+
+| Disallowed | In | Reason |
+| --- | --- | --- |
+| `SystemTime::now`, `Instant::now` | every crate | time is an input: take it from the Host trait (`host.rs` expects it) |
+| `env::var`, `var_os`, `vars`, `args`, `args_os` | every crate | config comes through kit `Config`, parsed once in `settings.rs` |
+| `thread::spawn`, `thread::sleep`, `process::exit`, the type `process::Command` | every crate | a component has no threads or processes; no work after the response |
+| `fs::File`, `TcpStream`, `TcpListener`, `UdpSocket` | every crate | I/O goes through the kit traits |
+| `LazyLock`, `OnceLock`, `LazyCell`, `OnceCell` | every crate | nothing lives between requests |
+| `print!`, `println!`, `eprint!`, `eprintln!`, `dbg!` | every crate | one log function (`log.rs` expects it) |
+| `Rc`, `RefCell` | the component crate and `crates/kit` | kit traits are `Send + Sync`: `Arc` and `Mutex` (K2 spike) |
+| `HashMap`, `HashSet` | `crates/domain`, `crates/api` | a stable order for golden fixtures, and no random seed import |
+
+The lints are `deny` at both levels; the one module that may use an item says so with
+`#[expect(clippy::disallowed_methods, reason = "…")]`, which `loosened` lists. A list is
+crate-wide: tests are not exempt, and a module cannot be named.
+
+- **One file per member.** Clippy reads the `clippy.toml` nearest to a crate's manifest and
+  merges nothing (checked at 1.100.1: a `HashMap` in `crates/domain` fails, in `crates/kit`
+  passes). So `crates/domain`, `crates/api` and `crates/kit` hold their own copy, which repeats
+  the root's settings and adds its entries; the shape keeps them under
+  `shapes/rust-wasm/members/` until it renders those crates. `toolchain-config` requires each
+  when the project has that crate, as the shape has it, and reports any other nested
+  `clippy.toml`. A crate without one (a `platform` or `chat` crate) takes the root's.
+- **A product may add, never drop.** The three lists, like `deny.toml`'s `bans.deny`, are
+  `extendable`: a product adds entries with their reasons; the shape's entries stay.
+- **Not a list: no `serde_json::Value` or `json!` in `http/`.** A list cannot name a module,
+  and the component crate's integration tests build their JSON with both (in the kit's portal,
+  128 uses in 9 test files, against one in `src/`). The rule
+  needs a check scoped to `src/http/**`, beside the planned `host-seam` rule.
 
 [rustfmt.toml](../../shapes/rust-wasm/project/rustfmt.toml) uses stable options only: the
 toolchain is stable, and unstable ones such as `group_imports` are ignored there with a warning.
@@ -216,7 +275,7 @@ proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 ## deny.toml
 
-[The file](../../shapes/rust-wasm/project/deny.toml) marks the product's own lists; the rest is
+[The file](../../shapes/rust-wasm/project/deny.toml.tmpl) marks the product's own lists; the rest is
 the harness's.
 
 - **Advisories** come from a mirrored RustSec database (`db-urls`); a database older than seven
@@ -224,7 +283,13 @@ the harness's.
 - **Licences** are permissive only (Apache-2.0, with or without the LLVM exception, MIT,
   BSD-3-Clause, ISC, Unicode-3.0, Zlib); a product adds one with a pull request of its own.
 - **Bans.** Two versions of one crate are red unless the product names the duplicate with a
-  reason; wildcards are red. `[bans.build]` refuses executables and scripts in the crates that
+  reason; wildcards are red. `wit-bindgen`, `axum` and `tower-service` are banned with
+  `wrappers`: only the component crate (and, for `tower-service`, the axum crates that bring it)
+  may depend on them, so `domain`, `api` and `kit` cannot name the HTTP frame or the bindings
+  (checked with cargo-deny 0.22.3: a direct parent outside `wrappers` fails). A product adds the
+  crates it never takes after these entries. `cargo deny` runs with `--workspace`: under a root
+  package it otherwise checks only that package's graph, and a member nothing depends on would
+  pass unseen. `[bans.build]` refuses executables and scripts in the crates that
   run at build time (build scripts and proc macros), and `allow-build-scripts` lists the crates
   whose build script may run. The shape ships it empty: an absent list allows every build script,
   an empty one none ([cargo-deny, `[bans.build]`](https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html)).
@@ -346,9 +411,8 @@ To settle in step 22's spike, before anything is wired:
 - that `Cargo.lock` keeps the crates.io source id under source replacement to a sparse mirror,
   so the `[sources]` section passes;
 - `insta`'s and `proptest`'s feature names at the pinned versions, and that `insta` reads `CI`;
-- the lints and configs on Rust 1.100.1 beyond the shape's one-file project, which passes every
-  gate there (settled for that project in step 22: `cargo deny` 0.22.3 also takes `--locked`,
-  `--frozen` and `--offline` before `check`);
+- the lint set on a real app: measured on the kit's two templates (H5's pull request lists the
+  findings per lint), not yet adopted there;
 - that Claude Code sets `CLAUDECODE=1` in every shell an agent runs `check` from;
 - that aarch64 Linux still links with the system linker on Rust 1.100.1, and the gain of mold
   and of `opt-level = 2` for dependencies on the template (no figure is measured);

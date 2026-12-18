@@ -38,7 +38,10 @@ export default lintConfig({
         'the cases that run the real cargo metadata are skipped where cargo is not on the PATH',
     }),
     loosen('loopfactory/restricted-syntax', 'off', {
-      files: ['src/toolchains/rust-wasm.test.ts'],
+      files: [
+        'src/toolchains/rust-wasm.test.ts',
+        'src/toolchains/rust-wasm-lists.test.ts',
+      ],
       reason:
         'the rust-wasm fixture runs only where the pinned Rust toolchain and the cargo tools are installed (CI installs no Rust yet), or when LOOPFACTORY_RUST=1 demands it',
     }),

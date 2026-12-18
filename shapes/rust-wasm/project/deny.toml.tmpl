@@ -35,8 +35,16 @@ private = { ignore = true }
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = false
-# product: crates it never takes, { crate = "name", reason = "..." }
-deny = []
+# The HTTP frame and the WIT bindings belong to the component crate
+# ({{app}}): no other crate of the workspace may depend on them directly.
+# `wrappers` names the only crates that may; tower-service also comes
+# through axum. A product adds the crates it never takes after these
+# entries, { crate = "name", reason = "..." }; the shape's entries stay.
+deny = [
+  { crate = "wit-bindgen", wrappers = ["{{app}}"], reason = "the WIT bindings live in the component crate's host.rs only" },
+  { crate = "axum", wrappers = ["{{app}}"], reason = "the HTTP frame belongs to the component crate; domain, api and kit stay free of it" },
+  { crate = "tower-service", wrappers = ["{{app}}", "axum", "axum-core", "tower"], reason = "the request frame belongs to the component crate" },
+]
 # product: accepted duplicates, { crate = "name@version", reason = "..." }
 skip = []
 
