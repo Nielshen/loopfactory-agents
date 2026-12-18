@@ -25,16 +25,15 @@ use = "dev"
 const ROOT = '/repo';
 const OUTSIDE = 'a path dependency outside the repo';
 const REMOTE =
-  'fetches outside code from a git host or a URL; only registry packages of the curated list';
+  'is not a form the curated list allows (a version range or tag, npm:, catalog:, workspace:, or a path in the repo); git, URLs and other protocols fetch outside code';
 
 function npm(
   manifest: unknown,
-  options: { file?: string; kitRegistry?: boolean; repo?: string[] } = {},
+  options: { file?: string; repo?: string[] } = {},
 ): string[] {
   return npmFindings(options.file ?? 'web/package.json', manifest, {
     list: LIST,
     repo: options.repo ?? [ROOT],
-    kitRegistry: options.kitRegistry ?? false,
   }).map((finding) => finding.message);
 }
 
@@ -139,12 +138,51 @@ describe('curated-deps: npm dependencies', () => {
     ]);
   });
 
-  test("the kit's scope from a registry passes only with a kit registry", () => {
-    const manifest = { dependencies: { '@loopfactory/tokens': '0.1.0' } };
-    expect(npm(manifest)).toEqual([
-      containing("@loopfactory/tokens: the kit's packages come as workspace:"),
+  test("the kit's scope passes only from the workspace or the repo", () => {
+    for (const spec of ['0.1.0', 'latest', 'npm:@loopfactory/tokens@0.1.0'])
+      expect(npm({ dependencies: { '@loopfactory/tokens': spec } })).toEqual([
+        containing(
+          "@loopfactory/tokens: the kit's packages come as workspace: or a path in the repo",
+        ),
+      ]);
+  });
+
+  test('spec forms are a closed set: other protocols fail under a listed name', () => {
+    expect(
+      npm({
+        dependencies: {
+          react: 'jsr:@evil/react',
+          'react-dom': 'portal:../../outside',
+          vite: 'patch:vite@npm%3A8#~/p.patch',
+          r: 'npm:react@github:evil/react',
+          s: 'npm:react@^19',
+          t: 'catalog:',
+          u: 'catalog:',
+        },
+        devDependencies: { vite: 'next', react: '>=19.0.0 <20 || ~18.3' },
+      }),
+    ).toEqual([
+      `dependencies: react: jsr:@evil/react ${REMOTE}`,
+      `dependencies: react-dom: portal:../../outside ${REMOTE}`,
+      `dependencies: vite: patch:vite@npm%3A8 ${REMOTE}`,
+      `dependencies: r: npm:react@github:evil/react ${REMOTE}`,
+      containing('dependencies: t is not on the curated list'),
+      containing('dependencies: u is not on the curated list'),
     ]);
-    expect(npm(manifest, { kitRegistry: true })).toEqual([]);
+  });
+
+  test('patch files must lie in the repo', () => {
+    expect(
+      npm(
+        {
+          patchedDependencies: { 'react@19.3.1': 'patches/react.patch' },
+          pnpm: { patchedDependencies: { 'vite@8': '../../outside.patch' } },
+        },
+        { file: 'package.json' },
+      ),
+    ).toEqual([
+      'pnpm.patchedDependencies: vite@8: the patch ../../outside.patch is outside the repo; a patch to a package is code in this repo',
+    ]);
   });
 });
 

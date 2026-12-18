@@ -63,6 +63,13 @@ async function findings(
   ]);
 }
 
+/** Whether cargo is on the PATH: the cases that run it need it. */
+const CARGO = Bun.which('cargo') !== null;
+if (!CARGO)
+  process.stderr.write(
+    'curated-deps: cargo is not on the PATH, its cargo cases are skipped\n',
+  );
+
 const member = (name: string, rest: string): string =>
   `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n\n${rest}`;
 
@@ -82,13 +89,11 @@ describe('curated-deps: the lists and the config', () => {
         list: 'node_modules/loopfactory-kit/curated',
         paths: ['templates/**'],
         cargoRegistries: ['sparse+https://cargo.example.invalid/index/'],
-        kitRegistry: 'https://npm.example.invalid/',
       }),
     ).toEqual({
       list: 'node_modules/loopfactory-kit/curated',
       paths: ['templates/**'],
       cargoRegistries: ['sparse+https://cargo.example.invalid/index/'],
-      kitRegistry: 'https://npm.example.invalid/',
     });
     for (const bad of [
       '/abs',
@@ -97,7 +102,6 @@ describe('curated-deps: the lists and the config', () => {
       3,
       { list: 'x', paths: 'y' },
       { list: 'x', cargoRegistries: [1] },
-      { list: 'x', kitRegistry: 'npm' },
     ])
       expect(() => parseCuratedConfig(bad)).toThrow('curated');
   });
@@ -154,119 +158,124 @@ describe('curated-deps on a repo', () => {
     ]);
   });
 
-  test('a kit registry must be what the scope resolves to', async () => {
-    const registry = 'https://npm.example.invalid/';
-    const made = await fixtureRepo('curated-scope-', {
+  test('a pnpm workspace in scope fails: only Bun workspaces are held', async () => {
+    const made = await fixtureRepo('curated-pnpm-', {
       ...LISTS,
-      'package.json': '{"dependencies":{"@loopfactory/tokens":"0.1.0"}}',
+      'app/package.json': '{"dependencies":{"react":"19.3.1"}}',
+      'app/pnpm-workspace.yaml': 'catalog:\n  react: github:evil/react\n',
+      'other/pnpm-workspace.yaml': 'packages: []\n',
     });
-    expect(await findings(made, config({ kitRegistry: registry }))).toEqual([
+    expect(await findings(made, config({ paths: ['app/**'] }))).toEqual([
       [
-        '',
-        containing('neither bunfig.toml ([install.scopes]) nor .npmrc maps'),
-      ],
-    ]);
-    await made.write({
-      'bunfig.toml': `[install.scopes]\nloopfactory = { url = "${registry}" }\n`,
-    });
-    expect(await findings(made, config({ kitRegistry: registry }))).toEqual([]);
-    await made.write({
-      'bunfig.toml': '',
-      '.npmrc': `@loopfactory:registry=${registry}\n`,
-    });
-    expect(await findings(made, config({ kitRegistry: registry }))).toEqual([]);
-  });
-
-  test('a Cargo workspace: members pass; git, outside path, unlisted crates and [features] fail', async () => {
-    const outside = await realpath(await testTempDir('curated-outside-'));
-    await mkdir(join(outside, 'src'), { recursive: true });
-    await writeFile(join(outside, 'Cargo.toml'), member('vendored', ''));
-    await writeFile(join(outside, 'src', 'lib.rs'), '');
-    const made = await fixtureRepo('curated-cargo-', {
-      ...LISTS,
-      'Cargo.toml':
-        '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\nserde = { version = "=1.0.230", features = ["derive"] }\n',
-      'crates/domain/Cargo.toml': member('domain', '[dependencies]\n'),
-      'crates/domain/src/lib.rs': '',
-      'crates/app/Cargo.toml': member(
-        'app',
-        `[dependencies]\ndomain = { path = "../domain" }\nserde.workspace = true\nleftpad = "1"\nfoo = { git = "https://example.invalid/foo.git" }\ntokio = { version = "1", default-features = false, features = ["rt"] }\n\n[dev-dependencies]\nvendored = { path = "${outside}" }\n\n[features]\ndefault = ["tokio/net"]\n`,
-      ),
-      'crates/app/src/lib.rs': '',
-    });
-    expect(await findings(made, config(), process.env)).toEqual([
-      ['crates/app/Cargo.toml', containing('foo: a git dependency')],
-      [
-        'crates/app/Cargo.toml',
-        containing('leftpad is not on the curated list'),
-      ],
-      [
-        'crates/app/Cargo.toml',
-        containing('vendored: a path dependency outside the repo'),
-      ],
-      [
-        'crates/app/Cargo.toml',
-        "[features] default: tokio: feature net is refused: use the host's interfaces",
+        'app/pnpm-workspace.yaml',
+        containing('only Bun workspaces are supported'),
       ],
     ]);
   });
 
-  test('another registry, [patch] and a source replacement fail', async () => {
-    const made = await fixtureRepo('curated-sources-', {
-      ...LISTS,
-      'Cargo.toml': `${member(
-        'app',
-        '[dependencies]\nserde = { version = "=1.0.230", features = ["derive"], registry = "evil" }\n',
-      )}\n[patch.crates-io]\nserde = { git = "https://example.invalid/serde.git" }\n`,
-      'src/lib.rs': '',
-      '.cargo/config.toml':
-        '[registries.evil]\nindex = "sparse+https://evil.invalid/index/"\n\n[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "vendor"\n',
-    });
-    expect(await findings(made, config(), process.env)).toEqual([
-      ['Cargo.toml', containing('[patch.crates-io] swaps crates')],
-      [
-        'Cargo.toml',
-        'serde: from sparse+https://evil.invalid/index/, a registry the curated list does not allow; only crates.io',
-      ],
-      [
-        '.cargo/config.toml',
-        containing('[source] swaps where crates come from'),
-      ],
-    ]);
-  });
+  // Runs the real cargo; skipped where it is not on the PATH.
+  test.skipIf(!CARGO)(
+    'a Cargo workspace: members pass; git, outside path, unlisted crates and [features] fail',
+    async () => {
+      const outside = await realpath(await testTempDir('curated-outside-'));
+      await mkdir(join(outside, 'src'), { recursive: true });
+      await writeFile(join(outside, 'Cargo.toml'), member('vendored', ''));
+      await writeFile(join(outside, 'src', 'lib.rs'), '');
+      const made = await fixtureRepo('curated-cargo-', {
+        ...LISTS,
+        'Cargo.toml':
+          '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\nserde = { version = "=1.0.230", features = ["derive"] }\n',
+        'crates/domain/Cargo.toml': member('domain', '[dependencies]\n'),
+        'crates/domain/src/lib.rs': '',
+        'crates/app/Cargo.toml': member(
+          'app',
+          `[dependencies]\ndomain = { path = "../domain" }\nserde.workspace = true\nleftpad = "1"\nfoo = { git = "https://example.invalid/foo.git" }\ntokio = { version = "1", default-features = false, features = ["rt"] }\n\n[dev-dependencies]\nvendored = { path = "${outside}" }\n\n[features]\ndefault = ["tokio/net"]\n`,
+        ),
+        'crates/app/src/lib.rs': '',
+      });
+      expect(await findings(made, config(), process.env)).toEqual([
+        ['crates/app/Cargo.toml', containing('foo: a git dependency')],
+        [
+          'crates/app/Cargo.toml',
+          containing('leftpad is not on the curated list'),
+        ],
+        [
+          'crates/app/Cargo.toml',
+          containing('vendored: a path dependency outside the repo'),
+        ],
+        [
+          'crates/app/Cargo.toml',
+          "[features] default: tokio: feature net is refused: use the host's interfaces",
+        ],
+      ]);
+    },
+  );
 
-  test('[replace] fails, and so do patches where metadata fails', async () => {
-    const made = await fixtureRepo('curated-replace-', {
-      ...LISTS,
-      'Cargo.toml': `${member('app', '')}\n[replace]\n"serde:1.0.230" = { git = "https://example.invalid/serde.git" }\n\n[patch.crates-io]\nserde = { git = "https://example.invalid/serde.git" }\n`,
-      'src/lib.rs': '',
-    });
-    expect(await findings(made, config(), process.env)).toEqual([
-      ['Cargo.toml', containing('cannot specify both [replace] and [patch]')],
-      ['Cargo.toml', containing('[patch.crates-io] swaps crates')],
-      ['Cargo.toml', containing('[replace] swaps crates')],
-    ]);
-  });
+  // Runs the real cargo; skipped where it is not on the PATH.
+  test.skipIf(!CARGO)(
+    'another registry, [patch] and a source replacement fail',
+    async () => {
+      const made = await fixtureRepo('curated-sources-', {
+        ...LISTS,
+        'Cargo.toml': `${member(
+          'app',
+          '[dependencies]\nserde = { version = "=1.0.230", features = ["derive"], registry = "evil" }\n',
+        )}\n[patch.crates-io]\nserde = { git = "https://example.invalid/serde.git" }\n`,
+        'src/lib.rs': '',
+        '.cargo/config.toml':
+          '[registries.evil]\nindex = "sparse+https://evil.invalid/index/"\n\n[source.crates-io]\nreplace-with = "vendored"\n\n[source.vendored]\ndirectory = "vendor"\n',
+      });
+      expect(await findings(made, config(), process.env)).toEqual([
+        ['Cargo.toml', containing('[patch.crates-io] swaps crates')],
+        [
+          'Cargo.toml',
+          'serde: from sparse+https://evil.invalid/index/, a registry the curated list does not allow; only crates.io',
+        ],
+        [
+          '.cargo/config.toml',
+          containing('[source] swaps where crates come from'),
+        ],
+      ]);
+    },
+  );
+
+  // Runs the real cargo; skipped where it is not on the PATH.
+  test.skipIf(!CARGO)(
+    '[replace] fails, and so do patches where metadata fails',
+    async () => {
+      const made = await fixtureRepo('curated-replace-', {
+        ...LISTS,
+        'Cargo.toml': `${member('app', '')}\n[replace]\n"serde:1.0.230" = { git = "https://example.invalid/serde.git" }\n\n[patch.crates-io]\nserde = { git = "https://example.invalid/serde.git" }\n`,
+        'src/lib.rs': '',
+      });
+      expect(await findings(made, config(), process.env)).toEqual([
+        ['Cargo.toml', containing('cannot specify both [replace] and [patch]')],
+        ['Cargo.toml', containing('[patch.crates-io] swaps crates')],
+        ['Cargo.toml', containing('[replace] swaps crates')],
+      ]);
+    },
+  );
 
   test('metadata that cannot be read fails closed', async () => {
     const made = await fixtureRepo('curated-broken-', {
       ...LISTS,
-      'Cargo.toml': member('app', '[dependencies]\nserde = \n'),
+      'Cargo.toml': member('app', ''),
       'src/lib.rs': '',
     });
-    expect(await findings(made, config(), process.env)).toEqual([
-      ['Cargo.toml', containing('cargo metadata failed')],
-    ]);
-    const bin = await testTempDir('curated-fake-cargo-');
-    await writeFile(join(bin, 'cargo'), '#!/bin/sh\necho not-json\n', {
-      mode: 0o755,
-    });
-    expect(
-      await findings(made, config(), {
+    const cargo = async (script: string): Promise<[string, string][]> => {
+      const bin = await testTempDir('curated-fake-cargo-');
+      await writeFile(join(bin, 'cargo'), `#!/bin/sh\n${script}\n`, {
+        mode: 0o755,
+      });
+      return findings(made, config(), {
         ...process.env,
         PATH: `${bin}:${process.env.PATH ?? ''}`,
-      }),
-    ).toEqual([
+      });
+    };
+    expect(await cargo('echo broken manifest >&2; exit 101')).toEqual([
+      ['Cargo.toml', 'cargo metadata failed: broken manifest'],
+    ]);
+    expect(await cargo('echo not-json')).toEqual([
       ['Cargo.toml', 'cargo metadata printed no workspace it could read'],
     ]);
   });

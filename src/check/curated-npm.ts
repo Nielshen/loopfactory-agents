@@ -10,15 +10,22 @@
  *   (Yarn, Bun), `pnpm.overrides`, and Bun's `catalog` and `catalogs`, at the
  *   top level or under `workspaces`. A `$name` reference is the direct
  *   dependency's own spec, held there.
- * - `workspace:` passes. A file spec, as npm reads one (`.`, `..`, `./`,
- *   `../`, `/`, `~/`, a drive letter, `file:`, `link:`, a tarball name),
- *   passes inside the repo after symbolic links; `~/` is the home
- *   directory, so outside. Git, URL and `owner/repo` specs are red. An
- *   `npm:` alias is held by the package it installs.
- * - The kit's own packages (`@loopfactory/*`) pass as `workspace:` or from
- *   the repo; from a registry only when `curated.kitRegistry` names the
- *   registry the scope resolves to (`curated-deps.ts` checks the mapping),
- *   since an unmapped scope can be taken on the public registry.
+ * - A spec has one of a closed set of forms; any other is red (`jsr:`,
+ *   `portal:`, `patch:`, `git+…`, `github:`, a URL, `owner/repo`, …):
+ *   - a version range or a dist-tag, held by the package's name;
+ *   - `npm:<name>@<range>`, held by the package it installs, whose range
+ *     must be a range or a tag too;
+ *   - `catalog:`, held by the package's name (the catalog entry is held
+ *     where it is written);
+ *   - `workspace:`, which passes;
+ *   - a file spec as npm reads one (`.`, `..`, `./`, `../`, `/`, `~/`, a
+ *     drive letter, `file:`, `link:`, a tarball name), which passes inside
+ *     the repo after symbolic links; `~/` is the home directory, so outside.
+ * - `patchedDependencies` and `pnpm.patchedDependencies` name patch files:
+ *   each must lie in the repo.
+ * - The kit's own packages (`@loopfactory/*`) pass only as `workspace:` or a
+ *   path in the repo: from a registry, the scope could resolve on the
+ *   public one.
  * - The harness itself passes as a dev dependency (the `pins` rule holds
  *   its form). Versions are the kit's pins, not the list's: a range is not
  *   this rule's concern.
@@ -31,21 +38,22 @@ import { isRecord } from './shared.ts';
 import type { Finding } from './shared.ts';
 
 /** The kit's own packages. */
-export const KIT_SCOPE = '@loopfactory';
+const KIT_SCOPE = '@loopfactory';
 const SHIPPED = [
   'dependencies',
   'peerDependencies',
   'optionalDependencies',
 ] as const;
-/** npm specifiers that fetch code from a git host or a URL. */
-const REMOTE_SPEC =
-  /^(?:git\+|git:|git@|github:|gitlab:|bitbucket:|gist:|https?:)/u;
-/** `owner/repo` or `owner/repo#ref`, npm's GitHub shorthand. */
-const GITHUB_SHORTHAND = /^[\w.-]+\/[\w.-]+(?:#.*)?$/u;
+/** What a version range or a dist-tag never holds: a protocol, a path, a ref. */
+const NOT_A_RANGE = /[:/\\#]/u;
+/** The forms a spec may take, for the message. */
+const FORMS =
+  'a version range or tag, npm:, catalog:, workspace:, or a path in the repo';
 /** What npm-package-arg reads as a file or directory. */
 const FILE_SPEC = /^(?:file:|link:|\.|~\/|\/|\\|[a-z]:)/iu;
 const TARBALL = /\.(?:tgz|tar\.gz|tar)$/iu;
-const HOME = /^(?:file:|link:)?~\//u;
+/** A protocol of two letters or more: one letter is a Windows drive. */
+const PROTOCOL = /^[a-z][a-z\d+.-]+:/iu;
 /** The last package of an override or resolution key: `a/b`, `**\/@s/b`, `b@^1`. */
 const KEY_PACKAGE = /(@[^/@]+\/[^/@]+|[^/@]+)(?:@[^/]*)?$/u;
 
@@ -62,14 +70,39 @@ export function npmFindings(
     ...plainEntries(manifest.devDependencies, 'devDependencies', 'dev'),
     ...swapEntries(manifest),
   ];
-  return entries.flatMap((entry) =>
-    entry.problem === undefined
-      ? packageFindings(entry, held).map((message) => ({
-          file,
-          message: `${entry.where}: ${message}`,
-        }))
-      : [{ file, message: entry.problem }],
-  );
+  return [
+    ...entries.flatMap((entry) =>
+      entry.problem === undefined
+        ? packageFindings(entry, held).map((message) => ({
+            file,
+            message: `${entry.where}: ${message}`,
+          }))
+        : [{ file, message: entry.problem }],
+    ),
+    ...patchFindings(manifest, held).map((message) => ({ file, message })),
+  ];
+}
+
+/** Patch files of `patchedDependencies` outside the repo. */
+function patchFindings(
+  manifest: Record<string, unknown>,
+  context: NpmContext & { readonly dir: string },
+): string[] {
+  const pnpm = isRecord(manifest.pnpm) ? manifest.pnpm : {};
+  return [
+    ['patchedDependencies', manifest.patchedDependencies],
+    ['pnpm.patchedDependencies', pnpm.patchedDependencies],
+  ].flatMap(([where, table]) => {
+    if (table === undefined) return [];
+    if (!isRecord(table)) return [`${String(where)} is not an object`];
+    return Object.entries(table).flatMap(([name, patch]) =>
+      typeof patch === 'string' && inRepo(patch, context)
+        ? []
+        : [
+            `${String(where)}: ${name}: the patch ${String(patch)} is outside the repo; a patch to a package is code in this repo`,
+          ],
+    );
+  });
 }
 
 /** The entries of every table that can swap what is installed. */
@@ -156,27 +189,23 @@ function packageFindings(
   const { name, spec } = entry;
   if (entry.section === 'dev' && name === HARNESS_PACKAGE) return [];
   if (spec.startsWith('workspace:')) return [];
-  if (REMOTE_SPEC.test(spec) || GITHUB_SHORTHAND.test(spec))
-    return [
-      `${name}: ${spec.replace(/#.*$/u, '')} fetches outside code from a git host or a URL; only registry packages of the curated list`,
-    ];
-  if (FILE_SPEC.test(spec) || TARBALL.test(spec)) {
-    const target = spec.replace(/^(?:file:|link:)/u, '');
-    const base = context.repo[0] ?? '.';
-    return !HOME.test(spec) &&
-      inside(context.repo, posix.resolve(base, context.dir, target))
+  if (FILE_SPEC.test(spec) || (TARBALL.test(spec) && !PROTOCOL.test(spec)))
+    return inRepo(spec.replace(/^(?:file:|link:)/u, ''), context)
       ? []
       : [
           `${name}: a path dependency outside the repo (${spec}) is outside code; only packages of the curated list, or code in this repo`,
         ];
-  }
-  const real = spec.startsWith('npm:') ? aliasTarget(spec) : name;
+  const alias = spec.startsWith('npm:') ? aliasOf(spec) : undefined;
+  const range = alias?.range ?? spec;
+  if (spec !== 'catalog:' && NOT_A_RANGE.test(range))
+    return [
+      `${name}: ${spec.replace(/#.*$/u, '')} is not a form the curated list allows (${FORMS}); git, URLs and other protocols fetch outside code`,
+    ];
+  const real = alias?.name ?? name;
   if (real.startsWith(`${KIT_SCOPE}/`))
-    return context.kitRegistry
-      ? []
-      : [
-          `${real}: the kit's packages come as workspace: or from the repo; from a registry only once curated.kitRegistry names the registry ${KIT_SCOPE} resolves to`,
-        ];
+    return [
+      `${real}: the kit's packages come as workspace: or a path in the repo, never from a registry, where the scope could resolve on the public one`,
+    ];
   const use = context.list.packages.get(real);
   if (use === undefined)
     return [
@@ -189,19 +218,29 @@ function packageFindings(
     : [];
 }
 
-/** The package an `npm:<name>@<range>` alias installs. */
-function aliasTarget(spec: string): string {
+/** Whether a path, relative to the manifest, lies in the repo; `~/` is home, so outside. */
+function inRepo(
+  path: string,
+  context: NpmContext & { readonly dir: string },
+): boolean {
+  if (path.startsWith('~/')) return false;
+  const base = context.repo[0] ?? '.';
+  return inside(context.repo, posix.resolve(base, context.dir, path));
+}
+
+/** The package an `npm:<name>@<range>` alias installs, and its range. */
+function aliasOf(spec: string): { name: string; range: string } {
   const rest = spec.slice('npm:'.length);
   const at = rest.indexOf('@', rest.startsWith('@') ? 1 : 0);
-  return at === -1 ? rest : rest.slice(0, at);
+  return at === -1
+    ? { name: rest, range: '' }
+    : { name: rest.slice(0, at), range: rest.slice(at + 1) };
 }
 
 export interface NpmContext {
   readonly list: NpmList;
   /** The repo's root as given and as the file system resolves it. */
   readonly repo: readonly string[];
-  /** Whether `curated.kitRegistry` maps the kit's scope to a registry. */
-  readonly kitRegistry: boolean;
 }
 
 interface Entry {

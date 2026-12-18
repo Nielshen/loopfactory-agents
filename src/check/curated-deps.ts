@@ -13,18 +13,16 @@ import { realpath } from 'node:fs/promises';
  *   manifest is red, so a typo cannot turn the rule off.
  * - `cargoRegistries`: registry sources allowed beside crates.io, as
  *   `cargo metadata` prints them (`sparse+https://…/`).
- * - `kitRegistry`: the registry the kit's scope resolves to. With it, the
- *   kit's packages may come from a registry, and `bunfig.toml`
- *   (`[install.scopes]`) or `.npmrc` must map the scope to it.
  *
  * Both lists are read and validated whenever `curated` is set. The Cargo
- * half is `curated-cargo.ts`, the npm half `curated-npm.ts`. Without
- * `curated` the rule passes.
+ * half is `curated-cargo.ts`, the npm half `curated-npm.ts`, which holds Bun's forms
+ * of `package.json`: a `pnpm-workspace.yaml` in scope is red, as its
+ * catalogs and overrides would go unread. Without `curated` the rule passes.
  */
 import { isAbsolute, join, posix, resolve } from 'node:path';
 import { cargoFindings } from './curated-cargo.ts';
 import { parseCrateList, parseJson, parseNpmList } from './curated-lists.ts';
-import { KIT_SCOPE, npmFindings } from './curated-npm.ts';
+import { npmFindings } from './curated-npm.ts';
 import { isRecord, passed, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
@@ -33,14 +31,14 @@ const CRATES_FILE = 'crates.toml';
 const NPM_FILE = 'npm.toml';
 const MANIFESTS = ['Cargo.toml', 'package.json'];
 
-/** `curated` in `harness.config.ts`: a directory, or `{ list, paths, cargoRegistries, kitRegistry }`. */
+/** `curated` in `harness.config.ts`: a directory, or `{ list, paths, cargoRegistries }`. */
 export function parseCuratedConfig(value: unknown): CuratedConfig | undefined {
   if (value === undefined) return undefined;
   const raw = typeof value === 'string' ? { list: value } : value;
   if (!isRecord(raw) || !isRepoDir(raw.list))
     throw configError(
       'curated',
-      'a repo-relative directory holding crates.toml and npm.toml, or { list, paths, cargoRegistries, kitRegistry }',
+      'a repo-relative directory holding crates.toml and npm.toml, or { list, paths, cargoRegistries }',
     );
   const paths = stringList(raw.paths, 'curated.paths', 'manifest globs');
   const cargoRegistries = stringList(
@@ -48,17 +46,10 @@ export function parseCuratedConfig(value: unknown): CuratedConfig | undefined {
     'curated.cargoRegistries',
     'registry sources',
   );
-  const { kitRegistry } = raw;
-  if (
-    kitRegistry !== undefined &&
-    (typeof kitRegistry !== 'string' || !/^https?:\/\//u.test(kitRegistry))
-  )
-    throw configError('curated.kitRegistry', 'a registry URL');
   return {
     list: raw.list,
     paths,
     cargoRegistries,
-    ...(kitRegistry === undefined ? {} : { kitRegistry }),
   };
 }
 
@@ -107,10 +98,9 @@ export async function checkCuratedDeps(
       findings.push({
         message: `curated.paths: ${glob} matches no Cargo.toml or package.json, so the list holds nothing there`,
       });
-  const manifests = all.filter(
-    (file) =>
-      globs.length === 0 || globs.some(({ match }) => match.match(file)),
-  );
+  const inScope = (file: string): boolean =>
+    globs.length === 0 || globs.some(({ match }) => match.match(file));
+  const manifests = all.filter((file) => inScope(file));
   const repo = [...new Set([resolve(root), await realpath(root)])];
   if (typeof crates !== 'string') {
     const cargo = manifests.filter(
@@ -127,11 +117,7 @@ export async function checkCuratedDeps(
     );
   }
   if (typeof npm !== 'string') {
-    const context = {
-      list: npm,
-      repo,
-      kitRegistry: config.kitRegistry !== undefined,
-    };
+    const context = { list: npm, repo };
     for (const file of manifests.filter(
       (path) => posix.basename(path) === 'package.json',
     )) {
@@ -139,8 +125,13 @@ export async function checkCuratedDeps(
       findings.push(...npmFindings(file, parseJson(text), context));
     }
   }
-  if (config.kitRegistry !== undefined)
-    findings.push(...(await scopeFindings(root, config.kitRegistry)));
+  for (const file of files)
+    if (posix.basename(file) === 'pnpm-workspace.yaml' && inScope(file))
+      findings.push({
+        file,
+        message:
+          'only Bun workspaces are supported: the catalogs and overrides of a pnpm workspace would go unread; declare the workspace in package.json',
+      });
   return { rule: RULE, findings: unique(findings), notices: [] };
 }
 
@@ -162,48 +153,6 @@ async function readList<T>(
   }
 }
 
-/**
- * Whether `bunfig.toml` or `.npmrc` maps the kit's scope to `kitRegistry`;
- * a finding when neither does.
- */
-async function scopeFindings(
-  root: string,
-  registry: string,
-): Promise<Finding[]> {
-  const want = registry.replace(/\/+$/u, '');
-  const mapped: string[] = [];
-  const bunfig = Bun.file(join(root, 'bunfig.toml'));
-  if (await bunfig.exists()) {
-    try {
-      const parsed: unknown = Bun.TOML.parse(await bunfig.text());
-      const install = isRecord(parsed) ? parsed.install : undefined;
-      const scopes = isRecord(install) ? install.scopes : undefined;
-      if (isRecord(scopes))
-        for (const key of [KIT_SCOPE, KIT_SCOPE.slice(1)]) {
-          const entry = scopes[key];
-          const url = isRecord(entry) ? entry.url : entry;
-          if (typeof url === 'string') mapped.push(url);
-        }
-    } catch {
-      // An unreadable bunfig maps nothing; the finding below says so.
-    }
-  }
-  const npmrc = Bun.file(join(root, '.npmrc'));
-  if (await npmrc.exists())
-    for (const line of (await npmrc.text()).split('\n')) {
-      const [key, value] = line.split('=', 2).map((part) => part.trim());
-      if (key === `${KIT_SCOPE}:registry` && value !== undefined)
-        mapped.push(value);
-    }
-  return mapped.some((url) => url.replace(/\/+$/u, '') === want)
-    ? []
-    : [
-        {
-          message: `curated.kitRegistry is ${registry}, but neither bunfig.toml ([install.scopes]) nor .npmrc maps ${KIT_SCOPE} to it: an unmapped scope resolves on the public registry`,
-        },
-      ];
-}
-
 function unique(findings: readonly Finding[]): Finding[] {
   const seen = new Set<string>();
   return findings.filter((finding) => {
@@ -221,6 +170,4 @@ export interface CuratedConfig {
   readonly paths: readonly string[];
   /** Registry sources allowed beside crates.io. */
   readonly cargoRegistries: readonly string[];
-  /** The registry the kit's scope resolves to; unset: the kit's packages come from the repo only. */
-  readonly kitRegistry?: string;
 }
