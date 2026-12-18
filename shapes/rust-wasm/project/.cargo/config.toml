@@ -1,0 +1,7 @@
+# Crates come only through the product's registry mirror. Name its sparse
+# index and remove the comment signs; Cargo.lock keeps the crates.io id.
+# [source.crates-io]
+# replace-with = "mirror"
+#
+# [source.mirror]
+# registry = "sparse+https://crates.mirror.example/index/"

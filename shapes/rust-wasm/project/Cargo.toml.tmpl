@@ -1,0 +1,81 @@
+[package]
+name = "{{app}}"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The project is a Cargo workspace of its own.
+[workspace]
+
+# Crates only from the product's curated list, pinned exactly ("=x.y.z").
+[dependencies]
+
+[dev-dependencies]
+
+# Warnings here, so a red test still compiles and cargo-mutants builds its
+# mutants; errors in `check` at `check.lint: 'error'` and in an agent's run.
+# Loosen only with #[expect(lint, reason = "...")] (docs/guides/rust.md in the
+# harness): `#[allow]` is denied at both levels, so a deny-by-default lint
+# cannot be silenced quietly.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+let_underscore_drop = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+indexing_slicing = "warn"
+string_slice = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+wildcard_enum_match_arm = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+bare_urls = "warn"
+invalid_html_tags = "warn"
+unescaped_backticks = "warn"
+redundant_explicit_links = "warn"
+missing_crate_level_docs = "warn"
+
+[lints]
+workspace = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies optimised, the app's own code at opt-level 0. The prebuilt
+# dependency cache must be built with this same profile, or it misses.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+overflow-checks = true

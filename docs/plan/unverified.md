@@ -115,6 +115,10 @@ Nothing was installed or run for this plan. Each point names the step that settl
 - That Bun installs a tag-pinned git dependency for the constructs, and for a private profile
   package over HTTPS with a token ([step 17](build/step-17-platform-shape.md)).
 
+**Toolchains and Rust ([step 22](build/step-22-toolchains.md)).** The tool facts of
+[ADR 0013](../decisions/0013-language-quality-contract.md) were read from docs and releases on
+2026-12-18; the open points are listed in the [Rust guide](../guides/rust.md#unverified).
+
 **Release ([step 14](build/step-14-domain-skills.md)).** Built without a real tag or release run.
 
 - Artifact attestations need a public repo or GitHub Enterprise Cloud (the action's README, read
