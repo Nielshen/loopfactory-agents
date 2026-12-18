@@ -1,12 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  blank,
-  cfgTestRanges,
-  rustViews,
-  stringValue,
-  testPath,
-  testSource,
-} from './rust-source.ts';
+import { blank, cfgTestRanges, rustViews, stringValue } from './rust-source.ts';
 
 describe('rust source', () => {
   test('views: comments go from both, literal contents from the masked one; lifetimes stay', () => {
@@ -37,38 +30,6 @@ describe('rust source', () => {
     expect(stringValue('r#"a "b" c"#')).toBe('a "b" c');
     expect(stringValue('concat!("a")')).toBeUndefined();
     expect(stringValue('A_CONST')).toBeUndefined();
-  });
-
-  test('test paths: test directories, test data and test file names', () => {
-    for (const path of [
-      'tests/a.rs',
-      'a/fixtures/b.rs',
-      'src/a_test.rs',
-      'src/tests.rs',
-    ])
-      expect(testPath(path)).toBe(true);
-    for (const path of [
-      'src/lib.rs',
-      'src/latest.rs',
-      'crates/kit/src/host.rs',
-    ])
-      expect(testPath(path)).toBe(false);
-  });
-
-  test('test sources: a fixtures or testdata directory counts only outside src/', () => {
-    for (const path of [
-      'tests/a.rs',
-      'crates/x/tests/a.rs',
-      'fixtures/a.rs',
-      'src/a_test.rs',
-    ])
-      expect(testSource(path)).toBe(true);
-    for (const path of [
-      'src/fixtures/a.rs',
-      'apps/x/src/testdata/b.rs',
-      'src/lib.rs',
-    ])
-      expect(testSource(path)).toBe(false);
   });
 
   test('a file that starts with #![cfg(test)] is one test range', () => {

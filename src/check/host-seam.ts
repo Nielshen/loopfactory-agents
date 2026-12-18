@@ -5,37 +5,32 @@
  * host-specific lives in the component's `src/host.rs`. Shipped once here
  * instead of as a test in every app.
  *
- * It holds for every wasm app (a directory with `app.toml` beside a
- * `Cargo.toml`) and the Cargo workspace it builds in, the kit's crates
- * included; a component without `app.toml`, such as a platform's own, is
- * no app, and a nested workspace of its own is not the app's.
+ * It holds for every wasm app and the crates Cargo builds into it
+ * (`rust-apps.ts`): the app's own, the kit's and any other it reaches by
+ * path, wherever they lie. A component without `app.toml`, such as a
+ * platform's own, is no app.
  *
- * - **Bindings.** No Rust file of the workspace but an app's `src/host.rs`
- *   names `wasmcloud::`, a `wasmcloud:` interface, `wit_bindgen` or
- *   `generate!` with any bracket. Comments do not count; string literals
- *   do, and so does whitespace around `::` and `!` (`generate ! (`).
- *   Tests and test data are exempt (`testSource` in `rust-source.ts`).
+ * - **Bindings.** No production Rust file of those crates but the app's
+ *   `src/host.rs` names `wasmcloud::`, a `wasmcloud:` interface,
+ *   `wit_bindgen` or `generate!` with any bracket. Comments and test code
+ *   do not count; string literals do, and so does whitespace around `::`
+ *   and `!` (`generate ! (`).
  * - **World.** Every `import`, `include` and foreign `use` of an app's
  *   `wit/world.wit` names a `wasi:` package or one of `HOST_INTERFACES`,
  *   the platform's host interfaces. A named import (`import x: func()`) is
  *   refused: the host would have to supply it.
  *
  * A lexical rule cannot see what a macro expands to or what an exported
- * interface uses; the backstop is the committed import snapshot of the
- * built component (the artifact gate, ADR 0013). The rule fails at every
+ * interface uses, nor a binding under another name (`wasmcloud_component::`,
+ * `use wit_bindgen::generate as g`, `include!` of a file that is not
+ * `.rs`); the backstop is the committed import snapshot of the built
+ * component (the artifact gate, ADR 0013). The rule fails at every
  * `check.lint` level: it is a boundary.
  */
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import {
-  appDirs,
-  cargoWorkspaces,
-  deepestDir,
-  lineAt,
-  rustViews,
-  testSource,
-  workspaceOf,
-} from './rust-source.ts';
+import { rustApps } from './rust-apps.ts';
+import { blank, cfgTestRanges, lineAt, rustViews } from './rust-source.ts';
 import { repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
@@ -68,21 +63,14 @@ export async function checkHostSeam(
 ): Promise<RuleResult> {
   const listed = files ?? (await repoFiles(root));
   const present = new Set(listed);
-  const apps = appDirs(listed);
-  const workspaces = await cargoWorkspaces(root, listed);
-  const scanned = new Set(apps.map((app) => workspaceOf(app, workspaces)));
-  const boundaries = new Set([...workspaces, ...scanned]);
-  const hosts = new Set(apps.map((app) => posix.join(app, HOST_MODULE)));
+  const apps = await rustApps(root, listed);
+  const hosts = new Set(apps.map((app) => posix.join(app.dir, HOST_MODULE)));
   const worlds = apps
-    .map((app) => posix.join(app, WORLD))
+    .map((app) => posix.join(app.dir, WORLD))
     .filter((world) => present.has(world));
-  const sources = listed.filter(
-    (file) =>
-      file.endsWith('.rs') &&
-      !testSource(file) &&
-      !hosts.has(file) &&
-      scanned.has(deepestDir(file, boundaries) ?? ''),
-  );
+  const sources = [...new Set(apps.flatMap((app) => app.sources))]
+    .filter((file) => !hosts.has(file))
+    .toSorted();
   const findings = (
     await Promise.all([
       ...sources.map(async (file) =>
@@ -98,7 +86,8 @@ export async function checkHostSeam(
 
 /** One finding per line of a Rust file that names a host binding. */
 export function bindingFindings(file: string, text: string): Finding[] {
-  const { code } = rustViews(text);
+  const views = rustViews(text);
+  const code = blank(views.code, cfgTestRanges(views.masked));
   const findings: Finding[] = [];
   const seen = new Set<number>();
   for (const [pattern, name] of MARKERS)

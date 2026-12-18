@@ -11,6 +11,20 @@ import {
 
 const FIXTURES = join(import.meta.dir, 'fixtures', 'rust', 'host-seam');
 
+/** A temp repo of the given files. */
+async function repo(
+  files: Record<string, string>,
+): Promise<{ dir: string; files: string[] }> {
+  const dir = await testTempDir('host-seam-repo-');
+  await Promise.all(
+    Object.entries(files).map(async ([path, text]) => {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), text);
+    }),
+  );
+  return { dir, files: Object.keys(files).toSorted() };
+}
+
 /** The green fixture app, with a violation's files over it. */
 async function fixture(
   violation?: string,
@@ -87,31 +101,60 @@ describe('host-seam', () => {
     expect(result.notices).toEqual([]);
   });
 
-  test('an app in a repo workspace: the kit at the root is checked; a component without app.toml is not', async () => {
-    const root = await testTempDir('host-seam-repo-');
-    const files: Record<string, string> = {
-      'Cargo.toml': '[workspace]\nmembers = ["apps/*", "crates/*"]\n',
-      'apps/notes/Cargo.toml': '[package]\nname = "notes"\n',
+  test('the crates built into an app are checked wherever they lie; a platform component and a crate the app does not use are not', async () => {
+    const root = await repo({
+      'Cargo.toml':
+        '[workspace]\nmembers = ["apps/*", "crates/*"]\nexclude = ["vendor/binder", "images/probe"]\n',
+      'apps/notes/Cargo.toml':
+        '[package]\nname = "notes"\n[dependencies]\nkit = { path = "../../crates/kit" }\n',
       'apps/notes/app.toml': 'schema = 1\n',
       'apps/notes/wit/world.wit':
         'world app { import wasi:config/store@0.2.0-rc.1; }\n',
       'apps/notes/src/host.rs': 'wit_bindgen::generate!({});\n',
+      'crates/kit/Cargo.toml': '[package]\nname = "kit"\n',
       'crates/kit/src/lib.rs': 'pub use wasmcloud::nats;\n',
-      'images/probe/Cargo.toml': '[package]\nname = "probe"\n[workspace]\n',
+      'crates/other/Cargo.toml': '[package]\nname = "other"\n',
+      'crates/other/src/lib.rs': 'wit_bindgen::generate!({});\n',
+      'images/probe/Cargo.toml': '[package]\nname = "probe"\n',
       'images/probe/wit/world.wit':
         'world probe { import example:own/thing; }\n',
       'images/probe/src/lib.rs': 'wit_bindgen::generate!({});\n',
-    };
-    await Promise.all(
-      Object.entries(files).map(async ([path, text]) => {
-        await mkdir(dirname(join(root, path)), { recursive: true });
-        await writeFile(join(root, path), text);
-      }),
-    );
-    const result = await checkHostSeam(root, Object.keys(files).toSorted());
+    });
+    const result = await checkHostSeam(root.dir, root.files);
     expect(result.findings.map((finding) => finding.file)).toEqual([
       'crates/kit/src/lib.rs',
     ]);
+  });
+
+  test('a path dependency outside the workspace is red (A: a standalone app and ../../libs; B: an excluded crate with a workspace of its own)', async () => {
+    const binder = 'wit_bindgen::generate!({ world: "x" });\n';
+    const standalone = await repo({
+      'apps/notes/Cargo.toml':
+        '[package]\nname = "notes"\n[workspace]\n[dependencies]\nbinder = { path = "../../libs/binder" }\n',
+      'apps/notes/app.toml': 'schema = 1\n',
+      'apps/notes/src/lib.rs': '',
+      'libs/binder/Cargo.toml': '[package]\nname = "binder"\n',
+      'libs/binder/src/lib.rs': binder,
+    });
+    expect(
+      (await checkHostSeam(standalone.dir, standalone.files)).findings.map(
+        (finding) => finding.file,
+      ),
+    ).toEqual(['libs/binder/src/lib.rs']);
+    const excluded = await repo({
+      'Cargo.toml':
+        '[workspace]\nmembers = ["apps/*"]\nexclude = ["vendor/binder"]\n',
+      'apps/notes/Cargo.toml':
+        '[package]\nname = "notes"\n[dependencies]\nbinder = { path = "../../vendor/binder" }\n',
+      'apps/notes/app.toml': 'schema = 1\n',
+      'vendor/binder/Cargo.toml': '[package]\nname = "binder"\n[workspace]\n',
+      'vendor/binder/src/lib.rs': binder,
+    });
+    expect(
+      (await checkHostSeam(excluded.dir, excluded.files)).findings.map(
+        (finding) => finding.file,
+      ),
+    ).toEqual(['vendor/binder/src/lib.rs']);
   });
 });
 

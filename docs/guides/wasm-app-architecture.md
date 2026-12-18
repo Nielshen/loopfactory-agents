@@ -38,10 +38,13 @@ Rust quality guide's.
    another host, such as Spin or a plain Wasmtime host, by replacing `host.rs`, without
    rewriting the app; and a host upgrade changes one file.
    _Enforced by the `check` rule `host-seam`_ ([src/check/host-seam.ts](../../src/check/host-seam.ts)):
-   it searches every `.rs` file of the repo except the component's `src/host.rs` and tests,
-   comments aside, and fails on `wasmcloud::`, on a `wasmcloud:` interface name, on
-   `wit_bindgen` and on `generate!`. It also fails when `wit/world.wit` imports a package that is
-   neither `wasi:` nor one of the platform's host interfaces.
+   it searches every production `.rs` file of each app (`app.toml` beside `Cargo.toml`) and of
+   every crate the app reaches through path dependencies, the kit included, except the app's
+   `src/host.rs`, comments and test code aside. It fails on `wasmcloud::`, on a `wasmcloud:`
+   interface name, on `wit_bindgen` and on `generate!`, and when `wit/world.wit` imports a
+   package that is neither `wasi:` nor one of the platform's host interfaces. A binding under
+   another name (`wasmcloud_component::`, a renamed `generate`, `include!` of a file that is not
+   `.rs`) is not seen; the component's committed import snapshot is the backstop.
 2. **Only the curated list.** See above. _Why:_ every dependency is code that runs with the
    build's rights (build scripts, procedural macros) and that someone must answer for.
 3. **Stateless per request.** The host may create a fresh instance for every request. Keep

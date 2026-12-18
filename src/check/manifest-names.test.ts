@@ -52,6 +52,8 @@ describe('manifest-names', () => {
       'src/audit.rs:4 PAY_HOST names the host "pay.example.net"',
       'src/audit.rs:5 DEEP_HOSTS names the host "a.b.example.org:8443"',
       'src/audit.rs:6 INSIGHT_CAPABILITY names the capability "insight"',
+      'src/audit.rs:8 LOG_STREAM names the stream "audit-log"',
+      'src/audit.rs:10 EVIL_HOST names the host "evil.example.net"',
     ]);
     expect(result.findings[0]?.message).toContain(
       'is not under [capabilities] messaging streams in app.toml',
@@ -69,12 +71,22 @@ describe('manifest-names', () => {
     ]);
   });
 
-  test('a value the rule cannot read is red', async () => {
+  test('a value the rule cannot read is red: a macro, pairs, a constant whose name two modules of the file share', async () => {
     const { root, files } = await fixture('unreadable');
     const result = await checkManifestNames(root, files);
-    expect(brief(result.findings)).toEqual([
-      "src/built.rs:2 OTHER_SUBJECT: its value cannot be read as names; write a string literal, a list of them, or an enum's variants with an as_str match, so that it can be held against app.toml",
+    expect(
+      result.findings.map(
+        (finding) =>
+          `${finding.file ?? ''}:${finding.line ?? ''} ${finding.message.split(';')[0] ?? ''}`,
+      ),
+    ).toEqual([
+      'src/built.rs:2 OTHER_SUBJECT: its value cannot be read as names',
+      'src/built.rs:4 PAIR_HOSTS: its value cannot be read as names',
+      'src/built.rs:13 X_BUCKET: its value cannot be read as names',
     ]);
+    expect(result.findings[0]?.message).toContain(
+      "write a string literal, a list of them, or an enum's variants with an as_str match",
+    );
   });
 
   test('keyvalue = true takes any bucket; an app.toml without Cargo.toml is no Rust app; a broken one is red', async () => {

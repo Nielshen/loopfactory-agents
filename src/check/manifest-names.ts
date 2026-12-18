@@ -6,10 +6,9 @@
  * here instead of as a test in every app.
  *
  * An app is a directory with `app.toml` and `Cargo.toml`; its code is the
- * Rust files below it, tests and `#[cfg(test)]` items aside. The names are
- * read from its constants of a string type (`&str`, a list of them) or of
- * an enum list (`[Kind; N]`), by the constant's name; a number such as
- * `MAX_STREAMS: usize` is no name:
+ * production Rust of the crates built into it (`rust-apps.ts`), with
+ * `#[cfg(test)]` items aside. The names are read from its constants, by
+ * the constant's name, whatever their type:
  *
  * | Constant | `app.toml` |
  * |---|---|
@@ -24,10 +23,12 @@
  * `app.toml` version 1 has no section for it.
  *
  * A value is a string literal, a list of them, another constant (in the
- * same file, else the only one of that name in the app), or an
- * enum's variants (`Kind::ALL`, `[Kind::A, Kind::B]`), read through the
- * enum's `as_str` match (`Self::A => "a"`). A value the rule cannot read
- * is a finding: name the strings plainly. In the other direction, an
+ * same file, else the only one of that name in the app), or an enum's
+ * variants (`Kind::Audit`, `Kind::ALL`, `[Kind::A, Kind::B]`), read
+ * through the enum's `as_str` match (`Self::A => "a"`). A value the rule
+ * cannot read is a finding: name the strings plainly. Only a constant of a
+ * number, `bool`, `char` or `Option` type that does not read is let pass,
+ * as it names nothing (`MAX_STREAMS: usize`). In the other direction, an
  * `outbound` entry, a bucket, a stream, a `[[call]]` subject and a
  * `platform` capability with no constant are findings; `public` hosts are
  * where the app is served, which the code need not name.
@@ -38,16 +39,15 @@
  */
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
+import { rustApps } from './rust-apps.ts';
+import type { RustApp } from './rust-apps.ts';
 import {
-  appDirs,
   blank,
   cfgTestRanges,
   closingBracket,
-  deepestDir,
   lineAt,
   rustViews,
   stringValue,
-  testSource,
 } from './rust-source.ts';
 import { isRecord, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
@@ -79,23 +79,16 @@ export async function checkManifestNames(
   files?: readonly string[],
 ): Promise<RuleResult> {
   const listed = files ?? (await repoFiles(root));
-  const apps = appDirs(listed);
+  const apps = await rustApps(root, listed);
   const findings = (
-    await Promise.all(
-      apps.map(async (dir) => appFindings(root, dir, listed, apps)),
-    )
+    await Promise.all(apps.map(async (app) => appFindings(root, app)))
   ).flat();
   return { rule: RULE, findings, notices: [] };
 }
 
 /** The findings of one app: its constants against its `app.toml`. */
-async function appFindings(
-  root: string,
-  dir: string,
-  files: readonly string[],
-  apps: readonly string[],
-): Promise<Finding[]> {
-  const manifestFile = posix.join(dir, MANIFEST);
+async function appFindings(root: string, app: RustApp): Promise<Finding[]> {
+  const manifestFile = posix.join(app.dir, MANIFEST);
   const manifestText = await readFile(join(root, manifestFile), 'utf8');
   let parsed: unknown;
   try {
@@ -105,12 +98,9 @@ async function appFindings(
     return [{ file: manifestFile, message: `does not parse: ${reason}` }];
   }
   const sources = await Promise.all(
-    files
-      .filter((file) => file.endsWith('.rs') && !testSource(file))
-      .filter((file) => deepestDir(file, apps) === dir)
-      .map(async (file) =>
-        source(file, await readFile(join(root, file), 'utf8')),
-      ),
+    app.sources.map(async (file) =>
+      source(file, await readFile(join(root, file), 'utf8')),
+    ),
   );
   const code = codeNames(sources);
   return compare(code, manifestOf(parsed), manifestFile, manifestText);
@@ -137,7 +127,7 @@ function codeNames(sources: readonly Source[]): CodeNames {
   const findings: Finding[] = [];
   for (const constant of constants) {
     const kind = KINDS.find(([, pattern]) => pattern.test(constant.name))?.[0];
-    if (kind === undefined || !namesType(constant.type)) continue;
+    if (kind === undefined) continue;
     const { file } = constant.source;
     const line = lineAt(constant.source.code, constant.index);
     const values = resolve(
@@ -147,13 +137,14 @@ function codeNames(sources: readonly Source[]): CodeNames {
       0,
       constant.source,
     );
-    if (values === undefined)
+    if (values === undefined) {
+      if (noNames(constant.type)) continue;
       findings.push({
         file,
         line,
         message: `${constant.name}: its value cannot be read as names; write a string literal, a list of them, or an enum's variants with an as_str match, so that it can be held against app.toml`,
       });
-    else
+    } else
       for (const value of values)
         names.push({ kind, value, constant: constant.name, file, line });
   }
@@ -267,7 +258,11 @@ function resolve(
   return name === undefined ? undefined : [name];
 }
 
-/** A constant outside any `impl` by name: the one in `from`'s file, else the only one in the app. */
+/**
+ * A constant outside any `impl` by name: the one in `from`'s file, else
+ * the only one in the app. Two of that name in the file (in two inline
+ * modules) or none in it and two elsewhere: undefined, so unreadable.
+ */
 function freeConstant(
   name: string,
   from: Source,
@@ -276,20 +271,15 @@ function freeConstant(
   const named = constants.filter(
     (item) => item.name === name && item.owner === undefined,
   );
-  return (
-    named.find((item) => item.source === from) ??
-    (named.length === 1 ? named[0] : undefined)
-  );
+  const local = named.filter((item) => item.source === from);
+  const candidates = local.length > 0 ? local : named;
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-/** A type that holds names: `&str`, a list of them, or a list of an enum (`[Kind; 3]`, `&[Self]`). */
-function namesType(type: string): boolean {
-  const dense = type.replaceAll(/\s+/gu, '');
-  return (
-    /^&(?:'static)?str$/u.test(dense) ||
-    /^&?(?:'static)?\[(?:&(?:'static)?str|(?:[a-z_]\w*::)*[A-Z]\w*)(?:;[^\]]+)?\]$/u.test(
-      dense,
-    )
+/** A number, `bool`, `char` or `Option`: a type that names nothing, so an unread value of it is no finding. */
+function noNames(type: string): boolean {
+  return /^(?:[iu](?:8|16|32|64|128|size)|f32|f64|bool|char|Option\s*<[\s\S]*>)$/u.test(
+    type.trim(),
   );
 }
 
