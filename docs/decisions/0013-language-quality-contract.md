@@ -9,7 +9,9 @@ date: 2026-12-18
 
 Accepted, owner 2026-12-18: the Rust stack as proposed, and strictness per repo: our repos use
 `error`, customer apps default to `warn` and can be switched, the deny-by-default groups always
-fail, and agents always leave zero warnings ([owner decisions](#owner-decisions-2026-12-18)).
+fail, and agents always leave zero warnings; and three speed defaults: `opt-level = 2` for
+dependencies in the dev profile, mold for native Linux builds only, and sccache in CI but off
+locally (read-only in workspaces) ([owner decisions](#owner-decisions-2026-12-18)).
 The shape `rust-wasm` and the toolchain interface with its Rust module are in the repo; `check`
 does not run them yet ([step 22](../plan/build/step-22-toolchains.md)).
 The general rules are in the [quality contract](../guides/quality-contract.md), the Rust
@@ -117,6 +119,12 @@ with a minimum per file; coverage is a report.
 - Accepted as recommended: Clippy's `pedantic` as a whole group; lints at `warn` in
   `Cargo.toml`; config copies with a drift rule; `cargo-vet` only where a crate is admitted to the
   mirror.
+- Speed defaults, confirmed: `[profile.dev.package."*"] opt-level = 2` in the shape (the prebuilt
+  dependency cache uses the same profile); mold for native Linux builds only, set in build images
+  or the environment; sccache in CI and on platform runners, read-only in workspaces, off for
+  local builds. Not adopted: wild, Cranelift and the nightly parallel frontend; `cargo-hakari`
+  only past about 5 crates or on duplicate feature builds
+  ([Rust guide, speed](../guides/rust.md#speed)).
 - Strictness is the per-repo setting of section 2, `error` for our repos and `warn` for the
   shapes customers get, with the listed gates errors in both, and agents always at `error`.
 

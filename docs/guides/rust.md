@@ -206,7 +206,9 @@ the product's sparse mirror; the product names its index there.
 
 Rust has no counterpart to oxc for its linter: Clippy is a driver of `rustc` and needs its type
 information, so linting costs a type check of the crate. The levers are the compiler's, decided
-by the owner on 2026-12-18:
+by the owner on 2026-12-18. Three defaults are owner-confirmed: `opt-level = 2` for
+dependencies in the dev profile, mold for native Linux builds only, and sccache in CI but off
+locally (read-only in workspaces).
 
 | Lever | What it buys | Decision |
 |---|---|---|
