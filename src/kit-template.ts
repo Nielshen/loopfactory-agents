@@ -1,0 +1,307 @@
+/**
+ * The kit template a shape starts from (docs/guides/wasm-app-architecture.md,
+ * "new-app"): `new-app` renders the shape's pieces and copies the template of
+ * `shapes/<shape>/kit.json` over them, at the commit pinned there, and writes
+ * `kit.lock` with the template's name, version, commit and the hash of every
+ * file it copied, so a later `lf-kit update` knows what the copy came from.
+ *
+ * The template supplies the app; the shape supplies the configuration:
+ *
+ * - The toolchains' configs (`rust-toolchain.toml`, `clippy.toml`,
+ *   `deny.toml`, a member's `clippy.toml`, …) and `build.rs` are the closed
+ *   set the shape owns. The template's copy is kept when it passes the
+ *   `toolchain-config` comparison (a product may narrow or extend the lists
+ *   that allow it) or, for `build.rs`, equals the shape's; otherwise the
+ *   shape's copy replaces it, with a note. A config the template lacks comes
+ *   from the shape.
+ * - `package.json` and `.gitignore` are merged; every other shape file the
+ *   template lacks and that the shape marks as a config of its Bun project
+ *   (`web/tsconfig.json`, `web/oxlint.config.ts`, the project's
+ *   `tsconfig.json`) comes from the shape. The shape's own sources go: the
+ *   template brings its own.
+ *
+ * The template's own app name (`wasm-app`, `wasm_app`) is replaced by the
+ * new app's in every file.
+ */
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, posix, relative } from 'node:path';
+import { exec, isRecord } from './check/shared.ts';
+import { configDrift } from './check/toolchain-config.ts';
+import { SHAPES_DIR } from './harness-facts.ts';
+import { shapeDefinition } from './shape.ts';
+import type { ShapeName } from './shape.ts';
+import { mergeJson, mergeLines } from './stubs.ts';
+import { toolchainById } from './toolchains/index.ts';
+import type { Toolchain } from './toolchains/toolchain.ts';
+
+const PIN_FILE = 'kit.json';
+const LOCK_FILE = 'kit.lock';
+const BUILD_SCRIPT = 'build.rs';
+/** Shape files a template without them takes from the shape: its Bun project's configs. */
+const FILLED = ['tsconfig.json', 'web/tsconfig.json', 'web/oxlint.config.ts'];
+
+/** The pin of a shape's kit template; undefined for a shape without one. */
+export async function kitPin(shape: ShapeName): Promise<KitPin | undefined> {
+  const text = await readFile(join(SHAPES_DIR, shape, PIN_FILE), 'utf8').catch(
+    () => undefined,
+  );
+  if (text === undefined) return undefined;
+  const value: unknown = JSON.parse(text);
+  if (
+    !isRecord(value) ||
+    typeof value.repository !== 'string' ||
+    typeof value.path !== 'string' ||
+    typeof value.name !== 'string' ||
+    typeof value.version !== 'string' ||
+    typeof value.commit !== 'string' ||
+    !/^[0-9a-f]{40}$/u.test(value.commit)
+  )
+    throw new Error(`shapes/${shape}/${PIN_FILE} is malformed`);
+  return {
+    repository: value.repository,
+    path: value.path,
+    name: value.name,
+    version: value.version,
+    commit: value.commit,
+  };
+}
+
+/**
+ * The template's files at the pinned commit, by template-relative path,
+ * fetched with git into a temporary directory; a string says why not.
+ */
+export async function fetchKitTemplate(
+  pin: KitPin,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Map<string, string> | string> {
+  const dir = await mkdtemp(join(tmpdir(), 'loopfactory-kit-'));
+  try {
+    return await fetchInto(dir, pin, env);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function fetchInto(
+  dir: string,
+  pin: KitPin,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Map<string, string> | string> {
+  const steps = [
+    ['git', 'init', '-q'],
+    [
+      'git',
+      'fetch',
+      '-q',
+      '--depth',
+      '1',
+      `https://github.com/${pin.repository}.git`,
+      pin.commit,
+    ],
+    ['git', 'checkout', '-q', 'FETCH_HEAD', '--', pin.path],
+  ];
+  for (const command of steps) {
+    const result = await exec(command, { cwd: dir, env });
+    if (result.code !== 0)
+      return `${command.slice(0, 2).join(' ')} failed: ${result.stderr.trim()}`;
+  }
+  return readTree(join(dir, pin.path));
+}
+
+/** The text files under `dir`, by relative path; a string names a binary file. */
+async function readTree(dir: string): Promise<Map<string, string> | string> {
+  const files = new Map<string, string>();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const bytes = await readFile(path);
+    const name = relative(dir, path).split('\\').join('/');
+    try {
+      files.set(name, decoder.decode(bytes));
+    } catch {
+      return `${name} is not UTF-8 text; the copy takes text files only`;
+    }
+  }
+  return files;
+}
+
+/**
+ * The project's files: the template's, renamed to `app`, over the shape's
+ * configuration, and `kit.lock`. `notes` says which template config the
+ * shape's copy replaced and why.
+ */
+export function withKitTemplate(request: {
+  readonly shape: ShapeName;
+  readonly app: string;
+  readonly pin: KitPin;
+  readonly shaped: ReadonlyMap<string, string>;
+  readonly template: ReadonlyMap<string, string>;
+}): { files: Map<string, string>; notes: string[] } {
+  const { shape, app, pin, shaped } = request;
+  const template = new Map(
+    [...request.template].map(([path, text]) => [
+      path,
+      renamed(text, pin.name, app),
+    ]),
+  );
+  const files = new Map(template);
+  const notes: string[] = [];
+  for (const [path, text] of closedSet(shape, shaped, template)) {
+    const own = template.get(path);
+    const kept =
+      own !== undefined &&
+      (path === BUILD_SCRIPT
+        ? own.replaceAll('\r\n', '\n') === text.replaceAll('\r\n', '\n')
+        : passes(shape, path, text, own));
+    if (kept) continue;
+    if (own === undefined && path === BUILD_SCRIPT) continue;
+    files.set(path, text);
+    if (own !== undefined)
+      notes.push(
+        `${path}: the template's copy differs from the shape's; the shape's is used`,
+      );
+  }
+  for (const path of FILLED) {
+    const text = shaped.get(path);
+    if (text !== undefined && !files.has(path)) files.set(path, text);
+  }
+  const manifest = shaped.get('package.json');
+  if (manifest !== undefined)
+    files.set(
+      'package.json',
+      mergeJson(manifest, files.get('package.json') ?? '{}'),
+    );
+  const ignored = shaped.get('.gitignore');
+  if (ignored !== undefined)
+    files.set('.gitignore', mergeLines(ignored, files.get('.gitignore') ?? ''));
+  files.set(LOCK_FILE, lock(pin, template, files));
+  return { files, notes };
+}
+
+/**
+ * `kit.lock` in `dir` with each file's hash read again from disk, after
+ * `new-app` has formatted the copy; nothing without a `kit.lock`.
+ */
+export async function relockKit(dir: string): Promise<void> {
+  const path = join(dir, LOCK_FILE);
+  const text = await readFile(path, 'utf8').catch(() => undefined);
+  if (text === undefined) return;
+  const lock: unknown = JSON.parse(text);
+  if (!isRecord(lock) || !isRecord(lock.files)) return;
+  const files: Record<string, string> = {};
+  for (const name of Object.keys(lock.files))
+    files[name] = sha256(await readFile(join(dir, name), 'utf8'));
+  await writeFile(
+    path,
+    `${JSON.stringify({ ...lock, files }, undefined, 2)}\n`,
+  );
+}
+
+/** `text` with the template's app name replaced by `app`, in its kebab and snake forms. */
+function renamed(text: string, from: string, app: string): string {
+  return text
+    .replaceAll(from, app)
+    .replaceAll(from.replaceAll('-', '_'), app.replaceAll('-', '_'));
+}
+
+/**
+ * The shape's files of the closed set: each toolchain's configs, the member
+ * configs of the crates the template holds, and the build script.
+ */
+function closedSet(
+  shape: ShapeName,
+  shaped: ReadonlyMap<string, string>,
+  template: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const toolchains = shapeDefinition(shape)
+    .toolchains.map((id) => toolchainById(id))
+    .filter((toolchain): toolchain is Toolchain => toolchain !== undefined);
+  const paths = [
+    ...toolchains.flatMap((toolchain) => toolchain.configs),
+    ...toolchains.flatMap((toolchain) =>
+      (toolchain.memberConfigs ?? []).filter((config) =>
+        toolchain.markers.some((marker) =>
+          template.has(posix.join(posix.dirname(config), marker)),
+        ),
+      ),
+    ),
+    BUILD_SCRIPT,
+  ];
+  return new Map(
+    paths.flatMap((path) => {
+      const text = shaped.get(path);
+      return text === undefined ? [] : [[path, text] as const];
+    }),
+  );
+}
+
+/** Whether the template's config passes the shape's comparison. */
+function passes(
+  shape: ShapeName,
+  path: string,
+  shaped: string,
+  own: string,
+): boolean {
+  const name = posix.basename(path);
+  const lists = shapeDefinition(shape)
+    .toolchains.map((id) => toolchainById(id))
+    .find(
+      (toolchain) =>
+        toolchain?.configs.includes(path) === true ||
+        toolchain?.memberConfigs?.includes(path) === true,
+    );
+  return (
+    configDrift(path, shaped, own, {
+      narrowable: lists?.narrowable?.[path] ?? lists?.narrowable?.[name],
+      extendable: lists?.extendable?.[path] ?? lists?.extendable?.[name],
+    }).length === 0
+  );
+}
+
+/** `kit.lock`: the template, its version and commit, and the hash of each file copied as it was written. */
+function lock(
+  pin: KitPin,
+  template: ReadonlyMap<string, string>,
+  files: ReadonlyMap<string, string>,
+): string {
+  const hashes = Object.fromEntries(
+    [...template.keys()]
+      .filter((path) => files.get(path) === template.get(path))
+      .toSorted()
+      .map((path) => [path, sha256(files.get(path) ?? '')]),
+  );
+  return `${JSON.stringify(
+    {
+      template: pin.name,
+      repository: pin.repository,
+      path: pin.path,
+      version: pin.version,
+      commit: pin.commit,
+      files: hashes,
+    },
+    undefined,
+    2,
+  )}\n`;
+}
+
+/** Where a shape's kit template comes from: `shapes/<shape>/kit.json`. */
+export interface KitPin {
+  /** The GitHub repository, `owner/name`. */
+  readonly repository: string;
+  /** The template's directory in it. */
+  readonly path: string;
+  /** The template's own app name, which the copy replaces. */
+  readonly name: string;
+  /** The kit's release; `unreleased` until the kit tags one. */
+  readonly version: string;
+  /** The full commit the template is copied at. */
+  readonly commit: string;
+}
+
+function sha256(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}

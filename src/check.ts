@@ -98,6 +98,7 @@ import { checkToolchainConfig } from './check/toolchain-config.ts';
 import { checkWorkflows } from './check/workflows.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import type { CheckConfig, HarnessConfig } from './harness-config.ts';
+import { nestedWebDirs } from './shape.ts';
 import { toolchainsAt } from './toolchains/index.ts';
 import {
   agentPullRequest,
@@ -182,6 +183,7 @@ export async function check(
         })
       : runTools(root, env, {
           parts,
+          webDirs: nestedWebDirs(config.projects ?? []),
           lint: baseline === undefined,
           check: config.check,
           shard: options.shard,
@@ -469,12 +471,20 @@ async function runTools(
       env,
     });
   if (request.parts.has('types'))
-    tools.push({
-      name: 'types',
-      command: [bun, toolBin('typescript', 'tsc'), '--noEmit'],
-      args: ['--noEmit'],
-      env,
-    });
+    tools.push(
+      {
+        name: 'types',
+        command: [bun, toolBin('typescript', 'tsc'), '--noEmit'],
+        args: ['--noEmit'],
+        env,
+      },
+      ...request.webDirs.map((dir) => ({
+        name: `types:${dir}`,
+        command: [bun, toolBin('typescript', 'tsc'), '--noEmit', '-p', dir],
+        args: ['--noEmit', '-p', dir],
+        env,
+      })),
+    );
   const notes: string[] = [];
   if (request.parts.has('tests')) {
     const tests = await testTool(root, request, env);
@@ -692,6 +702,8 @@ export interface ToolResult {
 
 interface ToolRequest {
   readonly parts: ReadonlySet<Part>;
+  /** Nested Bun projects (a wasm app's `web/`), each typechecked with its own tsconfig. */
+  readonly webDirs: readonly string[];
   /** Lint runs as a tool, not through the baseline rule. */
   readonly lint: boolean;
   readonly check: CheckConfig;

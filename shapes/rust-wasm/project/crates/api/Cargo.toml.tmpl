@@ -1,0 +1,13 @@
+[package]
+name = "{{app}}-api"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "The request and response types of {{app}}'s HTTP API."
+
+[dependencies]
+domain = { package = "{{app}}-domain", path = "../domain", version = "=0.1.0" }
+
+[lints]
+workspace = true

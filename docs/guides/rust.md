@@ -131,7 +131,16 @@ in a rendered project and finds each name of the file there.
   or `expect` of one of them, and an `allow` of a group that holds one (E0453), however the
   attribute is spelled or built: `r#allow`, a macro's `$level(…)` or `$meta`, `cfg_attr`,
   `include!`. `unsafe_code` stays at `deny`, as the bindings need their `#[expect]`, and so do
-  the `disallowed_*` lints, as `host.rs` reads the clock and `log.rs` writes to stderr. The
+  the `disallowed_*` lints, as `host.rs` reads the clock and `log.rs` writes to stderr. Two
+  exceptions come from the code macros write into the crate, found on the kit's `wasm-app`
+  template (checked with Rust 1.100.1 on 2026-12-18):
+  - `clippy::useless_attribute` stays at `deny`, because serde's derives write
+    `#[allow(clippy::useless_attribute)]`.
+  - The `wasm32` step denies the Clippy lints of the set instead of forbidding them, because
+    `wit_bindgen::generate!` writes `#[allow(clippy::all)]` into the bindings.
+
+  The bindings compile for `wasm32` only, so the host step still forbids those lints for every
+  other line, and rustc's lints stay forbidden in both steps. The
   `loosened` rule lists every `allow`, `expect` and `warn` attribute with its reason and what it
   weakens, and an attribute a macro builds as unread; it is a list for review, not the guard.
   Its findings are the loosenings the compiler cannot see: in `[workspace.lints]` a lint of the
@@ -143,8 +152,8 @@ in a rendered project and finds each name of the file there.
   (such a crate builds outside the project, with its own lints) and a path dependency outside
   the project. `default-members` is fine: `--workspace` ignores it. A build script can set
   `CLIPPY_ARGS` or `CLIPPY_CONF_DIR` for its crate, so it is part of the closed set by content:
-  a `build.rs` must equal the shape's copy (`shapes/rust-wasm/allowed/build.rs`, the kit's
-  `web/dist` embedder) apart from line endings, and a `package.build` naming another file is a
+  a `build.rs` must equal the shape's copy (`shapes/rust-wasm/project/build.rs`, which the shape renders: the
+  kit's `web/dist` embedder) apart from line endings, and a `package.build` naming another file is a
   finding. The copy passes every gate of the shape at `'error'` (a fixture test); its one
   `#![expect]` says that a build script speaks to cargo through `println!` and reads the
   environment cargo sets. A build script that mentions `rustc-env=CLIPPY` or `CLIPPY_ARGS` is a finding even
@@ -226,8 +235,8 @@ crate-wide: tests are not exempt, and a module cannot be named.
 - **One file per member.** Clippy reads the `clippy.toml` nearest to a crate's manifest and
   merges nothing (checked at 1.100.1: a `HashMap` in `crates/domain` fails, in `crates/kit`
   passes). So `crates/domain`, `crates/api` and `crates/kit` hold their own copy, which repeats
-  the root's settings and adds its entries; the shape keeps them under
-  `shapes/rust-wasm/members/` until it renders those crates. `toolchain-config` requires each
+  the root's settings and adds its entries; the shape renders them with the crates.
+  `toolchain-config` requires each
   when the project has that crate, as the shape has it, and reports any other nested
   `clippy.toml`. A crate without one (a `platform` or `chat` crate) takes the root's.
 - **A product may add, never drop.** The three lists, like `deny.toml`'s `bans.deny`, are

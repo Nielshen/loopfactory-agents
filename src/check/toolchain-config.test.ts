@@ -247,7 +247,7 @@ describe('checkToolchainConfig', () => {
       {
         file: 'apps/app/crates/domain/clippy.toml',
         message:
-          'missing: the shape rust-wasm has one for this crate; copy shapes/rust-wasm/members/crates/domain/clippy.toml',
+          'missing: the shape rust-wasm writes one for this crate; copy shapes/rust-wasm/project/crates/domain/clippy.toml',
       },
     ]);
   });

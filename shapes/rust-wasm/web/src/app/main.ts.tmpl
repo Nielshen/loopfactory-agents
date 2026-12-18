@@ -1,0 +1,4 @@
+import { TEXT } from '../text/catalogue.ts';
+
+const root = document.querySelector('#app');
+if (root !== null) root.textContent = TEXT.greeting('{{app}}');

@@ -1,0 +1,8 @@
+{
+  "extends": "@nielshen/loopfactory/tsconfig.web.json",
+  "compilerOptions": {
+    "types": ["bun"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}

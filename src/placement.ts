@@ -9,16 +9,17 @@
  * `--facts` gathers, read-only and without a model, the facts of every
  * repo beside the current one (the parent directory, or `--repos`) and of
  * the owner's GitHub repos that are not cloned: managed or not, visibility,
- * product block, projects, workspace packages, toolchain, release stubs and
+ * product block, projects, workspace packages, toolchains, release stubs and
  * recent tags, and size per worktree. The owner's repos may be private, so
  * the facts are printed and written to a file outside any repo (default
  * `~/.cache/loopfactory/placement-facts.json`).
  *
  * With an app, the rule runs as code and prints one table and the
  * recommendation. Per candidate host, stopping at the first failure:
- * not managed or `neverHost`; data boundary differs; stack (toolchain)
- * differs; then a strong reason: the app imports the host's unpublished
- * workspace packages (shared source, computed), or the owner's judgement
+ * not managed or `neverHost`; data boundary differs; stack (the host
+ * lacks one of the shape's toolchains: a wasm app needs Cargo and Bun);
+ * then a strong reason: the app imports the host's unpublished workspace
+ * packages (shared source, computed), or the owner's judgement
  * that it is the same product (`--same-product`, made by the skill from the
  * two summaries). Visibility, release rhythm and worktree size are costs,
  * printed and never a gate.
@@ -237,12 +238,14 @@ function judge(app: NewApp, fact: RepoFacts): Row {
       data: fact.product.dataBoundary,
       result: 'excluded: data boundary',
     };
-  const toolchain = shapeDefinition(app.shape).toolchain;
-  if (fact.toolchain !== toolchain)
+  const lacking = shapeDefinition(app.shape).toolchains.filter(
+    (toolchain) => !fact.toolchains.includes(toolchain),
+  );
+  if (lacking.length > 0)
     return {
       ...row,
       data: 'ok',
-      stack: fact.toolchain ?? 'none',
+      stack: `${fact.toolchains.join('+') || 'none'}, lacks ${lacking.join('+')}`,
       result: 'excluded: stack',
     };
   const unpublished = new Set(
@@ -354,30 +357,63 @@ async function repoFacts(
       ...base,
       note: 'harness.config.ts has no product block of plain literals',
     };
+  const listed = Array.isArray(projects)
+    ? projects.filter(isRecord).flatMap((entry) =>
+        typeof entry.name === 'string' && typeof entry.path === 'string'
+          ? [
+              {
+                name: entry.name,
+                path: entry.path,
+                ...(typeof entry.shape === 'string'
+                  ? { shape: entry.shape }
+                  : {}),
+              },
+            ]
+          : [],
+      )
+    : [];
   return {
     ...base,
     product,
-    projects: Array.isArray(projects)
-      ? projects.filter(isRecord).flatMap((entry) =>
-          typeof entry.name === 'string' && typeof entry.path === 'string'
-            ? [
-                {
-                  name: entry.name,
-                  path: entry.path,
-                  ...(typeof entry.shape === 'string'
-                    ? { shape: entry.shape }
-                    : {}),
-                },
-              ]
-            : [],
-        )
-      : [],
-    ...(typeof packageManager === 'string'
-      ? { toolchain: packageManager.split('@')[0] ?? packageManager }
-      : {}),
+    projects: listed,
+    toolchains: await hostToolchains(path, packageManager, listed),
     workspaces: workspaceList(manifest),
     packages: await workspacePackages(path, workspaceList(manifest)),
   };
+}
+
+/**
+ * The toolchains a host already installs: the package manager of
+ * `packageManager`, Cargo when the root `Cargo.toml` holds a workspace, and
+ * every toolchain of its projects' shapes (a repo that holds a wasm app has
+ * Cargo).
+ */
+async function hostToolchains(
+  path: string,
+  packageManager: unknown,
+  projects: readonly { readonly shape?: string }[],
+): Promise<string[]> {
+  const found = new Set<string>();
+  if (typeof packageManager === 'string')
+    found.add(packageManager.split('@')[0] ?? packageManager);
+  if (await cargoWorkspace(path)) found.add('cargo');
+  for (const { shape } of projects)
+    if (shape !== undefined && isShapeName(shape))
+      for (const toolchain of shapeDefinition(shape).toolchains)
+        found.add(toolchain);
+  return [...found];
+}
+
+/** Whether the repo's root `Cargo.toml` declares a workspace; read, never run. */
+async function cargoWorkspace(path: string): Promise<boolean> {
+  const file = Bun.file(join(path, 'Cargo.toml'));
+  if (!(await file.exists())) return false;
+  try {
+    const manifest: unknown = Bun.TOML.parse(await file.text());
+    return isRecord(manifest) && isRecord(manifest.workspace);
+  } catch {
+    return false;
+  }
 }
 
 function emptyFacts(name: string): RepoFacts {
@@ -385,6 +421,7 @@ function emptyFacts(name: string): RepoFacts {
     name,
     visibility: 'unknown',
     projects: [],
+    toolchains: [],
     workspaces: [],
     packages: [],
     releaseStubs: [],
@@ -682,8 +719,11 @@ export interface RepoFacts {
     readonly path: string;
     readonly shape?: string;
   }[];
-  /** The package manager of `packageManager`, e.g. `bun`. */
-  readonly toolchain?: string;
+  /**
+   * The toolchains the host installs: the package manager of `packageManager`
+   * (e.g. `bun`) and those of its projects' shapes (`cargo` for a wasm app).
+   */
+  readonly toolchains: readonly string[];
   readonly workspaces: readonly string[];
   readonly packages: readonly WorkspacePackage[];
   readonly releaseStubs: readonly string[];

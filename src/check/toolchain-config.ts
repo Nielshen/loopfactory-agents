@@ -45,42 +45,54 @@ export async function checkToolchainConfig(root: string): Promise<RuleResult> {
   });
   const findings: Finding[] = [];
   const files = projects.length === 0 ? [] : await repoFiles(root);
-  for (const project of projects) {
-    const toolchain = toolchainById(shapeDefinition(project.shape).toolchain);
-    if (toolchain === undefined) continue;
-    findings.push(
-      ...strayConfigs(project.path, toolchain, files),
-      ...strayArtifacts(project, toolchain),
-    );
-    const members = heldMembers(project.path, toolchain, files);
-    for (const config of [...toolchain.configs, ...members]) {
-      const shaped = await shapeFile(project.shape, config, project.name);
-      if (shaped === undefined) continue;
-      const file = project.path === '.' ? config : `${project.path}/${config}`;
-      const own = await readFile(join(root, file), 'utf8').catch(
-        () => undefined,
-      );
-      if (own === undefined) {
-        findings.push({
-          file,
-          message: members.includes(config)
-            ? `missing: the shape ${project.shape} has one for this crate; copy shapes/${project.shape}/members/${config}`
-            : `missing: the shape ${project.shape} writes it`,
-        });
-        continue;
-      }
-      const name = posix.basename(config);
-      findings.push(
-        ...configDrift(file, shaped, own, {
-          narrowable:
-            toolchain.narrowable?.[config] ?? toolchain.narrowable?.[name],
-          extendable:
-            toolchain.extendable?.[config] ?? toolchain.extendable?.[name],
-        }),
-      );
+  for (const project of projects)
+    for (const id of shapeDefinition(project.shape).toolchains) {
+      const toolchain = toolchainById(id);
+      if (toolchain !== undefined)
+        findings.push(
+          ...(await projectFindings(root, project, toolchain, files)),
+        );
     }
-  }
   return { rule: RULE, findings, notices: [] };
+}
+
+/** The findings of one toolchain's configs in one project. */
+async function projectFindings(
+  root: string,
+  project: ShapedProject,
+  toolchain: Toolchain,
+  files: readonly string[],
+): Promise<Finding[]> {
+  const findings = [
+    ...strayConfigs(project.path, toolchain, files),
+    ...strayArtifacts(project, toolchain),
+  ];
+  const members = heldMembers(project.path, toolchain, files);
+  for (const config of [...toolchain.configs, ...members]) {
+    const shaped = await shapeFile(project.shape, config, project.name);
+    if (shaped === undefined) continue;
+    const file = project.path === '.' ? config : `${project.path}/${config}`;
+    const own = await readFile(join(root, file), 'utf8').catch(() => undefined);
+    if (own === undefined) {
+      findings.push({
+        file,
+        message: members.includes(config)
+          ? `missing: the shape ${project.shape} writes one for this crate; copy shapes/${project.shape}/project/${config}`
+          : `missing: the shape ${project.shape} writes it`,
+      });
+      continue;
+    }
+    const name = posix.basename(config);
+    findings.push(
+      ...configDrift(file, shaped, own, {
+        narrowable:
+          toolchain.narrowable?.[config] ?? toolchain.narrowable?.[name],
+        extendable:
+          toolchain.extendable?.[config] ?? toolchain.extendable?.[name],
+      }),
+    );
+  }
+  return findings;
 }
 
 /**
@@ -152,7 +164,7 @@ export async function shapeFile(
   path: string,
   app: string,
 ): Promise<string | undefined> {
-  for (const part of ['project', 'members']) {
+  for (const part of ['project']) {
     const dir = join(SHAPES_DIR, shape, part);
     for (const candidate of [path, `${path}.tmpl`]) {
       const text = await readFile(join(dir, candidate), 'utf8').catch(

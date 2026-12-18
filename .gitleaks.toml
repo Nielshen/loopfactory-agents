@@ -5,3 +5,18 @@ title = "loopfactory"
 
 [extend]
 useDefault = true
+
+# `kit.lock` (written by `new-app`) records the SHA-256 of every file a kit
+# template copied, keyed by path; a path such as `web/src/lib/api.ts` beside
+# its hash reads as a generic API key. The default rule keeps its pattern;
+# only a value that is exactly a SHA-256 hex digest, in that file, passes
+# (checked with gitleaks 8.30.1: any other value there is still reported).
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "the file hashes of kit.lock"
+condition = "AND"
+paths = ['''(?:^|/)kit\.lock$''']
+regexTarget = "secret"
+regexes = ['''^[0-9a-f]{64}$''']

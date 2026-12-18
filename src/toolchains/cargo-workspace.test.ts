@@ -98,7 +98,7 @@ describe('workspaceFindings', () => {
 
   test("the shape's build script is the kit's web/dist embedder and has no clippy tripwire", async () => {
     const copy = await readFile(
-      join(SHAPES_DIR, 'rust-wasm', 'allowed', 'build.rs'),
+      join(SHAPES_DIR, 'rust-wasm', 'project', 'build.rs'),
       'utf8',
     );
     expect(copy).toContain('web/dist');

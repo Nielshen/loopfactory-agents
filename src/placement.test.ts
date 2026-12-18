@@ -32,7 +32,7 @@ function host(name: string, overrides: Partial<RepoFacts> = {}): RepoFacts {
       owner: 'octo',
     },
     projects: [],
-    toolchain: 'bun',
+    toolchains: ['bun'],
     workspaces: ['packages/*'],
     packages: [
       {
@@ -102,14 +102,26 @@ describe('the rule: one case per gate', () => {
   });
 
   test('a host without the shape’s toolchain is excluded for its stack', () => {
-    expect(resultOf(APP, host('py', { toolchain: 'pnpm' }))).toBe(
+    expect(resultOf(APP, host('py', { toolchains: ['pnpm'] }))).toBe(
       'excluded: stack',
     );
-    const { toolchain: _toolchain, ...none } = host('bare');
-    expect(decide(APP, [none]).rows[0]).toMatchObject({
-      stack: 'none',
+    expect(
+      decide(APP, [host('bare', { toolchains: [] })]).rows[0],
+    ).toMatchObject({ stack: 'none, lacks bun', result: 'excluded: stack' });
+  });
+
+  test('a Bun-only host is refused for a wasm app; one that has Cargo too takes it', () => {
+    const wasm = { ...APP, shape: 'rust-wasm' as const };
+    expect(decide(wasm, [host('shop')]).rows[0]).toMatchObject({
+      stack: 'bun, lacks cargo',
       result: 'excluded: stack',
     });
+    expect(
+      resultOf(
+        { ...wasm, sameProduct: ['apps'] },
+        host('apps', { toolchains: ['bun', 'cargo'] }),
+      ),
+    ).toBe('HOST');
   });
 });
 
@@ -271,7 +283,7 @@ describe('placement --facts', () => {
     const shop = facts.find((fact) => fact.name === 'shop');
     expect(shop).toMatchObject({
       remote: 'octo/shop',
-      toolchain: 'bun',
+      toolchains: ['bun'],
       workspaces: ['packages/*'],
       packages: [
         {
@@ -309,6 +321,34 @@ describe('placement --facts', () => {
     expect(facts.find((fact) => fact.name === 'evil')?.product?.owner).toBe(
       'evil',
     );
+  });
+
+  test('a host that holds a wasm app, or a Cargo workspace at its root, has Cargo beside its package manager', async () => {
+    const { repos, deps } = await fixtureRepos();
+    await repo(repos, 'crates', deps.env, undefined, {
+      'harness.config.ts': `export default { product: { summary: 'Crates', domain: 'crates', dataBoundary: 'public', owner: 'octo' }, projects: [] };\n`,
+      'package.json': JSON.stringify({
+        name: 'crates',
+        packageManager: 'bun@1.4.5',
+      }),
+      'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\n',
+    });
+    await repo(repos, 'apps', deps.env, undefined, {
+      'harness.config.ts': `export default { product: { summary: 'Apps', domain: 'apps', dataBoundary: 'public', owner: 'octo' }, projects: [{ name: 'portal', path: 'apps/portal', shape: 'rust-wasm' }] };\n`,
+      'package.json': JSON.stringify({
+        name: 'apps',
+        packageManager: 'bun@1.4.5',
+      }),
+    });
+    const facts = await gatherFacts({ repos, deps });
+    for (const name of ['apps', 'crates'])
+      expect(facts.find((fact) => fact.name === name)?.toolchains).toEqual([
+        'bun',
+        'cargo',
+      ]);
+    expect(facts.find((fact) => fact.name === 'shop')?.toolchains).toEqual([
+      'bun',
+    ]);
   });
 
   test('prints the facts and writes them outside any repo, never inside one', async () => {

@@ -6,6 +6,7 @@ import {
   project,
   shape,
   shapedProjects,
+  workspaceDirs,
 } from './shape.ts';
 
 const PRODUCT = {
@@ -65,7 +66,11 @@ describe('defineConfig', () => {
     expect(entryPoints(config)).toEqual([
       '*.config.ts',
       'acceptance/*.spec.ts',
+      'web/src/app/main.ts',
+      'web/src/**/*.test.ts',
+      'web/*.config.ts',
     ]);
+    expect(workspaceDirs(config)).toEqual(['web']);
   });
 
   test('refuses a missing product block, a bad owner and a project listed twice', () => {

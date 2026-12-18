@@ -174,10 +174,7 @@ describe('cargoLoosenings', () => {
 
   test('a package without the workspace lints is a finding; machete ignores are listed', () => {
     const result = scan({
-      'Cargo.toml': (SHAPED.get('Cargo.toml') ?? '').replace(
-        '[workspace]\n',
-        '[workspace]\nmembers = ["crates/*"]\n',
-      ),
+      'Cargo.toml': SHAPED.get('Cargo.toml') ?? '',
       'crates/domain/Cargo.toml': [
         '[package]',
         'name = "domain"',

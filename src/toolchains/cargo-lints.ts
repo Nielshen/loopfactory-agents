@@ -207,15 +207,27 @@ const UNSTABLE: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Lints denied by default that a common derive macro allows in the code it
+ * writes into the crate: serde's derives put `#[allow(clippy::useless_attribute)]`
+ * on their `extern crate`, so forbidding it refuses every crate that derives
+ * `Serialize` (E0453; found on the kit's wasm-app template with serde
+ * 1.0.230). Deny still fails a use of it, and `loosened` lists an `allow`.
+ */
+const ALLOWED_BY_MACROS: ReadonlySet<string> = new Set([
+  'clippy.useless_attribute',
+]);
+
+/**
  * What clippy runs with `-F` (forbid), at both lint levels: the lints
- * denied by default (the stable ones) and the shape's denied lints. rustc then refuses any
+ * denied by default (the stable ones, less `ALLOWED_BY_MACROS`) and the
+ * shape's denied lints. rustc then refuses any
  * `allow`, `warn` or `expect` of them (E0453), however the attribute is
  * spelled or built (`r#allow`, a macro, `cfg_attr`, `include!`), and an
  * `allow` of a group that holds one of them too.
  */
 export const FORBIDDEN_LINTS: readonly string[] = [
   ...[...DENY_BY_DEFAULT]
-    .filter((name) => !UNSTABLE.has(name))
+    .filter((name) => !UNSTABLE.has(name) && !ALLOWED_BY_MACROS.has(name))
     .map((name) =>
       name.startsWith('rust.')
         ? name.slice('rust.'.length)

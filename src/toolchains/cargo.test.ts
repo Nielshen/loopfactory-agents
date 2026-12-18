@@ -12,7 +12,7 @@ import {
 } from './cargo-lints.ts';
 import { RUST_CHANNEL, WASM_TARGET, cargo, cargoSteps } from './cargo.ts';
 import { effectiveLint, missingGates, stepKey } from './toolchain.ts';
-import type { ProjectContext } from './toolchain.ts';
+import type { ProjectContext, Step } from './toolchain.ts';
 import { toolchainById, toolchainsAt } from './index.ts';
 
 const PROJECT: ProjectContext = {
@@ -143,24 +143,41 @@ describe('the cargo toolchain', () => {
   });
 
   test('at both levels clippy forbids every stable deny-by-default lint and the lints the shape denies, through CARGO_ENCODED_RUSTFLAGS, which a build script cannot replace; the set is in the key', () => {
-    for (const lint of ['error', 'warn'] as const)
-      for (const step of cargoSteps({ ...PROJECT, lint }).filter((entry) =>
-        entry.name.startsWith('clippy'),
-      )) {
+    const flagged = (step: Step, flag: string): string[] => {
+      const args = step.env?.CARGO_ENCODED_RUSTFLAGS?.split('\u001F') ?? [];
+      return args.flatMap((arg, index) =>
+        args[index - 1] === flag ? [arg] : [],
+      );
+    };
+    for (const lint of ['error', 'warn'] as const) {
+      const steps = cargoSteps({ ...PROJECT, lint });
+      const host = steps.find((step) => step.name === 'clippy');
+      const wasm = steps.find((step) => step.name === `clippy:${WASM_TARGET}`);
+      if (host === undefined || wasm === undefined)
+        throw new Error('no clippy');
+      for (const step of [host, wasm]) {
         expect(step.command).not.toContain('--');
-        const args = step.env?.CARGO_ENCODED_RUSTFLAGS?.split('\u001F') ?? [];
-        const forbidden = args.flatMap((arg, index) =>
-          args[index - 1] === '-F' ? [arg] : [],
-        );
-        expect(forbidden).toEqual([...FORBIDDEN_LINTS]);
-        expect(forbidden).toContain('clippy::eq_op');
-        expect(forbidden).toContain('arithmetic_overflow');
-        expect(forbidden).toContain('clippy::allow_attributes');
-        expect(forbidden).not.toContain('unsafe_code');
-        expect(forbidden).not.toContain('clippy::disallowed_types');
-        expect(forbidden).not.toContain('test_unstable_lint');
         expect(stepKey(step)).toContain('clippy::eq_op');
       }
+      const forbidden = flagged(host, '-F');
+      expect(forbidden).toEqual([...FORBIDDEN_LINTS]);
+      expect(forbidden).toContain('clippy::eq_op');
+      expect(forbidden).toContain('arithmetic_overflow');
+      expect(forbidden).toContain('clippy::allow_attributes');
+      expect(forbidden).not.toContain('unsafe_code');
+      expect(forbidden).not.toContain('clippy::disallowed_types');
+      expect(forbidden).not.toContain('test_unstable_lint');
+      // serde's derives allow it in the code they write.
+      expect(forbidden).not.toContain('clippy::useless_attribute');
+      // wit-bindgen's bindings allow clippy::all: the wasm step denies Clippy's.
+      expect(flagged(wasm, '-F')).toEqual(
+        FORBIDDEN_LINTS.filter((name) => !name.startsWith('clippy::')),
+      );
+      expect(flagged(wasm, '-D')).toEqual([
+        ...FORBIDDEN_LINTS.filter((name) => name.startsWith('clippy::')),
+        ...(lint === 'error' ? ['warnings'] : []),
+      ]);
+    }
   });
 
   test("the shape's denied lints are forbidden, all but unsafe_code and the disallowed lists, which one module may expect", async () => {
@@ -297,7 +314,7 @@ describe('toolchainsAt', () => {
 
 describe('the rust-wasm shape and the cargo module agree', () => {
   test('the shape names the toolchain, and holds its marker and every config it lists', async () => {
-    expect(shapeDefinition('rust-wasm').toolchain).toBe('cargo');
+    expect(shapeDefinition('rust-wasm').toolchains).toEqual(['cargo', 'bun']);
     expect(toolchainById('cargo')).toBe(cargo);
     await readFile(join(SHAPE_PROJECT, 'Cargo.toml.tmpl'), 'utf8');
     for (const config of [...cargo.configs, ...(cargo.memberConfigs ?? [])])

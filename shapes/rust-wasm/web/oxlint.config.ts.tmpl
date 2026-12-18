@@ -1,0 +1,16 @@
+import { layers, web } from '@nielshen/loopfactory/oxlint';
+
+// The layer map of web/src (docs/guides/wasm-app-architecture.md in the
+// harness): a file's layer is its first directory, and each layer lists the
+// layers it may not import.
+export default web({
+  layers: layers({
+    app: ['dev'],
+    features: ['app', 'dev'],
+    ui: ['app', 'features', 'api', 'dev'],
+    api: ['app', 'features', 'ui', 'text', 'dev'],
+    common: ['app', 'features', 'ui', 'api', 'text', 'dev'],
+    text: ['app', 'features', 'ui', 'api', 'common', 'dev'],
+    dev: ['app', 'features', 'ui', 'text'],
+  }),
+});

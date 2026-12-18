@@ -1,0 +1,6 @@
+import { expect, test } from 'bun:test';
+import { TEXT } from './catalogue.ts';
+
+test('the greeting names the person', () => {
+  expect(TEXT.greeting('Ada')).toBe('Hello, Ada');
+});

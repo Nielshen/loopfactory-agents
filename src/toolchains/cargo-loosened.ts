@@ -41,6 +41,8 @@ import type { LooseningFinding, LooseningScan } from './toolchain.ts';
 const MANIFEST = 'Cargo.toml';
 /** Where the shape's files a project may hold as they are sit in `shape`. */
 const ALLOWED = 'allowed/';
+/** The build script the shape renders: the one a project may hold. */
+const BUILD_SCRIPT = 'build.rs';
 const CARGO_CONFIG = /(?:^|\/)\.cargo\/config(?:\.toml)?$/u;
 const LEVELS = ['allow', 'warn', 'deny', 'forbid'] as const;
 const ATTRIBUTE_START = /#\s*(!?)\s*\[/gu;
@@ -126,7 +128,7 @@ export const cargoLoosenings: LooseningScan = {
         manifests,
         files,
         [...shape]
-          .filter(([path]) => path.startsWith(ALLOWED))
+          .filter(([path]) => path.startsWith(ALLOWED) || path === BUILD_SCRIPT)
           .map(([, text]) => text),
       ),
       ...configEnv(env),

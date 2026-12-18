@@ -42,6 +42,13 @@ import {
 } from './harness-facts.ts';
 import type { HarnessFacts } from './harness-facts.ts';
 import {
+  fetchKitTemplate,
+  kitPin,
+  relockKit,
+  withKitTemplate,
+} from './kit-template.ts';
+import type { KitPin } from './kit-template.ts';
+import {
   decide,
   defaultPlacementDeps,
   gatherFacts,
@@ -55,7 +62,7 @@ import type {
   RepoFacts,
 } from './placement.ts';
 import { cli as rulesetsCli } from './rulesets.ts';
-import { parseProduct, project, shape } from './shape.ts';
+import { parseProduct, project, shape, shapeDefinition } from './shape.ts';
 import type { Product, ShapedProject } from './shape.ts';
 import {
   generatedFiles,
@@ -67,6 +74,7 @@ import {
   withAppBlockOf,
 } from './stubs.ts';
 import type { StubInput } from './stubs.ts';
+import { fixToolchains } from './toolchains/runner.ts';
 import { addWorktree, defaultStart } from './worktree.ts';
 
 const USAGE =
@@ -217,14 +225,20 @@ async function ownRepo(request: OwnRepoRequest): Promise<number> {
     io.error(`new-app: ${target} exists and is not empty`);
     return 1;
   }
+  const entry = project(options.app.name, shape(options.app.shape));
   const input: StubInput = {
     app: options.app.name,
     product: options.product,
-    projects: [project(options.app.name, shape(options.app.shape))],
+    projects: [entry],
     sha: request.sha,
     harness,
   };
-  const files = await renderRepo(input);
+  const pieces = await projectPieces(request, input, entry);
+  if (typeof pieces === 'string') {
+    io.error(`new-app: ${pieces}`);
+    return 1;
+  }
+  const files = await renderRepo(input, async () => Promise.resolve(pieces));
   files.set(
     'docs/decisions/0001-placement.md',
     placementRecord(request, 'own repo'),
@@ -233,6 +247,7 @@ async function ownRepo(request: OwnRepoRequest): Promise<number> {
   const steps: [string, () => Promise<ExecResult>][] = [
     ['install', async () => deps.install(target)],
     ['format', async () => format(target, [], deps)],
+    ['toolchain fixes', async () => toolchainFixes(target, entry, deps)],
     ['git init', async () => git(target, deps, 'init', '-q', '-b', 'main')],
     [
       'first commit',
@@ -392,7 +407,12 @@ async function intoRepo(request: IntoRequest): Promise<number> {
     return 1;
   }
   const root = worktree.path;
-  const files = await renderProject(hostInput, entry);
+  const files = await projectPieces(request, hostInput, entry);
+  if (typeof files === 'string') {
+    io.error(`new-app: ${files}`);
+    return 1;
+  }
+  const { web } = shapeDefinition(entry.shape);
   files.set(
     `${entry.path}/PLACEMENT.md`,
     placementRecord(request, `into ${host.name} at ${entry.path}`),
@@ -402,9 +422,10 @@ async function intoRepo(request: IntoRequest): Promise<number> {
     'package.json',
     addWorkspace(
       await readFile(join(root, 'package.json'), 'utf8'),
-      entry.path,
+      web === undefined ? entry.path : `${entry.path}/${web}`,
     ),
   );
+  if (web !== undefined) files.delete(`${entry.path}/package.json`);
   const owners =
     (
       await generatedFiles({
@@ -424,6 +445,7 @@ async function intoRepo(request: IntoRequest): Promise<number> {
     [
       ['install', async () => deps.install(root)],
       ['format', async () => format(root, formatted, deps)],
+      ['toolchain fixes', async () => toolchainFixes(root, entry, deps)],
       ['add', async () => git(root, deps, 'add', '-A')],
       [
         'commit',
@@ -443,6 +465,41 @@ async function intoRepo(request: IntoRequest): Promise<number> {
   if (failed) return 1;
   io.log(`new-app: ${entry.path} in ${root} on ${branch}`);
   return openDraft(request, root, branch);
+}
+
+/**
+ * A project's pieces at its path: the shape's, and over them the kit
+ * template of the shape (`src/kit-template.ts`) at its pinned commit, with
+ * `kit.lock`. A string says why the template could not be copied.
+ */
+async function projectPieces(
+  request: RecordRequest & { readonly io: Io },
+  input: StubInput,
+  entry: ShapedProject,
+): Promise<Map<string, string> | string> {
+  const shaped = await renderProject(input, { ...entry, path: '.' });
+  const pin = await kitPin(entry.shape);
+  let files = shaped;
+  if (pin !== undefined) {
+    const template = await request.deps.kitTemplate(pin);
+    if (typeof template === 'string')
+      return `the kit template ${pin.repository}/${pin.path} at ${pin.commit.slice(0, 7)}: ${template}`;
+    const copy = withKitTemplate({
+      shape: entry.shape,
+      app: entry.name,
+      pin,
+      shaped,
+      template,
+    });
+    for (const note of copy.notes) request.io.log(`new-app: ${note}`);
+    files = copy.files;
+  }
+  return new Map(
+    [...files].map(([path, content]) => [
+      entry.path === '.' ? path : `${entry.path}/${path}`,
+      content,
+    ]),
+  );
 }
 
 /** The project inserted into the `projects: [...]` list of a `harness.config.ts`. */
@@ -623,6 +680,26 @@ async function format(
   });
 }
 
+/**
+ * The toolchains' own formatters on the new project (`cargo fmt`): renaming
+ * a kit template's crates can change the order of its imports. Best effort:
+ * a toolchain that is not installed leaves the files as they are, and
+ * `check` reports them. `kit.lock` then hashes the files as formatted.
+ */
+async function toolchainFixes(
+  root: string,
+  entry: ShapedProject,
+  deps: NewAppDeps,
+): Promise<ExecResult> {
+  await fixToolchains(root, {
+    projects: [{ name: entry.name, path: entry.path, stages: {} }],
+    lint: 'warn',
+    env: deps.env,
+  });
+  await relockKit(join(root, entry.path));
+  return { code: 0, stdout: '', stderr: '' };
+}
+
 async function git(
   cwd: string,
   deps: NewAppDeps,
@@ -644,6 +721,7 @@ function defaultNewAppDeps(): NewAppDeps {
       exec([process.execPath, 'install'], { cwd: dir, env: process.env }),
     resolveSha: async (harness) => resolveHarnessTag(harness),
     rulesets: async (repo) => rulesetsCli(['apply', '--repo', repo]),
+    kitTemplate: async (pin) => fetchKitTemplate(pin, process.env),
   };
 }
 
@@ -680,6 +758,8 @@ export interface NewAppDeps extends PlacementDeps {
   readonly resolveSha: (harness: HarnessFacts) => Promise<string | undefined>;
   /** `loopfactory rulesets apply` for a repo; its exit code. */
   readonly rulesets: (repo: string) => Promise<number>;
+  /** A shape's kit template at its pin, by template-relative path; a string says why not. */
+  readonly kitTemplate: (pin: KitPin) => Promise<Map<string, string> | string>;
 }
 
 export interface NewAppOptions {

@@ -41,6 +41,7 @@ import {
 } from './check/shared.ts';
 import type { ProjectConfig } from './harness-config.ts';
 import { MODULE_FILE, buildImportGraph } from './import-graph.ts';
+import { nestedWebDirs } from './shape.ts';
 import { toolchainsAt } from './toolchains/index.ts';
 import type { Toolchain } from './toolchains/toolchain.ts';
 
@@ -287,6 +288,15 @@ function typeTools(
       env: request.env,
       skip: '',
     })),
+    ...nestedWebDirs(plan.projects)
+      .filter((dir) => request.hasTsconfig(dir))
+      .map((dir) => ({
+        name: `types:${dir}`,
+        command: [bun, tsc, '--noEmit', '-p', dir],
+        cwd: root,
+        env: request.env,
+        skip: '',
+      })),
   ];
 }
 
