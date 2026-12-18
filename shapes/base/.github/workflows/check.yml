@@ -5,10 +5,10 @@
 # reruns the PR-title rule. `packages: read` lets the reusable check install
 # {{harnessPackage}} from GitHub Packages with this repo's GITHUB_TOKEN; the
 # package grants this repo read access (the harness's docs/guides/install.md).
-# An `edited` run has its own concurrency lane: a push cancels the run of the
-# commit it replaces, but two runs of the same commit never cancel each other
-# (the newest run decides the required check, and a cancelled one blocks the
-# merge).
+# `edited` and `ready_for_review` runs each have their own concurrency lane: a
+# push cancels the run of the commit it replaces, but a push run and an edit or
+# ready run of the same commit never cancel each other (the newest run decides
+# the required check, and a cancelled one blocks the merge).
 name: check
 
 on:
@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'edited' && '-edited' || '' }}
+  group: check-${{ github.event.pull_request.number || github.ref }}${{ contains(fromJSON('["edited","ready_for_review"]'), github.event.action) && format('-{0}', github.event.action) || '' }}
   cancel-in-progress: true
 
 jobs:
