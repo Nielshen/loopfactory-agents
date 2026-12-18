@@ -22,15 +22,17 @@ that sees the WIT bindings.
 |---|---|---|---|
 | Rust toolchain with `rustfmt` and `clippy` | 1.100.1 | compile, format, lint, doc tests | dist manifest pinned by SHA-256 |
 | `cargo-nextest` | 0.9.154 | tests, JUnit report | release archive with `.sha256` |
-| `cargo-deny` | 0.22.3 | advisories, licences, bans, sources | release archive |
-| `cargo-machete` | 0.10.1 | unused crates | release archive |
-| `wasm-tools` | 1.264.0 | validate the component, print its WIT | release archive |
-| `cargo-mutants` | 27.1.0 | mutation testing | built from source through the mirror |
-| `cargo-llvm-cov` | 0.9.4 | coverage, with the toolchain's `llvm-tools` | release archive |
+| `cargo-deny` | 0.22.3 | advisories, licences, bans, sources | release archive with `.sha256` |
+| `cargo-machete` | 0.10.1 | unused crates | release archive with `.sha256` |
+| `wasm-tools` | 1.264.0 | validate the component, print its WIT | release archive, no checksum file |
+| `cargo-mutants` | 27.1.0 | mutation testing | archive for x86_64 only; built from source for Apple silicon |
+| `cargo-llvm-cov` | 0.9.4 | coverage, with the toolchain's `llvm-tools` | release archive, no checksum file |
 | `wash` | 2.14.0 | the product's smoke test under `wash dev` | release binary, as in the kit's CI |
 
-`insta` 1.49.0 and `proptest` 1.12.0 are dev-dependencies, not tools; `cargo-insta` is not
-needed, as a snapshot is accepted with `INSTA_UPDATE=always` and reviewed in the git diff.
+Where a project publishes no checksum, the hash is taken once when the archive enters the
+mirror and pinned from then on. `insta` 1.49.0 and `proptest` 1.12.0 are dev-dependencies, not
+tools; `cargo-insta` is not needed, as a snapshot is accepted with `INSTA_UPDATE=always` and
+reviewed in the git diff.
 
 ## rust-toolchain.toml
 
@@ -280,7 +282,7 @@ registry = "sparse+https://crates.mirror.example/index/"
   pinned by SHA-256.
 - Each tool binary in the table above sits in the mirror at its version; the harness pins version
   and SHA-256 per platform as it pins `gitleaks`, and `check` refuses any other version.
-  `cargo-mutants`, which ships no archive for both platforms, is built once from source with
+  `cargo-mutants`, which ships no archive for Apple silicon, is built once from source there with
   `cargo install --locked` through the crate mirror, and the result is hashed and mirrored.
 - The advisory database is a git mirror, refreshed daily.
 
@@ -370,7 +372,6 @@ To settle in step 22's spike, before anything is wired:
 - that `Cargo.lock` keeps the crates.io source id under source replacement to a sparse mirror,
   so the `[sources]` section above passes;
 - `insta`'s and `proptest`'s feature names at the pinned versions, and that `insta` reads `CI`;
-- the release archives each tool publishes per platform, and which need a build from source;
 - the time budgets above.
 
 Up: [guides](index.md).
