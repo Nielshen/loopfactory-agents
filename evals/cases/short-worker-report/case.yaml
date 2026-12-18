@@ -1,5 +1,0 @@
-name: short-worker-report
-tags: [skill:worker-report, lesson:long-worker-report]
-max_turns: 25
-allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
-timeout_seconds: 400
