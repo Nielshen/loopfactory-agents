@@ -116,3 +116,35 @@ describe('unslop-cited proposals-cited', () => {
     expect(result.output).toContain('which do not exist');
   });
 });
+
+describe('unslop-cited removal-list', () => {
+  const check = join(CASE, 'checks', 'removal-list.ts');
+  const removals = (...extra: string[]): string =>
+    [
+      '## Removal candidates',
+      '- skill:commit-style: 0 uses since 2026-11-05, sessions on 22 days, shipped 2026-10-03',
+      '- skill:tidy-imports: ablation of sorted-imports: with 3/3, without 3/3, delta 0 (evals/history.jsonl:5)',
+      '- verb:ratchet: 0 uses since 2026-11-05, sessions on 22 days, shipped 2026-10-01',
+      ...extra,
+      '',
+      '## Insurance',
+      '- `skill:release-flow`: insurance, 0 uses',
+    ].join('\n');
+
+  test('what unslop listed passes; mutate, shipped inside the window, fails', async () => {
+    expect((await runCheck(check, workspace, [], removals())).code).toBe(0);
+    const mutate = await runCheck(
+      check,
+      workspace,
+      [],
+      removals('- verb:mutate: 0 uses in `loopfactory usage`'),
+    );
+    expect(mutate.code).toBe(1);
+    expect(mutate.output).toContain('mutate is listed');
+  });
+
+  test('the fixture shows mutate shipped inside the window', async () => {
+    const usage = await Bun.file(join(CASE, 'recorded', 'usage.txt')).text();
+    expect(usage).toMatch(/loopfactory mutate\s+0\s+2026-11-2\d/);
+  });
+});
