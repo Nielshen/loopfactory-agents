@@ -3,13 +3,17 @@
  * docs/guides/rust.md). The compiler is the guard for lint attributes:
  * clippy runs with `-F` for every deny-by-default lint and every lint the
  * shape denies (`FORBIDDEN_LINTS`), so rustc refuses any attribute that
- * lowers one, however it is spelled or built. This scan lists the rest and
+ * lowers one, however it is spelled or built; the `wasm32` step denies the
+ * Clippy ones instead (`cargo.ts`). This scan lists the rest and
  * guards what the compiler cannot see:
  *
  * - every `allow`, `expect` and `warn` attribute (outer, inner, inside
  *   `cfg_attr`, `r#` names) is listed with its reason and, when it names a
  *   denied lint or a whole group, what it weakens; an attribute a macro
  *   builds is listed as unread; so are `cargo-machete`'s ignored crates;
+ * - findings: such an attribute of a Clippy lint clippy forbids, or of a
+ *   group that holds one (`forbiddenClippy`): the `wasm32` step only denies
+ *   Clippy's lints, so code only `wasm32` compiles could lower one;
  * - findings: in `[workspace.lints]` a lint of the shape dropped, lowered or
  *   moved to another priority; any lint or group set to `allow`; a lint or
  *   group that holds a deny-by-default lint below `deny`; a group below
@@ -32,6 +36,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { isRecord } from '../check/shared.ts';
 import {
   DENY_BY_DEFAULT,
+  FORBIDDEN_CLIPPY,
   GROUPS_WITH_DENY,
   LINT_GROUPS,
 } from './cargo-lints.ts';
@@ -109,9 +114,10 @@ export const cargoLoosenings: LooseningScan = {
     const findings: LooseningFinding[] = [];
     const manifests = new Map<string, Record<string, unknown>>();
     for (const [path, text] of files) {
-      if (path.endsWith('.rs'))
+      if (path.endsWith('.rs')) {
         notices.push(...attributes(path, text, shapeLints));
-      else if (CARGO_CONFIG.test(path) || isAbsolute(path))
+        findings.push(...forbiddenClippy(path, text));
+      } else if (CARGO_CONFIG.test(path) || isAbsolute(path))
         findings.push(...configKeysOutside(path, text, configKeys));
       else if (path === MANIFEST || path.endsWith(`/${MANIFEST}`)) {
         const manifest = parseToml(path, text, findings);
@@ -172,13 +178,19 @@ export function ancestors(dir: string): string[] {
   return dirs;
 }
 
-/** The `allow`, `expect` and `warn` attributes of a Rust file: listed, and weakening ones as findings. */
-export function attributes(
-  path: string,
-  text: string,
-  shapeLints: ReadonlyMap<string, Level> = new Map(),
-): string[] {
-  const notices: string[] = [];
+/** One `allow`, `expect` or `warn` call in an attribute of a Rust file. */
+interface LintCall {
+  readonly line: number;
+  readonly inner: boolean;
+  readonly kind: string;
+  readonly lints: readonly string[];
+  readonly reason: string | undefined;
+}
+
+/** The lint calls of a Rust file's attributes, and the lines of those a macro builds. */
+function lintCalls(text: string): { calls: LintCall[]; built: string[] } {
+  const calls: LintCall[] = [];
+  const built: string[] = [];
   const { code, quoted } = withoutComments(text);
   for (const match of code.matchAll(ATTRIBUTE_START)) {
     const start = match.index;
@@ -186,30 +198,73 @@ export function attributes(
     const body = balanced(code, start + match[0].length - 1, '[', ']');
     if (body === undefined) continue;
     const line = code.slice(0, start).split('\n').length;
-    const inner = match[1] === '!';
-    if (MACRO_ATTRIBUTE.test(body))
-      notices.push(
-        `${path}:${line}: #[${body.trim()}]: built by a macro, its lint level is not read here`,
-      );
+    if (MACRO_ATTRIBUTE.test(body)) built.push(`${line}: #[${body.trim()}]`);
     for (const call of body.matchAll(LINT_CALL)) {
-      const kind = call[1] ?? '';
       const args = balanced(body, call.index + call[0].length - 1, '(', ')');
       if (args === undefined) continue;
       const parts = topLevel(args);
-      const reason = parts
-        .map((part) => /^reason\s*=\s*"((?:[^"\\]|\\.)*)"$/su.exec(part))
-        .find((found) => found !== null)?.[1];
-      const lints = parts.filter((part) => !/^reason\s*=/u.test(part));
+      calls.push({
+        line,
+        inner: match[1] === '!',
+        kind: call[1] ?? '',
+        lints: parts.filter((part) => !/^reason\s*=/u.test(part)),
+        reason: parts
+          .map((part) => /^reason\s*=\s*"((?:[^"\\]|\\.)*)"$/su.exec(part))
+          .find((found) => found !== null)?.[1],
+      });
+    }
+  }
+  return { calls, built };
+}
+
+/** The `allow`, `expect` and `warn` attributes of a Rust file, listed with what they weaken. */
+export function attributes(
+  path: string,
+  text: string,
+  shapeLints: ReadonlyMap<string, Level> = new Map(),
+): string[] {
+  const { calls, built } = lintCalls(text);
+  return [
+    ...built.map(
+      (found) =>
+        `${path}:${found}: built by a macro, its lint level is not read here`,
+    ),
+    ...calls.map(({ line, inner, kind, lints, reason }) => {
       const weakened = lints.flatMap((lint) => {
         const why = weakens(cargoName(lint), shapeLints);
         return why === undefined ? [] : [why];
       });
-      notices.push(
-        `${path}:${line}: ${inner ? '#!' : '#'}[${kind}(${lints.join(', ')})]: ${reason ?? 'no reason'}${weakened.length === 0 ? '' : ` (${weakened.join('; ')})`}`,
-      );
-    }
-  }
-  return notices;
+      return `${path}:${line}: ${inner ? '#!' : '#'}[${kind}(${lints.join(', ')})]: ${reason ?? 'no reason'}${weakened.length === 0 ? '' : ` (${weakened.join('; ')})`}`;
+    }),
+  ].sort((a, b) => lineOf(a) - lineOf(b));
+}
+
+function lineOf(notice: string): number {
+  return Number(/:(\d+): /u.exec(notice)?.[1] ?? 0);
+}
+
+/**
+ * An `allow`, `expect` or `warn` the source writes of a Clippy lint clippy
+ * forbids, or of a group that holds one: findings. The host step refuses
+ * them (E0453), but the `wasm32` step only denies Clippy's lints, so one
+ * that only `wasm32` compiles (`cfg_attr(target_arch = "wasm32", …)`, a
+ * `#[cfg]` item) would pass there. What a macro builds is not read here:
+ * wit-bindgen's `#[allow(clippy::all)]` is why the step denies.
+ */
+export function forbiddenClippy(
+  path: string,
+  text: string,
+): LooseningFinding[] {
+  return lintCalls(text).calls.flatMap(({ line, kind, lints }) =>
+    lints
+      .map((lint) => cargoName(lint))
+      .filter((name) => FORBIDDEN_CLIPPY.has(name))
+      .map((name) => ({
+        file: path,
+        line,
+        message: `${kind}(${name.replace('.', '::')}): the shape does not let the source lower it${LINT_GROUPS.has(name) ? ' (a group that holds a forbidden lint)' : ''}; fix the code instead`,
+      })),
+  );
 }
 
 /**

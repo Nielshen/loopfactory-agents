@@ -608,7 +608,7 @@ function recorder(answers: readonly string[]): Recorder {
       },
       kitTemplate: async (pin) => {
         record.templates.push(pin.commit);
-        return kitTemplate(pin.name);
+        return { files: await kitTemplate(pin.name), executable: [] };
       },
     },
   };

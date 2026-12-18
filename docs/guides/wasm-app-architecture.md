@@ -180,10 +180,16 @@ How the harness carries it (`src/shape.ts`, `shapes/rust-wasm/`):
     shape's copy. Otherwise the shape's copy is used, and `new-app` says so.
   - The shape's `web/` configs fill in where the template has none. `package.json` and
     `.gitignore` are merged.
+  - The copy takes regular UTF-8 files and keeps their executable bit (`kit.lock` lists the
+    executable ones). It refuses a symbolic link and a dependency on a package of the kit's own
+    workspace (`workspace:*`), which does not install outside the kit, and writes nothing then.
 
-The kit has no release yet, so the pin is a commit and `version` says `unreleased`. Until the
-kit's templates pass the shape, an app made from them is not green. The harness's test copies a
-fixture template made from the shape itself; it passes `check` with both toolchains, unedited.
+The kit has no release yet, so the pin is a commit and `version` says `unreleased`. The pinned
+template does not install on its own yet: its `web/package.json` takes `@loopfactory/tokens`
+from the kit's workspace, so `new-app` refuses it until the kit publishes that package or
+vendors it into the template. Until the kit's templates pass the shape, an app made from them
+is not green either. The harness's test copies a fixture template made from the shape itself;
+it passes `check` with both toolchains, unedited.
 
 ## 1. Shared types
 

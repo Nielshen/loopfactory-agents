@@ -1,8 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { chmod, mkdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { harnessFacts } from './harness-facts.ts';
-import { kitPin, withKitTemplate } from './kit-template.ts';
+import {
+  kitPin,
+  parseKitPin,
+  readTree,
+  relockKit,
+  withKitTemplate,
+} from './kit-template.ts';
 import type { KitPin } from './kit-template.ts';
+import { testTempDir } from './machine/test-temp.ts';
 import { project, shape } from './shape.ts';
 import { renderProject } from './stubs.ts';
 
@@ -31,6 +40,22 @@ async function shaped(app: string): Promise<Map<string, string>> {
     },
     entry,
   );
+}
+
+function copied(
+  template: ReadonlyMap<string, string>,
+  own: ReadonlyMap<string, string>,
+  executable: readonly string[] = [],
+): { files: Map<string, string>; notes: string[] } {
+  const copy = withKitTemplate({
+    shape: 'rust-wasm',
+    app: 'greeter',
+    pin: PIN,
+    shaped: own,
+    template: { files: template, executable },
+  });
+  if (typeof copy === 'string') throw new Error(copy);
+  return copy;
 }
 
 function sha(text: string): string {
@@ -66,13 +91,7 @@ describe('the kit template over the shape', () => {
     );
     template.set('build.rs', 'fn main() {}\n');
     const own = await shaped('greeter');
-    const { files, notes } = withKitTemplate({
-      shape: 'rust-wasm',
-      app: 'greeter',
-      pin: PIN,
-      shaped: own,
-      template,
-    });
+    const { files, notes } = copied(template, own);
     expect(files.get('src/lib.rs')).toBe('//! greeter, from the template.\n');
     expect(files.get('Cargo.toml')).toContain('package = "greeter-api"');
     expect(files.has('src/assets.rs')).toBe(false);
@@ -104,15 +123,80 @@ describe('the kit template over the shape', () => {
     const template = await shaped('wasm-app');
     template.delete('build.rs');
     template.delete('crates/kit/clippy.toml');
-    const { files, notes } = withKitTemplate({
-      shape: 'rust-wasm',
-      app: 'greeter',
-      pin: PIN,
-      shaped: await shaped('greeter'),
-      template,
-    });
+    const { files, notes } = copied(template, await shaped('greeter'));
     expect(files.has('build.rs')).toBe(false);
     expect(files.has('crates/kit/clippy.toml')).toBe(true);
     expect(notes).toEqual([]);
+  });
+
+  test("a dependency on a package of the kit's own workspace is refused, naming it", async () => {
+    const template = await shaped('wasm-app');
+    template.set(
+      'web/package.json',
+      JSON.stringify({
+        name: 'wasm-app-web',
+        dependencies: { '@kit/tokens': 'workspace:*', clsx: '2.1.1' },
+      }),
+    );
+    expect(
+      withKitTemplate({
+        shape: 'rust-wasm',
+        app: 'greeter',
+        pin: PIN,
+        shaped: await shaped('greeter'),
+        template: { files: template, executable: [] },
+      }),
+    ).toBe(
+      "web/package.json: @kit/tokens@workspace:*: a package of the kit's own workspace, which does not install outside the kit; the kit must publish it or vendor it into the template",
+    );
+  });
+
+  test('the copy keeps the executable bit through kit.lock and refuses a symbolic link', async () => {
+    const dir = await testTempDir('kit-tree');
+    await mkdir(join(dir, 'tpl', 'test'), { recursive: true });
+    await writeFile(join(dir, 'tpl', 'test', 'smoke.sh'), '#!/bin/sh\n');
+    await chmod(join(dir, 'tpl', 'test', 'smoke.sh'), 0o755);
+    await writeFile(join(dir, 'tpl', 'README.md'), 'wasm-app\n');
+    const tree = await readTree(join(dir, 'tpl'));
+    if (typeof tree === 'string') throw new Error(tree);
+    expect(tree.executable).toEqual(['test/smoke.sh']);
+    const template = await shaped('wasm-app');
+    for (const [path, text] of tree.files) template.set(path, text);
+    const { files } = copied(
+      template,
+      await shaped('greeter'),
+      tree.executable,
+    );
+    expect(JSON.parse(files.get('kit.lock') ?? '{}')).toMatchObject({
+      executable: ['test/smoke.sh'],
+    });
+    const out = join(dir, 'out');
+    for (const [path, text] of files) {
+      await mkdir(join(out, path, '..'), { recursive: true });
+      await writeFile(join(out, path), text);
+    }
+    await relockKit(out);
+    expect((await stat(join(out, 'test', 'smoke.sh'))).mode & 0o111).not.toBe(
+      0,
+    );
+    expect((await stat(join(out, 'README.md'))).mode & 0o111).toBe(0);
+
+    await symlink('README.md', join(dir, 'tpl', 'link.md'));
+    expect(await readTree(join(dir, 'tpl'))).toBe(
+      'link.md is a symbolic link; the copy takes regular files only',
+    );
+  });
+
+  test('kit.json names a GitHub repository and a relative path inside it', () => {
+    const pin = (fields: Partial<KitPin>): KitPin | undefined =>
+      parseKitPin(JSON.stringify({ ...PIN, ...fields }));
+    expect(pin({})).toEqual(PIN);
+    expect(pin({ repository: 'octo/kit/extra' })).toBeUndefined();
+    expect(pin({ repository: 'https://evil.example/x' })).toBeUndefined();
+    expect(pin({ path: '../outside' })).toBeUndefined();
+    expect(pin({ path: '/abs' })).toBeUndefined();
+    expect(pin({ path: 'templates/./x' })).toBeUndefined();
+    expect(pin({ name: 'Wasm App' })).toBeUndefined();
+    expect(pin({ commit: 'abc' })).toBeUndefined();
   });
 });

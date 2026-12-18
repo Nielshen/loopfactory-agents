@@ -47,7 +47,7 @@ import {
   relockKit,
   withKitTemplate,
 } from './kit-template.ts';
-import type { KitPin } from './kit-template.ts';
+import type { KitPin, KitTemplate } from './kit-template.ts';
 import {
   decide,
   defaultPlacementDeps,
@@ -425,7 +425,14 @@ async function intoRepo(request: IntoRequest): Promise<number> {
       web === undefined ? entry.path : `${entry.path}/${web}`,
     ),
   );
-  if (web !== undefined) files.delete(`${entry.path}/package.json`);
+  if (web !== undefined) {
+    const dropped = droppedManifest(files.get(`${entry.path}/package.json`));
+    if (dropped !== undefined)
+      io.log(
+        `new-app: ${entry.path}/package.json is not copied, the host's workspace takes ${entry.path}/${web}; move by hand: ${dropped}`,
+      );
+    files.delete(`${entry.path}/package.json`);
+  }
   const owners =
     (
       await generatedFiles({
@@ -467,6 +474,21 @@ async function intoRepo(request: IntoRequest): Promise<number> {
   return openDraft(request, root, branch);
 }
 
+/** What a project's `package.json` holds beyond the shape's: its scripts and dependencies, by name. */
+function droppedManifest(text: string | undefined): string | undefined {
+  const manifest: unknown = text === undefined ? undefined : JSON.parse(text);
+  if (!isRecord(manifest)) return undefined;
+  const held = ['scripts', 'dependencies', 'devDependencies'].flatMap(
+    (field) => {
+      const value = manifest[field];
+      return isRecord(value) && Object.keys(value).length > 0
+        ? [`${field} ${Object.keys(value).join(', ')}`]
+        : [];
+    },
+  );
+  return held.length === 0 ? undefined : held.join('; ');
+}
+
 /**
  * A project's pieces at its path: the shape's, and over them the kit
  * template of the shape (`src/kit-template.ts`) at its pinned commit, with
@@ -491,6 +513,8 @@ async function projectPieces(
       shaped,
       template,
     });
+    if (typeof copy === 'string')
+      return `the kit template ${pin.repository}/${pin.path} at ${pin.commit.slice(0, 7)}: ${copy}`;
     for (const note of copy.notes) request.io.log(`new-app: ${note}`);
     files = copy.files;
   }
@@ -759,7 +783,7 @@ export interface NewAppDeps extends PlacementDeps {
   /** `loopfactory rulesets apply` for a repo; its exit code. */
   readonly rulesets: (repo: string) => Promise<number>;
   /** A shape's kit template at its pin, by template-relative path; a string says why not. */
-  readonly kitTemplate: (pin: KitPin) => Promise<Map<string, string> | string>;
+  readonly kitTemplate: (pin: KitPin) => Promise<KitTemplate | string>;
 }
 
 export interface NewAppOptions {

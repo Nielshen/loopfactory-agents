@@ -169,6 +169,7 @@ describe('toolchainProjects', () => {
     expect(picked(['apps/app/src/lib.rs'])).toEqual(['app']);
     expect(picked(['apps/app/Cargo.lock', 'README.md'])).toEqual(['app']);
     expect(picked(['apps/app/wit/world.wit'])).toEqual(['app']);
+    expect(picked(['apps/app/web/src/app/main.ts'])).toEqual(['app']);
     expect(picked(['apps/app/README.md', 'src/lib.rs'])).toEqual([]);
     expect(picked(['harness.config.ts'])).toEqual(['app']);
   });

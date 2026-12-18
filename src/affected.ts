@@ -288,15 +288,14 @@ function typeTools(
       env: request.env,
       skip: '',
     })),
-    ...nestedWebDirs(plan.projects)
-      .filter((dir) => request.hasTsconfig(dir))
-      .map((dir) => ({
-        name: `types:${dir}`,
-        command: [bun, tsc, '--noEmit', '-p', dir],
-        cwd: root,
-        env: request.env,
-        skip: '',
-      })),
+    // As the full check: a web dir without its tsconfig.json is red in both.
+    ...nestedWebDirs(plan.projects).map((dir) => ({
+      name: `types:${dir}`,
+      command: [bun, tsc, '--noEmit', '-p', dir],
+      cwd: root,
+      env: request.env,
+      skip: '',
+    })),
   ];
 }
 

@@ -340,6 +340,7 @@ describe('the rules on a rendered rust-wasm project', () => {
         'Cargo.toml',
         '[workspace.lints] sets the group clippy.restriction to "warn" at priority 1, which can override the shape\'s single lints; give it a negative priority',
       ],
+      ['src/lib.rs', 'warn(clippy::correctness)'],
       ['$CARGO_HOME/config.toml', 'sets alias.clippy'],
       ['$RUSTC_WRAPPER', 'RUSTC_WRAPPER is set'],
     ]);

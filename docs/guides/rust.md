@@ -139,8 +139,11 @@ in a rendered project and finds each name of the file there.
   - The `wasm32` step denies the Clippy lints of the set instead of forbidding them, because
     `wit_bindgen::generate!` writes `#[allow(clippy::all)]` into the bindings.
 
-  The bindings compile for `wasm32` only, so the host step still forbids those lints for every
-  other line, and rustc's lints stay forbidden in both steps. The
+  The bindings compile for `wasm32` only. The host step still forbids those lints, but it
+  does not see code that only `wasm32` compiles (`cfg_attr(target_arch = "wasm32", …)`, a
+  `#[cfg]` item), so `loosened` makes any `allow`, `expect` or `warn` in the source of a
+  forbidden Clippy lint, or of a group that holds one, a finding; only what a macro builds
+  passes. rustc's lints stay forbidden in both steps. The
   `loosened` rule lists every `allow`, `expect` and `warn` attribute with its reason and what it
   weakens, and an attribute a macro builds as unread; it is a list for review, not the guard.
   Its findings are the loosenings the compiler cannot see: in `[workspace.lints]` a lint of the

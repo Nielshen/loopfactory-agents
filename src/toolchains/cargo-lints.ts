@@ -235,3 +235,20 @@ export const FORBIDDEN_LINTS: readonly string[] = [
     ),
   ...SHAPE_DENIED,
 ];
+
+/**
+ * The Clippy lints of `FORBIDDEN_LINTS` by Cargo's name (`clippy.eq_op`),
+ * those of `ALLOWED_BY_MACROS`, and the groups that hold one: the
+ * deny-by-default ones are in `clippy.correctness`, the shape's in
+ * `clippy.restriction`. The `wasm32` step only denies these, and the macro
+ * ones are only denied, so `loosened` refuses any attribute the source
+ * writes (not a macro) that lowers one.
+ */
+export const FORBIDDEN_CLIPPY: ReadonlySet<string> = new Set([
+  ...FORBIDDEN_LINTS.filter((name) => name.startsWith('clippy::')).map((name) =>
+    name.replace('::', '.'),
+  ),
+  ...ALLOWED_BY_MACROS,
+  ...[...GROUPS_WITH_DENY].filter((name) => name.startsWith('clippy.')),
+  'clippy.restriction',
+]);

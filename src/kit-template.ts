@@ -21,10 +21,22 @@
  *   template brings its own.
  *
  * The template's own app name (`wasm-app`, `wasm_app`) is replaced by the
- * new app's in every file.
+ * new app's in every file. The copy takes regular UTF-8 files and keeps
+ * their executable bit (through `kit.lock`); it refuses a symbolic link,
+ * and a dependency on a package of the kit's own workspace (`workspace:`),
+ * which cannot install outside the kit.
  */
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix, relative } from 'node:path';
 import { exec, isRecord } from './check/shared.ts';
@@ -48,17 +60,33 @@ export async function kitPin(shape: ShapeName): Promise<KitPin | undefined> {
     () => undefined,
   );
   if (text === undefined) return undefined;
+  const pin = parseKitPin(text);
+  if (pin === undefined)
+    throw new Error(`shapes/${shape}/${PIN_FILE} is malformed`);
+  return pin;
+}
+
+/**
+ * A `kit.json`: a GitHub `owner/name`, a relative path without `.` or `..`,
+ * a kebab-case template name, a version and a full commit; undefined
+ * when any is not.
+ */
+export function parseKitPin(text: string): KitPin | undefined {
   const value: unknown = JSON.parse(text);
   if (
     !isRecord(value) ||
     typeof value.repository !== 'string' ||
+    !/^[\w.-]+\/[\w.-]+$/u.test(value.repository) ||
     typeof value.path !== 'string' ||
+    !/^[\w.-]+(?:\/[\w.-]+)*$/u.test(value.path) ||
+    value.path.split('/').some((part) => part === '..' || part === '.') ||
     typeof value.name !== 'string' ||
+    !/^[a-z][a-z0-9-]*$/u.test(value.name) ||
     typeof value.version !== 'string' ||
     typeof value.commit !== 'string' ||
     !/^[0-9a-f]{40}$/u.test(value.commit)
   )
-    throw new Error(`shapes/${shape}/${PIN_FILE} is malformed`);
+    return undefined;
   return {
     repository: value.repository,
     path: value.path,
@@ -75,7 +103,7 @@ export async function kitPin(shape: ShapeName): Promise<KitPin | undefined> {
 export async function fetchKitTemplate(
   pin: KitPin,
   env: Readonly<Record<string, string | undefined>>,
-): Promise<Map<string, string> | string> {
+): Promise<KitTemplate | string> {
   const dir = await mkdtemp(join(tmpdir(), 'loopfactory-kit-'));
   try {
     return await fetchInto(dir, pin, env);
@@ -88,7 +116,7 @@ async function fetchInto(
   dir: string,
   pin: KitPin,
   env: Readonly<Record<string, string | undefined>>,
-): Promise<Map<string, string> | string> {
+): Promise<KitTemplate | string> {
   const steps = [
     ['git', 'init', '-q'],
     [
@@ -110,23 +138,31 @@ async function fetchInto(
   return readTree(join(dir, pin.path));
 }
 
-/** The text files under `dir`, by relative path; a string names a binary file. */
-async function readTree(dir: string): Promise<Map<string, string> | string> {
+/**
+ * The text files under `dir`, by relative path, and which are executable;
+ * a string names a binary file or a symbolic link.
+ */
+export async function readTree(dir: string): Promise<KitTemplate | string> {
   const files = new Map<string, string>();
+  const executable: string[] = [];
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
+  for (const entry of entries.toSorted((a, b) =>
+    join(a.parentPath, a.name).localeCompare(join(b.parentPath, b.name)),
+  )) {
     const path = join(entry.parentPath, entry.name);
-    const bytes = await readFile(path);
     const name = relative(dir, path).split('\\').join('/');
+    if (entry.isSymbolicLink())
+      return `${name} is a symbolic link; the copy takes regular files only`;
+    if (!entry.isFile()) continue;
     try {
-      files.set(name, decoder.decode(bytes));
+      files.set(name, decoder.decode(await readFile(path)));
     } catch {
       return `${name} is not UTF-8 text; the copy takes text files only`;
     }
+    if (((await lstat(path)).mode & 0o111) !== 0) executable.push(name);
   }
-  return files;
+  return { files, executable };
 }
 
 /**
@@ -139,11 +175,14 @@ export function withKitTemplate(request: {
   readonly app: string;
   readonly pin: KitPin;
   readonly shaped: ReadonlyMap<string, string>;
-  readonly template: ReadonlyMap<string, string>;
-}): { files: Map<string, string>; notes: string[] } {
+  readonly template: KitTemplate;
+}): { files: Map<string, string>; notes: string[] } | string {
   const { shape, app, pin, shaped } = request;
+  const internal = kitWorkspaceDependencies(request.template.files);
+  if (internal.length > 0)
+    return `${internal.join(', ')}: a package of the kit's own workspace, which does not install outside the kit; the kit must publish it or vendor it into the template`;
   const template = new Map(
-    [...request.template].map(([path, text]) => [
+    [...request.template.files].map(([path, text]) => [
       path,
       renamed(text, pin.name, app),
     ]),
@@ -178,8 +217,40 @@ export function withKitTemplate(request: {
   const ignored = shaped.get('.gitignore');
   if (ignored !== undefined)
     files.set('.gitignore', mergeLines(ignored, files.get('.gitignore') ?? ''));
-  files.set(LOCK_FILE, lock(pin, template, files));
+  const executable = request.template.executable.filter(
+    (path) => files.get(path) === template.get(path),
+  );
+  files.set(LOCK_FILE, lock(pin, template, files, executable));
   return { files, notes };
+}
+
+const DEPENDENCY_FIELDS = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+];
+
+/** Each dependency a template's `package.json` takes from its own workspace, as `path: name@spec`. */
+function kitWorkspaceDependencies(
+  files: ReadonlyMap<string, string>,
+): string[] {
+  return [...files]
+    .filter(([path]) => posix.basename(path) === 'package.json')
+    .flatMap(([path, text]) => {
+      const manifest: unknown = JSON.parse(text);
+      if (!isRecord(manifest)) return [];
+      return DEPENDENCY_FIELDS.flatMap((field) => {
+        const deps = manifest[field];
+        if (!isRecord(deps)) return [];
+        return Object.entries(deps)
+          .filter(
+            ([, spec]) =>
+              typeof spec === 'string' && spec.startsWith('workspace:'),
+          )
+          .map(([name, spec]) => `${path}: ${name}@${String(spec)}`);
+      });
+    });
 }
 
 /**
@@ -195,6 +266,11 @@ export async function relockKit(dir: string): Promise<void> {
   const files: Record<string, string> = {};
   for (const name of Object.keys(lock.files))
     files[name] = sha256(await readFile(join(dir, name), 'utf8'));
+  for (const name of Array.isArray(lock.executable) ? lock.executable : []) {
+    if (typeof name !== 'string' || !(name in files)) continue;
+    const path = join(dir, name);
+    await chmod(path, (await stat(path)).mode | 0o111);
+  }
   await writeFile(
     path,
     `${JSON.stringify({ ...lock, files }, undefined, 2)}\n`,
@@ -267,6 +343,7 @@ function lock(
   pin: KitPin,
   template: ReadonlyMap<string, string>,
   files: ReadonlyMap<string, string>,
+  executable: readonly string[],
 ): string {
   const hashes = Object.fromEntries(
     [...template.keys()]
@@ -282,10 +359,17 @@ function lock(
       version: pin.version,
       commit: pin.commit,
       files: hashes,
+      ...(executable.length === 0 ? {} : { executable }),
     },
     undefined,
     2,
   )}\n`;
+}
+
+/** A kit template's files by template-relative path, and which of them are executable. */
+export interface KitTemplate {
+  readonly files: ReadonlyMap<string, string>;
+  readonly executable: readonly string[];
 }
 
 /** Where a shape's kit template comes from: `shapes/<shape>/kit.json`. */

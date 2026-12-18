@@ -97,6 +97,8 @@ export const cargo: Toolchain = {
     '.cargo/**',
     '.config/nextest.toml',
     'wit/**',
+    // The component embeds the web build (`ProjectContext.web`).
+    'web/**',
   ],
   configs: [
     'rust-toolchain.toml',
