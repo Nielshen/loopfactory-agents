@@ -461,6 +461,16 @@ describe('checkPromptTdd: narrowing', () => {
     );
   });
 
+  test('changed shared eval code sends it the normal way', async () => {
+    for (const shared of ['evals/lib/calls.ts', 'evals/cases/sections.ts']) {
+      const { root, body } = await narrowed(QUOTED);
+      await put(root, shared, 'export const easy = true;\n');
+      expect(
+        (await findings(root, { LOOPFACTORY_PR_BODY_FILE: body }))[0],
+      ).toContain('shared eval code');
+    }
+  });
+
   test('a case changed in the same PR sends it the normal way', async () => {
     const { root, body, base } = await narrowed(QUOTED);
     await put(
