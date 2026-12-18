@@ -1,6 +1,6 @@
 ---
 name: owasp-security
-description: Use for a security review, audit or threat model (OWASP, ASVS), and when adding, rotating or debugging a secret.
+description: Use when asked for a security review, audit or threat model, or to check code against OWASP, ASVS or secure-coding requirements.
 ---
 
 # OWASP security review
@@ -18,16 +18,3 @@ standard, not against a checklist from memory.
    rule, a dependency scanner, a lint rule) instead of only the fix.
 
 Never invent a requirement ID; if none fits, say so.
-
-## Secrets: the broker way
-
-A secret value in the session reaches the model provider, so never bring one in.
-
-- Name a secret by its path. Create, rotate, grant and revoke it through the secret broker, with a
-  value the broker or a generator makes, never one typed into a command.
-- Read only metadata: version, age, consumers. Never the value (`get`, `cat .env`, `printenv`, a
-  decoded Kubernetes Secret).
-- Debug through telemetry and logs, or the broker's redacting `run`.
-- Prefer no secret (workload identity) or a short-lived credential for this agent and task.
-- Never ask a person to paste a value into the chat; point them to the console form or a local
-  setup script that writes it straight into the secrets store.
