@@ -1,0 +1,9 @@
+/sbin/launchd
+/usr/local/bin/claude --resume
+claude
+/Users/someone/.bun/bin/bun test --parallel src/machine
+bun test
+bun bin/loopfactory check
+/Users/someone/.cargo/bin/cargo build --release
+/Users/someone/.rustup/toolchains/stable/bin/rustc --crate-name foo
+node /opt/claude-tools/server.js

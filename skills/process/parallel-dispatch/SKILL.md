@@ -14,12 +14,16 @@ owner's live approval.
    `files`, no `depends_on` between them; `loopfactory plan check` prints them as one wave).
 2. Independent tasks go to **one agent each, all dispatched in the same message**, even when
    each is small: one Agent call per task, never two tasks in one call. At most three at once
-   (`loopfactory plan check --cap <n>` sizes the waves).
-3. A task that depends on another is **not** dispatched beside it: the pair goes to one agent,
+   (`loopfactory plan check --cap <n>` sizes the waves), and fewer when the machine says so.
+3. Before each wave, run `loopfactory machine`. On `throttle`, start at most the number of agents it
+   names; on `stop`, start none: let the running ones finish, run `loopfactory machine --leftovers`
+   and `--leftovers --clean`, then ask again. Clean up the same way after merges.
+4. A task that depends on another is **not** dispatched beside it: the pair goes to one agent,
    which does them in order.
-4. Each brief is self-contained, because an agent sees nothing of this session: goal, the files
-   it owns, the interface, how to verify, what to report. It names only its own task; of the
-   others, at most the files it must not touch.
-5. Agents sharing one worktree never switch branches, stash or commit; the dispatching session
+5. Each brief is self-contained, because an agent sees nothing of this session: goal, the files
+   it owns, the interface, how to verify, what to report, and that it removes its worktree and
+   build output when it is done. It names only its own task; of the others, at most the files it
+   must not touch.
+6. Agents sharing one worktree never switch branches, stash or commit; the dispatching session
    owns the branch. Overlapping files mean the plan is wrong: stop and fix the plan.
-6. Review each result; an agent verifies the integrated whole.
+7. Review each result; an agent verifies the integrated whole.

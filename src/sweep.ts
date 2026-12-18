@@ -142,7 +142,8 @@ export function parseSweepArgs(args: readonly string[]): SweepArgs | undefined {
   return { apply, idleDays };
 }
 
-async function inspect(
+/** The facts `judgeWorktree` needs of one worktree, read through git. */
+export async function inspect(
   entry: WorktreeEntry,
   disposable: readonly string[],
   env: Env,
@@ -213,7 +214,7 @@ async function pullRequests(
 }
 
 /** The working directories of running processes; empty without `lsof`. */
-async function processCwds(env: Env): Promise<string[]> {
+export async function processCwds(env: Env): Promise<string[]> {
   const listed = await exec(['lsof', '-a', '-d', 'cwd', '-Fn'], {
     cwd: '/',
     env,
