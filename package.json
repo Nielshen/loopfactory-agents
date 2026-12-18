@@ -31,6 +31,7 @@
     "./knip": "./config/knip.ts",
     "./lint-config-test": "./src/lint-rules/config-test.ts",
     "./tsconfig.base.json": "./config/tsconfig.base.json",
+    "./tsconfig.web.json": "./config/tsconfig.web.json",
     "./acceptance": "./src/acceptance/suite.ts",
     "./shape": "./src/shape.ts"
   },

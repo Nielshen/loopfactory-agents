@@ -336,9 +336,8 @@ describe('the rust-wasm shape', () => {
       'Agents leave zero lint warnings, whatever `check.lint` says',
     );
     expect(agents).toContain(
-      '- Rust as a wasm component, checked through Bun, made from the loopfactory shape `rust-wasm`',
+      '- Rust as a wasm component; Bun and TypeScript, made from the loopfactory shape `rust-wasm`',
     );
-    expect(agents).not.toContain('Bun and TypeScript');
     expect(agents).not.toContain('acceptance/');
     expect(agents).toContain('this shape has no acceptance runner yet');
     const ours = await renderRepo(await input());
@@ -369,7 +368,7 @@ describe('the rust-wasm shape', () => {
     expect(mixed.get('harness.config.ts')).not.toContain('check:');
     expect(mixed.get('AGENTS.md')).not.toContain('lint warnings');
     expect(mixed.get('AGENTS.md')).toContain(
-      '- Rust as a wasm component, checked through Bun; Bun and TypeScript, made from',
+      '- Rust as a wasm component; Bun and TypeScript, made from',
     );
     expect(mixed.get('AGENTS.md')).toContain('suites in `acceptance/`');
     const customer = await renderRepo({

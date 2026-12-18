@@ -162,11 +162,15 @@ export async function stubDrift(
 
 /**
  * Every file of a new repo: the base, the repo pieces of the first project's
- * shape and each project's pieces at its path. A root project's
- * `package.json` is merged into the base one.
+ * shape and each project's pieces at its path (`pieces`: the shape's, by
+ * default). A root project's `package.json` is merged into the base one.
  */
 export async function renderRepo(
   input: StubInput,
+  pieces: (
+    input: StubInput,
+    entry: ShapedProject,
+  ) => Promise<Map<string, string>> = renderProject,
 ): Promise<Map<string, string>> {
   const shared = values(input);
   const files = await renderDir(join(SHAPES_DIR, 'base'), shared);
@@ -178,7 +182,7 @@ export async function renderRepo(
     ))
       files.set(path, content);
   for (const entry of input.projects)
-    for (const [path, content] of await renderProject(input, entry))
+    for (const [path, content] of await pieces(input, entry))
       files.set(path, merged(path, files.get(path), content));
   return files;
 }
@@ -191,15 +195,26 @@ function merged(path: string, base: string | undefined, extra: string): string {
   return extra;
 }
 
-/** The project pieces of one project, at its path. */
+/**
+ * The project pieces of one project, at its path, and the pieces of the Bun
+ * project its shape nests (`shapes/<shape>/web/` at `<path>/web`).
+ */
 export async function renderProject(
   input: StubInput,
   entry: ShapedProject,
 ): Promise<Map<string, string>> {
+  const filled = values({ ...input, app: entry.name });
   const rendered = await renderDir(
     join(SHAPES_DIR, entry.shape, 'project'),
-    values({ ...input, app: entry.name }),
+    filled,
   );
+  const { web } = shapeDefinition(entry.shape);
+  if (web !== undefined)
+    for (const [path, content] of await renderDir(
+      join(SHAPES_DIR, entry.shape, web),
+      filled,
+    ))
+      rendered.set(`${web}/${path}`, content);
   return new Map(
     [...rendered].map(([path, content]) => [
       entry.path === '.' ? path : `${entry.path}/${path}`,
@@ -307,7 +322,7 @@ function checkLintLine(projects: readonly ShapedProject[]): string {
 /** The languages line of a new repo's `AGENTS.md`, one entry per toolchain; Bun without a project. */
 function languages(projects: readonly ShapedProject[]): string {
   const ids = new Set(
-    projects.map((entry) => shapeDefinition(entry.shape).toolchain),
+    projects.flatMap((entry) => shapeDefinition(entry.shape).toolchains),
   );
   if (ids.size === 0) ids.add('bun');
   return [...ids].map((id) => LANGUAGES[id]).join('; ');
@@ -315,7 +330,7 @@ function languages(projects: readonly ShapedProject[]): string {
 
 const LANGUAGES: Readonly<Record<ToolchainId, string>> = {
   bun: 'Bun and TypeScript',
-  cargo: 'Rust as a wasm component, checked through Bun',
+  cargo: 'Rust as a wasm component',
 };
 
 /** The acceptance line of a new repo's `AGENTS.md`: suites only where a shape has an adapter. */
@@ -387,7 +402,7 @@ async function filesUnder(dir: string): Promise<string[]> {
 }
 
 /** The lines of `base`, then those of `extra` that `base` lacks. */
-function mergeLines(base: string, extra: string): string {
+export function mergeLines(base: string, extra: string): string {
   const have = new Set(base.split('\n'));
   const added = extra
     .split('\n')
@@ -396,7 +411,7 @@ function mergeLines(base: string, extra: string): string {
 }
 
 /** `extra` merged into `base`, both JSON objects; nested objects merge, other values from `extra`. */
-function mergeJson(base: string, extra: string): string {
+export function mergeJson(base: string, extra: string): string {
   const merged = mergeRecords(JSON.parse(base), JSON.parse(extra));
   return `${JSON.stringify(merged, undefined, 2)}\n`;
 }

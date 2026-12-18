@@ -14,11 +14,11 @@ import { join } from 'node:path';
 import { exec } from '../check/shared.ts';
 import { shapeFile } from '../check/toolchain-config.ts';
 import type { LintLevel } from '../harness-config.ts';
-import { SHAPES_DIR } from '../harness-facts.ts';
 import { cargoSteps } from './cargo.ts';
 import {
   RUST,
   SLOW,
+  beforeTests,
   check,
   edit,
   failed,
@@ -98,30 +98,17 @@ function fixture(calls: readonly string[], types: readonly string[]): string {
   return `//! Fixtures.\n\n/// Every call.\npub fn calls() {\n${body}\n}\n\n${params}`;
 }
 
-/** The project as a workspace with `crates/<name>` members holding the shape's member configs. */
-async function withMembers(
+/** `libs` added to the shape's member crates, before their test modules. */
+async function inMembers(
   root: string,
   libs: Readonly<Record<string, string>>,
 ): Promise<void> {
-  await edit(root, 'Cargo.toml', (text) =>
-    text.replace('[workspace]\n', '[workspace]\nmembers = ["crates/*"]\n'),
-  );
-  for (const [name, lib] of Object.entries(libs)) {
-    const crate = join(root, 'crates', name);
-    await mkdir(join(crate, 'src'), { recursive: true });
-    await writeFile(
-      join(crate, 'Cargo.toml'),
-      `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2024"\nlicense = "MIT"\npublish = false\n\n[dependencies]\n\n[lints]\nworkspace = true\n`,
+  for (const [name, lib] of Object.entries(libs))
+    await edit(
+      root,
+      `crates/${name}/src/lib.rs`,
+      beforeTests(lib.replaceAll(/^\/\/!.*\n/gmu, '')),
     );
-    await writeFile(join(crate, 'src', 'lib.rs'), lib);
-    const config = await shapeFile(
-      'rust-wasm',
-      `crates/${name}/clippy.toml`,
-      'app',
-    );
-    if (config !== undefined)
-      await writeFile(join(crate, 'clippy.toml'), config);
-  }
 }
 
 /** Clippy as `check` runs it at `lint`, going on past a failed crate. */
@@ -192,7 +179,7 @@ describe('the lint set on a rendered rust-wasm project', () => {
       const root = await rendered();
       const known = new Set<string>();
       for (const command of [
-        ['cargo', 'clippy', '--', '-W', 'help'],
+        ['cargo', 'clippy', '-p', 'app-domain', '--', '-W', 'help'],
         ['rustdoc', '-W', 'help'],
       ]) {
         const help = await exec(command, { cwd: root });
@@ -222,45 +209,44 @@ describe('the lint set on a rendered rust-wasm project', () => {
   test.skipIf(!RUST)(
     'every disallowed entry fails at warn and at error, each crate by its nearest clippy.toml',
     async () => {
-      const root = await rendered();
       const top = await lists('clippy.toml');
-      await writeFile(
-        join(root, 'src', 'uses.rs'),
-        fixture(
-          [...top.macros, ...top.methods],
-          [...top.types, 'std::collections::HashMap'],
-        ),
-      );
-      await edit(root, 'src/lib.rs', (text) =>
-        text.replace('/// The app', 'pub mod uses;\n\n/// The app'),
-      );
-      const crates: Record<string, string> = {};
-      for (const [name, { adds, lacks }] of Object.entries(MEMBERS))
-        crates[name] = fixture(
-          ['std::time::SystemTime::now'],
-          [...adds, lacks],
-        );
-      await withMembers(root, crates);
-      await run(root, 'cargo', 'generate-lockfile', '--offline');
-      const want = new Set([
-        ...[...top.methods, ...top.types, ...top.macros].map(
-          (path) => `${path} in src/uses.rs`,
-        ),
-        ...Object.keys(MEMBERS).map(
-          (name) => `std::time::SystemTime::now in crates/${name}/src/lib.rs`,
-        ),
-        ...Object.entries(MEMBERS).flatMap(([name, { adds }]) =>
-          adds.map((path) => `${path} in crates/${name}/src/lib.rs`),
-        ),
-      ]);
-      for (const lint of ['warn', 'error'] as const) {
-        const result = await clippy(root, lint);
-        expect(result.code).not.toBe(0);
-        expect([...reported(result.text)].toSorted()).toEqual(
-          [...want].toSorted(),
-        );
+      // A crate that fails stops the crates that depend on it, so each
+      // phase plants findings only where nothing below it fails.
+      const phases = [['.'], ['domain', 'kit'], ['api']];
+      for (const phase of phases) {
+        const root = await rendered();
+        const want = new Set<string>();
+        for (const name of phase)
+          if (name === '.') {
+            await writeFile(
+              join(root, 'src', 'uses.rs'),
+              fixture(
+                [...top.macros, ...top.methods],
+                [...top.types, 'std::collections::HashMap'],
+              ),
+            );
+            await edit(root, 'src/lib.rs', (text) =>
+              text.replace('/// The app', 'pub mod uses;\n\n/// The app'),
+            );
+            for (const path of [...top.methods, ...top.types, ...top.macros])
+              want.add(`${path} in src/uses.rs`);
+          } else {
+            const { adds, lacks } = MEMBERS[name] ?? { adds: [], lacks: '' };
+            await inMembers(root, {
+              [name]: fixture(['std::time::SystemTime::now'], [...adds, lacks]),
+            });
+            for (const path of ['std::time::SystemTime::now', ...adds])
+              want.add(`${path} in crates/${name}/src/lib.rs`);
+          }
+        for (const lint of ['warn', 'error'] as const) {
+          const result = await clippy(root, lint);
+          expect(result.code).not.toBe(0);
+          expect([...reported(result.text)].toSorted()).toEqual(
+            [...want].toSorted(),
+          );
+        }
+        await run(root, 'cargo', 'clean');
       }
-      await run(root, 'cargo', 'clean');
     },
     SLOW,
   );
@@ -330,7 +316,6 @@ describe('the lint set on a rendered rust-wasm project', () => {
           `${component.map((name) => `pub use ${name}::VALUE as ${name.toUpperCase()};`).join('\n')}\n\n/// The app`,
         ),
       );
-      await withMembers(root, { kit: '//! The kit.\n' });
       await run(root, 'cargo', 'generate-lockfile', '--offline');
       const passed = await bans(root);
       expect(passed.text).toContain('bans ok');
@@ -346,31 +331,30 @@ describe('the lint set on a rendered rust-wasm project', () => {
       await edit(
         root,
         'crates/kit/src/lib.rs',
-        (text) =>
-          `${text}\n${banned.map((name) => `pub use ${name.replaceAll('-', '_')}::VALUE as ${name.replaceAll('-', '_').toUpperCase()};`).join('\n')}\n`,
+        beforeTests(
+          banned
+            .map(
+              (name) =>
+                `pub use ${name.replaceAll('-', '_')}::VALUE as ${name.replaceAll('-', '_').toUpperCase()};\n`,
+            )
+            .join(''),
+        ),
       );
       await run(root, 'cargo', 'generate-lockfile', '--offline');
       const refused = await bans(root);
       expect(refused.code).not.toBe(0);
       for (const name of banned)
         expect(refused.text).toContain(
-          `direct parent 'kit = 0.1.0' of banned crate '${name} = 0.1.0'`,
+          `direct parent 'app-kit = 0.1.0' of banned crate '${name} = 0.1.0'`,
         );
     },
     SLOW,
   );
 
   test.skipIf(!RUST)(
-    "the shape's build script passes every gate at error, with web/dist",
+    "the shape's build script passes every gate at error, with a source map in web/dist",
     async () => {
       const root = await rendered();
-      await writeFile(
-        join(root, 'build.rs'),
-        await readFile(
-          join(SHAPES_DIR, 'rust-wasm', 'allowed', 'build.rs'),
-          'utf8',
-        ),
-      );
       await mkdir(join(root, 'web', 'dist', 'assets'), { recursive: true });
       await writeFile(
         join(root, 'web', 'dist', 'index.html'),

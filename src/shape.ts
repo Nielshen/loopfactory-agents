@@ -28,15 +28,18 @@ const SEPARATORS = new Set([0x20_28, 0x20_29]);
 const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9._-]+)?$/;
 
 /**
- * The shapes: toolchain, CI input, TypeScript base, acceptance adapter and
+ * The shapes: toolchains, CI input, TypeScript base, acceptance adapter and
  * the files a tool loads from outside (knip's entry points), per project. A
- * shape's toolchain is a language module in `src/toolchains/` (ADR 0013);
+ * shape's toolchains are language modules in `src/toolchains/` (ADR 0013);
  * its config files are the shape's project pieces, and `lint` is the
- * `check.lint` a new repo of it starts with.
+ * `check.lint` a new repo of it starts with. A wasm app is one project with
+ * two toolchains: Cargo at its root and a Bun project in `web/`, built
+ * first, as the component embeds `web/dist`
+ * (docs/guides/wasm-app-architecture.md, "Two toolchains in one project").
  */
 const SHAPES = {
   'bun-web': {
-    toolchain: 'bun',
+    toolchains: ['bun'],
     lint: 'error',
     tsconfigLib: ['esnext', 'dom'],
     ci: { bunVersionFile: 'package.json' },
@@ -49,10 +52,11 @@ const SHAPES = {
     }),
   },
   'rust-wasm': {
-    toolchain: 'cargo',
+    toolchains: ['cargo', 'bun'],
     lint: 'warn',
     ci: { rustToolchainFile: 'rust-toolchain.toml' },
-    entries: [],
+    entries: ['web/src/app/main.ts', 'web/src/**/*.test.ts', 'web/*.config.ts'],
+    web: 'web',
   },
 } satisfies Record<string, ShapeDefinition>;
 
@@ -120,6 +124,29 @@ export function entryPoints(config: unknown): string[] {
       ),
     ),
   ];
+}
+
+/** The nested Bun projects of a defined config, for knip's workspaces. */
+export function workspaceDirs(config: unknown): string[] {
+  return nestedWebDirs(shapedProjects(config));
+}
+
+/**
+ * The repo-relative directories of the Bun projects nested in the given
+ * projects (a wasm app's `web/`), whose types `check` checks with their own
+ * `tsconfig.json`.
+ */
+export function nestedWebDirs(
+  projects: readonly { readonly path: string; readonly shape?: string }[],
+): string[] {
+  return projects.flatMap(({ path, shape: name }) => {
+    const web =
+      name !== undefined && isShapeName(name)
+        ? shapeDefinition(name).web
+        : undefined;
+    if (web === undefined) return [];
+    return [path === '.' ? web : `${path}/${web}`];
+  });
 }
 
 /** The product block of a config, checked; undefined when it is missing or malformed. */
@@ -224,8 +251,8 @@ export interface ShapeRef {
 }
 
 export interface ShapeDefinition {
-  /** The toolchain the shape builds with; a host must use the same. */
-  readonly toolchain: ToolchainId;
+  /** The toolchains the shape builds with; a host must already have every one. */
+  readonly toolchains: readonly ToolchainId[];
   /**
    * The `check.lint` a new repo of the shape starts with: `warn` for the
    * shapes customers get, `error` for ours; the repo may change it.
@@ -239,6 +266,8 @@ export interface ShapeDefinition {
   readonly entries: readonly string[];
   /** The acceptance entry of a project at `path`; none for a shape without an adapter yet. */
   readonly acceptance?: (path: string) => Record<string, unknown>;
+  /** The project-relative Bun project the shape nests (a wasm app's frontend), built before the rest. */
+  readonly web?: string;
 }
 
 export interface ProjectOptions {

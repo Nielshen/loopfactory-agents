@@ -346,6 +346,7 @@ function parseProjects(value: unknown): readonly ProjectConfig[] | undefined {
       name: entry.name,
       path: entry.path.replace(/\/+$/, '') || '.',
       stages: parseStages(entry.stages ?? {}, `${where}.stages`),
+      ...(typeof entry.shape === 'string' ? { shape: entry.shape } : {}),
       ...(entry.artifacts === undefined
         ? {}
         : { artifacts: parseArtifacts(entry.artifacts, `${where}.artifacts`) }),
@@ -523,6 +524,8 @@ export interface ProjectConfig {
   readonly path: string;
   /** Extra stages run in the project directory when the project changed. */
   readonly stages: Readonly<Record<string, readonly string[]>>;
+  /** The shape it was made from (`src/shape.ts`), when it names one. */
+  readonly shape?: string;
   /** Built artifacts `check` validates and keeps within budget (a toolchain's `artifact` gate). */
   readonly artifacts?: readonly ArtifactConfig[];
 }

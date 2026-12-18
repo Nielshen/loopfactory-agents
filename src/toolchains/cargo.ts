@@ -16,13 +16,21 @@
  * not give these flags to host units (build scripts, proc macros), so the
  * wasm step does not forbid there; the host step, which always runs with
  * it, does, and build scripts are a closed set (`cargo-workspace.ts`).
+ * The wasm step denies the Clippy lints of the set instead of forbidding
+ * them: wit-bindgen's `generate!` writes `#[allow(clippy::all)]` into the
+ * bindings, which no forbidden Clippy lint survives (E0453), and the
+ * bindings compile for `wasm32` only (`host.rs`). The host step forbids
+ * them for every other line; rustc's lints stay forbidden in both.
  * Every step that builds takes `--workspace`, so no member is left out,
  * and so does `cargo deny`: under a root package it would otherwise check
  * only that package's graph, and a member nothing depends on would pass
  * its bans, licences and sources unseen.
  *
  * The steps that build share cargo's `target/` lock, so they run in one
- * lane; fmt, machete and deny run beside it.
+ * lane; fmt, machete and deny run beside it. A project that embeds a Bun
+ * project (`web`, a wasm app's frontend) builds it first in that lane, as
+ * its `build.rs` embeds `web/dist`; the build is never cached, since
+ * `web/dist` is ignored by git and a cached pass would not bring it back.
  */
 import { join } from 'node:path';
 import { exec, isRecord } from '../check/shared.ts';
@@ -89,6 +97,8 @@ export const cargo: Toolchain = {
     '.cargo/**',
     '.config/nextest.toml',
     'wit/**',
+    // The component embeds the web build (`ProjectContext.web`).
+    'web/**',
   ],
   configs: [
     'rust-toolchain.toml',
@@ -170,12 +180,15 @@ export const cargo: Toolchain = {
 export function cargoSteps(project: ProjectContext): Step[] {
   const lock = project.offline ? '--frozen' : '--locked';
   const strict = project.lint === 'error';
-  const lintFlags = {
+  const lintFlags = (forbidClippy: boolean): Record<string, string> => ({
     CARGO_ENCODED_RUSTFLAGS: [
-      ...FORBIDDEN_LINTS.flatMap((lint) => ['-F', lint]),
+      ...FORBIDDEN_LINTS.flatMap((lint) => [
+        forbidClippy || !lint.startsWith('clippy::') ? '-F' : '-D',
+        lint,
+      ]),
       ...(strict ? ['-D', 'warnings'] : []),
     ].join(UNIT_SEPARATOR),
-  };
+  });
   return [
     {
       name: 'rustfmt',
@@ -184,11 +197,12 @@ export function cargoSteps(project: ProjectContext): Step[] {
       cacheable: true,
       when: 'check',
     },
+    ...webBuild(project),
     {
       name: 'clippy',
       gates: ['lint', 'build'],
       command: ['cargo', 'clippy', lock, '--workspace', '--all-targets'],
-      env: lintFlags,
+      env: lintFlags(true),
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
@@ -205,7 +219,7 @@ export function cargoSteps(project: ProjectContext): Step[] {
         '--target',
         WASM_TARGET,
       ],
-      env: lintFlags,
+      env: lintFlags(false),
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
@@ -251,6 +265,24 @@ export function cargoSteps(project: ProjectContext): Step[] {
       artifactSteps(artifact, builtPath(artifact.path, project.buildDir), lock),
     ),
     ...ciSteps(project, lock),
+  ];
+}
+
+/**
+ * The frontend build before every step that compiles the component, in the
+ * same lane; none without a `web` project.
+ */
+function webBuild(project: ProjectContext): Step[] {
+  if (project.web === undefined) return [];
+  return [
+    {
+      name: 'web',
+      gates: ['lint', 'build', 'test', 'artifact'],
+      command: ['bun', 'run', '--cwd', project.web, 'build'],
+      lane: TARGET_LANE,
+      cacheable: false,
+      when: 'check',
+    },
   ];
 }
 

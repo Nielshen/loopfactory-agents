@@ -140,20 +140,63 @@ in a fixed order (the frontend first, because `build.rs` embeds `web/dist`), so 
 not two projects side by side and not two repos. A repo that holds such apps has both
 toolchains at its root: the Bun workspace and the Cargo workspace above.
 
-What the harness needs for it, none of which exists yet:
+How the harness carries it (`src/shape.ts`, `shapes/rust-wasm/`):
 
-- **The `rust-wasm` shape carries both parts:** the Cargo pieces at the project root and the
-  frontend pieces under `web/`. A component without a UI leaves `web/` out.
-- **A shape names a set of toolchains, not one.** `check` runs the Cargo gates on the project
-  and the Bun gates (lint, format, types, tests, unused code) on its `web/`, and builds
-  `web/dist` before the component build. Native tests do not need the frontend.
-- **Placement compares sets.** The gate "the stack fits the host's install" passes when the
-  host already has every toolchain the app needs. A repo of wasm apps is then a valid host for
-  the next wasm app and for a plain Bun project; a Bun-only repo is not a host for a wasm app
-  unless the owner accepts a Cargo workspace at its root. The host's facts must read the root
-  `Cargo.toml` workspace beside `packageManager`.
-- Until then a wasm app can only get a repo of its own, which does not fit a product whose apps
-  share types, a kit copy and one lockfile.
+- **The shape names both toolchains**, `cargo` and `bun`, and renders both parts: the Cargo
+  workspace at the project root and the frontend under `web/` (`shapes/rust-wasm/web/`).
+  - The workspace is the component crate plus `crates/domain`, `crates/api` and `crates/kit`, named
+    `<app>-domain`, `<app>-api` and `<app>-kit` and used as `domain`, `api` and `kit`.
+  - Each crate starts with `#![forbid(unsafe_code)]`. `crates/domain`, `crates/api` and
+    `crates/kit` each have their own `clippy.toml` (the Rust guide, "The architecture's rules as
+    lists").
+  - `build.rs` is the shape's copy, which embeds `web/dist` (`src/assets.rs`).
+  - `web/` is a Bun workspace of the project. Its `oxlint.config.ts` uses the `web` preset with the
+    layer map `app`, `features`, `ui`, `api`, `common`, `text` and `dev`. Its `tsconfig.json`
+    extends `tsconfig.web.json`.
+- **`check` runs both.**
+  - The Cargo gates run on the project. The first step of their build lane is `bun run --cwd web
+    build`, so `web/dist` exists before clippy, the tests and the component build read it. That
+    step is never cached: git ignores `web/dist`, so a cached pass would not bring it back.
+  - The Bun gates run on `web/`. Lint and format run over the repo, and oxlint loads
+    `web/oxlint.config.ts` for the files under it. The tests run with the repo's `bun test`.
+    `types:web` runs `tsc` with `web/tsconfig.json`. knip treats `web/` as a workspace with the
+    entries of the shape.
+- **Placement compares sets.** The host's toolchains are:
+  - the package manager of `packageManager`;
+  - Cargo, when the root `Cargo.toml` holds a `[workspace]`;
+  - the toolchains of its projects' shapes.
+
+  The gate passes when the host has every toolchain the app's shape names. A Bun-only repo is
+  refused for a wasm app; a repo that already holds one takes the next.
+- **`new-app` copies the kit template.**
+  - `shapes/rust-wasm/kit.json` pins the template (`templates/wasm-app` of the kit) at a commit.
+    `new-app` renders the shape, copies the template at that commit over it and replaces the
+    template's app name with the new one. It writes `kit.lock`: the template, version and commit,
+    and the SHA-256 of every file it copied, read after `new-app` has formatted the copy (oxfmt,
+    `cargo fmt`: the new crate names can reorder imports).
+  - The template supplies the app. The shape supplies the configuration: the toolchains' configs,
+    each crate's `clippy.toml` and `build.rs`. A config of the template's is kept when it passes
+    `toolchain-config` (a list a product may narrow or extend), and `build.rs` when it equals the
+    shape's copy. Otherwise the shape's copy is used, and `new-app` says so.
+  - The shape's `web/` configs fill in where the template has none. `package.json` and
+    `.gitignore` are merged.
+  - The copy takes regular UTF-8 files and keeps their executable bit (`kit.lock` lists the
+    executable ones). It refuses a symbolic link and a dependency on a package of the kit's own
+    workspace (`workspace:*`), which does not install outside the kit, and writes nothing then.
+  - The fetch is the copy's only network access. It takes the kit repository only
+    (`KIT_REPOSITORY` in `src/kit-template.ts`), over https, at the pinned 40-hex commit (never a
+    branch or tag), checks that the checked-out commit is the pin, and runs git without the
+    user's or the system's config, without any `GIT_*` variable of the caller, and without
+    following an HTTP redirect. It fails closed: it fetches only when its caller allows the
+    network, which `new-app`'s defaults do and a test does only with `LOOPFACTORY_NETWORK=1`;
+    in a test run it also refuses without that variable.
+
+The kit has no release yet, so the pin is a commit and `version` says `unreleased`. The pinned
+template does not install on its own yet: its `web/package.json` takes `@loopfactory/tokens`
+from the kit's workspace, so `new-app` refuses it until the kit publishes that package or
+vendors it into the template. Until the kit's templates pass the shape, an app made from them
+is not green either. The harness's test copies a fixture template made from the shape itself;
+it passes `check` with both toolchains, unedited.
 
 ## 1. Shared types
 

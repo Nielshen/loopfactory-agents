@@ -8,11 +8,17 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# The project is a Cargo workspace of its own.
+# The project is a Cargo workspace of its own. The component (this crate)
+# wires the layers; Cargo refuses an import against their direction:
+# domain (pure rules) <- api (request and response types); kit (the host
+# traits and their fakes) stands alone.
 [workspace]
+members = ["crates/*"]
 
 # Crates only from the product's curated list, pinned exactly ("=x.y.z").
 [dependencies]
+api = { package = "{{app}}-api", path = "crates/api", version = "=0.1.0" }
+kit = { package = "{{app}}-kit", path = "crates/kit", version = "=0.1.0" }
 
 [dev-dependencies]
 

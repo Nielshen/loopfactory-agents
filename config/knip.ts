@@ -5,12 +5,41 @@
  */
 import type { KnipConfiguration } from 'knip';
 
-/** The base config: the given entry points, every TypeScript file as the project. */
+/**
+ * The base config: the given entry points, every TypeScript file as the
+ * project. With `workspaces` (nested Bun projects, such as a wasm app's
+ * `web/`), each gets the entry points under its directory and its own
+ * project, and the root keeps the rest.
+ */
 export function base(options: KnipOptions): KnipConfiguration {
+  const project = [...(options.project ?? ['**/*.{ts,tsx}'])];
+  const ignore = [...(options.ignore ?? [])];
+  const nested = options.workspaces ?? [];
+  if (nested.length === 0)
+    return { entry: [...options.entry], project, ignore };
+  const inside = (entry: string, dir: string): boolean =>
+    entry.startsWith(`${dir}/`);
   return {
-    entry: [...options.entry],
-    project: [...(options.project ?? ['**/*.{ts,tsx}'])],
-    ignore: [...(options.ignore ?? [])],
+    ignore,
+    workspaces: {
+      '.': {
+        entry: options.entry.filter(
+          (entry) => !nested.some((dir) => inside(entry, dir)),
+        ),
+        project,
+      },
+      ...Object.fromEntries(
+        nested.map((dir) => [
+          dir,
+          {
+            entry: options.entry
+              .filter((entry) => inside(entry, dir))
+              .map((entry) => entry.slice(dir.length + 1)),
+            project,
+          },
+        ]),
+      ),
+    },
   };
 }
 
@@ -20,4 +49,6 @@ interface KnipOptions {
   readonly project?: readonly string[];
   /** Files knip skips, such as test fixtures. */
   readonly ignore?: readonly string[];
+  /** Repo-relative directories of nested Bun workspaces (`workspaceDirs` of `./shape`). */
+  readonly workspaces?: readonly string[];
 }

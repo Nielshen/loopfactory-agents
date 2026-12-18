@@ -21,6 +21,7 @@ export const HARNESS_TEMP_PREFIXES: readonly string[] = [
   'loopfactory-eval-',
   'loopfactory-exec-',
   'loopfactory-hidden-',
+  'loopfactory-kit-',
   'loopfactory-merge-check-',
   'loopfactory-pr-body-',
   'loopfactory-red-',

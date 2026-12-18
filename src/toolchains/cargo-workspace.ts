@@ -5,7 +5,8 @@
  * - A build script runs at build time and can set `CLIPPY_ARGS` or
  *   `CLIPPY_CONF_DIR` for its crate (`cargo::rustc-env=…`), so it is part
  *   of the set by content: a package's `build.rs` must be one of the
- *   shape's copies (`shapes/<shape>/allowed/`, line endings aside), and a
+ *   shape's copies (the `build.rs` the shape renders, or a file of
+ *   `shapes/<shape>/allowed/`; line endings aside), and a
  *   `package.build` that names another file is a finding. A build script
  *   that mentions `rustc-env=CLIPPY` or `CLIPPY_ARGS` is a finding even as
  *   a copy, a cheap tripwire for a copy that changes.

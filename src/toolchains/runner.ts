@@ -33,6 +33,7 @@ import {
 } from '../check/result-cache.ts';
 import { baseCommit, exec, isRecord } from '../check/shared.ts';
 import type { LintLevel, ProjectConfig } from '../harness-config.ts';
+import { nestedWebDirs } from '../shape.ts';
 import { missingGates, stepKey } from './toolchain.ts';
 import type { Gate, ProjectContext, Step, Toolchain } from './toolchain.ts';
 import { toolchainsAt } from './index.ts';
@@ -212,6 +213,7 @@ function projectContext(
   request: Pick<ToolchainRequest, 'offline' | 'ci' | 'lint' | 'diffs'>,
 ): ProjectContext {
   const diff = request.diffs?.get(project.path);
+  const [web] = nestedWebDirs([{ ...project, path: '.' }]);
   return {
     path: project.path,
     offline: request.offline,
@@ -219,6 +221,7 @@ function projectContext(
     lint: request.lint,
     artifacts: project.artifacts ?? [],
     ...(diff === undefined ? {} : { diff }),
+    ...(web === undefined ? {} : { web }),
   };
 }
 

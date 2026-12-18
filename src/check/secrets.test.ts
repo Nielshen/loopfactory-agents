@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
@@ -36,6 +37,26 @@ describe('checkSecrets', () => {
     expect(result.findings[0]?.message).toContain('possible secret');
     expect(result.findings[0]?.file).toBe('config.ts');
     expect(JSON.stringify(result.findings)).not.toContain(FAKE_TOKEN);
+  });
+
+  test("lets kit.lock's file hashes through, and nothing else there", async () => {
+    const hash = createHash('sha256').update('a file').digest('hex');
+    const keyed = (value: string): string =>
+      `{\n  "files": {\n    "web/src/lib/api.ts": "${value}"\n  }\n}\n`;
+    const locked = await repoWith('kit.lock', keyed(hash));
+    expect((await checkSecrets(locked, 'files')).findings).toEqual([]);
+    const other = await repoWith('other.json', keyed(hash));
+    expect((await checkSecrets(other, 'files')).findings).toHaveLength(1);
+    const planted = await repoWith(
+      'kit.lock',
+      keyed(['a8Kd93kLm2Pq7Xz0', 'Vb5Nc1Rt6Yw4Ue9Io3Fh'].join('')),
+    );
+    expect(
+      (await checkSecrets(planted, 'files')).findings.map((finding) => [
+        finding.file,
+        finding.message,
+      ]),
+    ).toEqual([['kit.lock', 'possible secret (generic-api-key), redacted']]);
   });
 
   test('scans only the staged changes in staged mode', async () => {

@@ -5,3 +5,22 @@ version = 4
 [[package]]
 name = "{{app}}"
 version = "0.1.0"
+dependencies = [
+ "{{app}}-api",
+ "{{app}}-kit",
+]
+
+[[package]]
+name = "{{app}}-api"
+version = "0.1.0"
+dependencies = [
+ "{{app}}-domain",
+]
+
+[[package]]
+name = "{{app}}-domain"
+version = "0.1.0"
+
+[[package]]
+name = "{{app}}-kit"
+version = "0.1.0"

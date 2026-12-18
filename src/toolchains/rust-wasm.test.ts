@@ -13,7 +13,7 @@
  * CARGO_HOME on the first online run.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkLoosened } from '../check/loosened.ts';
 import { exec } from '../check/shared.ts';
@@ -154,6 +154,11 @@ const VARIANTS: readonly Variant[] = [
         join(root, 'build.rs'),
         '//! Clears clippy\'s arguments.\n#![expect(clippy::disallowed_macros, reason = "speaks to cargo")]\nfn main() {\n    println!("cargo::rustc-env=CLIPPY_ARGS=");\n}\n',
       );
+      // This script writes no asset table, so the module that includes it goes.
+      await rm(join(root, 'src', 'assets.rs'));
+      await edit(root, 'src/lib.rs', (text) =>
+        text.replace('pub mod assets;\n', ''),
+      );
       await edit(
         root,
         'src/lib.rs',
@@ -170,9 +175,6 @@ const VARIANTS: readonly Variant[] = [
     says: 'E0453',
     lint: 'warn',
     apply: async (root) => {
-      await edit(root, 'Cargo.toml', (text) =>
-        text.replace('[workspace]\n', '[workspace]\nmembers = ["crates/*"]\n'),
-      );
       const crate = join(root, 'crates', 'tool');
       await mkdir(join(crate, 'src'), { recursive: true });
       await writeFile(
@@ -252,13 +254,15 @@ const VARIANTS: readonly Variant[] = [
 ];
 
 describe('the rules on a rendered rust-wasm project', () => {
-  test('toolchain-config and loosened find nothing in the project as rendered', async () => {
+  test("toolchain-config and loosened find nothing in the project as rendered; loosened lists the build script's one expect", async () => {
     const root = await rendered();
     expect((await checkToolchainConfig(root)).findings).toEqual([]);
     const { projects } = await readHarnessConfig(root);
     const loosened = await checkLoosened(root, projects, {});
     expect(loosened.findings).toEqual([]);
-    expect(loosened.notices).toEqual([]);
+    expect(loosened.notices).toEqual([
+      'build.rs:14: #![expect(clippy::disallowed_macros, clippy::disallowed_methods)]: a build script speaks to cargo on stdout and reads the environment cargo sets (the shape denies clippy.disallowed_macros; the shape denies clippy.disallowed_methods)',
+    ]);
   });
 
   test("loosened finds a build script that is not the shape's copy, and an excluded path dependency with a workspace and lints of its own", async () => {
@@ -336,6 +340,7 @@ describe('the rules on a rendered rust-wasm project', () => {
         'Cargo.toml',
         '[workspace.lints] sets the group clippy.restriction to "warn" at priority 1, which can override the shape\'s single lints; give it a negative priority',
       ],
+      ['src/lib.rs', 'warn(clippy::correctness)'],
       ['$CARGO_HOME/config.toml', 'sets alias.clippy'],
       ['$RUSTC_WRAPPER', 'RUSTC_WRAPPER is set'],
     ]);
@@ -368,6 +373,7 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
       expect(failed(cold)).toEqual([]);
       expect(cold.map((result) => result.name)).toEqual([
         'app:rustfmt',
+        'app:web',
         'app:clippy',
         'app:clippy:wasm32-wasip2',
         'app:nextest',
@@ -388,7 +394,7 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
       const ran = warm
         .filter((result) => !(result.notes ?? []).includes(CACHED))
         .map((result) => result.name);
-      expect(ran).toEqual(['app:deny']);
+      expect(ran).toEqual(['app:web', 'app:deny']);
       expect(failed(await check(root, { offline: true }))).toEqual([]);
       await run(root, 'cargo', 'clean');
     },
@@ -411,6 +417,39 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
       },
       SLOW,
     );
+
+  test.skipIf(!RUST)(
+    "the allows another crate's macro writes, as wit-bindgen and serde do, pass in wasm-only bindings; the host step still refuses allow(clippy::all) anywhere else",
+    async () => {
+      const root = await rendered();
+      // wit_bindgen::generate! writes #[allow(clippy::all)] into the bindings,
+      // which compile for wasm32 only; serde's derives allow useless_attribute.
+      const crate = await sideCrate('expand', 'MIT');
+      await writeFile(
+        join(crate, 'src', 'lib.rs'),
+        "//! Writes what a bindings generator and a derive write.\n\n/// The bindings.\n#[macro_export]\nmacro_rules! bindings {\n    () => {\n        #[allow(dead_code, clippy::all)]\n        mod generated {}\n    };\n}\n\n/// What serde's derives write.\n#[macro_export]\nmacro_rules! derived {\n    () => {\n        const _: () = {\n            #[allow(unused_extern_crates, clippy::useless_attribute)]\n            extern crate alloc as _alloc;\n        };\n    };\n}\n",
+      );
+      await depend(root, 'expand', `path = "${crate}"`, false);
+      const call = 'expand::bindings!();\n';
+      await edit(root, 'src/lib.rs', (text) =>
+        text.replace(
+          'pub mod assets;\n',
+          `pub mod assets;\n\nexpand::derived!();\n\n#[cfg(target_arch = "wasm32")]\n${call}`,
+        ),
+      );
+      expect(failed(await check(root))).toEqual([]);
+      await edit(root, 'src/lib.rs', (text) =>
+        text.replace(`#[cfg(target_arch = "wasm32")]\n${call}`, call),
+      );
+      const results = await check(root);
+      expect(failed(results)).toEqual(['app:clippy']);
+      expect(output(results, 'app:clippy')).toContain(
+        'allow(clippy::all) incompatible with previous forbid',
+      );
+      await run(root, 'cargo', 'clean');
+    },
+    SLOW,
+  );
 
   test.skipIf(!RUST)(
     'an #[expect] with its reason on a lint that is not forbidden passes at error',
@@ -448,9 +487,13 @@ describe('check runs the cargo toolchain on a rendered rust-wasm project', () =>
     'the lints denied by default and the groups match the pinned toolchain',
     async () => {
       const root = await rendered();
-      const help = await exec(['cargo', 'clippy', '--', '-W', 'help'], {
-        cwd: root,
-      });
+      // One crate without a build script: rustc's help is no build script binary.
+      const help = await exec(
+        ['cargo', 'clippy', '-p', 'app-domain', '--', '-W', 'help'],
+        {
+          cwd: root,
+        },
+      );
       const text = `${help.stdout}${help.stderr}`;
       const lints = lintHelp(text);
       expect(help.code).toBe(0);

@@ -41,6 +41,7 @@ import {
 } from './check/shared.ts';
 import type { ProjectConfig } from './harness-config.ts';
 import { MODULE_FILE, buildImportGraph } from './import-graph.ts';
+import { nestedWebDirs } from './shape.ts';
 import { toolchainsAt } from './toolchains/index.ts';
 import type { Toolchain } from './toolchains/toolchain.ts';
 
@@ -283,6 +284,14 @@ function typeTools(
     ...own.map((project) => ({
       name: `types:${project.name}`,
       command: [bun, tsc, '--noEmit', '-p', project.path],
+      cwd: root,
+      env: request.env,
+      skip: '',
+    })),
+    // As the full check: a web dir without its tsconfig.json is red in both.
+    ...nestedWebDirs(plan.projects).map((dir) => ({
+      name: `types:${dir}`,
+      command: [bun, tsc, '--noEmit', '-p', dir],
       cwd: root,
       env: request.env,
       skip: '',

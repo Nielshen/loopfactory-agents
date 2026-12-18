@@ -95,11 +95,10 @@ export interface Toolchain {
    */
   readonly extendable?: Readonly<Record<string, readonly string[]>>;
   /**
-   * Project-relative config files of a workspace member the shape knows
-   * (`crates/domain/clippy.toml`): the shape's copy sits under
-   * `shapes/<shape>/members/` when the shape does not render the member
-   * itself. Required, as the shape has it, when the project holds that
-   * member (its directory has a manifest of `markers`); otherwise absent.
+   * Project-relative config files of a workspace member the shape renders
+   * (`crates/domain/clippy.toml`). Required, as the shape has it, when the
+   * project holds that member (its directory has a manifest of `markers`);
+   * a project without the member needs none.
    */
   readonly memberConfigs?: readonly string[];
   /**
@@ -208,6 +207,12 @@ export interface ProjectContext {
    * artifact path under the default directory is read from here.
    */
   readonly buildDir?: string;
+  /**
+   * Project-relative directory of a Bun project the build embeds (a wasm
+   * app's `web/`, from its shape): its `build` script runs before the
+   * toolchain's build steps.
+   */
+  readonly web?: string;
 }
 
 export interface ArtifactBudget {

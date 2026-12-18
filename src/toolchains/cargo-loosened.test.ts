@@ -9,6 +9,7 @@ import {
   attributes,
   cargoConfigFiles,
   cargoLoosenings,
+  forbiddenClippy,
 } from './cargo-loosened.ts';
 
 const SHAPED = new Map([
@@ -106,6 +107,46 @@ describe('attributes', () => {
   });
 });
 
+describe('forbiddenClippy', () => {
+  test('lowering a Clippy lint clippy forbids, or a group that holds one, is a finding, wasm32-only code too; other lints and macro-built attributes are not', () => {
+    const source = [
+      '#![cfg_attr(target_arch = "wasm32", allow(clippy::eq_op, reason = "x"))]',
+      '#[cfg(target_arch = "wasm32")]',
+      '#[expect(clippy :: r#correctness, reason = "x")]',
+      'mod web {}',
+      '#[warn(clippy::allow_attributes)]',
+      'fn a() {}',
+      '#[allow(clippy::all, clippy::restriction)]',
+      'fn b() {}',
+      '#[expect(clippy::unwrap_used, clippy::pedantic, unsafe_code, reason = "x")]',
+      '#[allow(clippy::useless_attribute)]',
+      'fn c() {}',
+      'macro_rules! quiet { ($level:ident) => { #[$level(clippy::all)] fn d() {} }; }',
+      '// #[allow(clippy::eq_op)]',
+    ].join('\n');
+    expect(
+      forbiddenClippy('src/lib.rs', source).map(
+        ({ line, message }) => `${line}: ${message}`,
+      ),
+    ).toEqual([
+      '1: allow(clippy::eq_op): the shape does not let the source lower it; fix the code instead',
+      '3: expect(clippy::correctness): the shape does not let the source lower it (a group that holds a forbidden lint); fix the code instead',
+      '5: warn(clippy::allow_attributes): the shape does not let the source lower it; fix the code instead',
+      '7: allow(clippy::all): the shape does not let the source lower it (a group that holds a forbidden lint); fix the code instead',
+      '7: allow(clippy::restriction): the shape does not let the source lower it (a group that holds a forbidden lint); fix the code instead',
+      '10: allow(clippy::useless_attribute): the shape does not let the source lower it; fix the code instead',
+    ]);
+    expect(
+      scan({
+        'src/lib.rs':
+          '#[cfg_attr(target_arch = "wasm32", expect(clippy::eq_op, reason = "x"))]\nfn e() {}',
+      }).findings,
+    ).toEqual([
+      'expect(clippy::eq_op): the shape does not let the source lower it; fix the code instead',
+    ]);
+  });
+});
+
 describe('cargoConfigFiles', () => {
   test('the config files cargo reads for a build in a directory', () => {
     expect(cargoConfigFiles('/r/app', { CARGO_HOME: '/h' }, true)).toEqual([
@@ -174,10 +215,7 @@ describe('cargoLoosenings', () => {
 
   test('a package without the workspace lints is a finding; machete ignores are listed', () => {
     const result = scan({
-      'Cargo.toml': (SHAPED.get('Cargo.toml') ?? '').replace(
-        '[workspace]\n',
-        '[workspace]\nmembers = ["crates/*"]\n',
-      ),
+      'Cargo.toml': SHAPED.get('Cargo.toml') ?? '',
       'crates/domain/Cargo.toml': [
         '[package]',
         'name = "domain"',

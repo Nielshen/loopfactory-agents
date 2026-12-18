@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { planChanged } from './affected.ts';
@@ -6,6 +7,7 @@ import { exec } from './check/shared.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import { harnessFacts, resolveHarnessTag } from './harness-facts.ts';
 import { buildImportGraph } from './import-graph.ts';
+import { kitPin } from './kit-template.ts';
 import {
   addWorkspace,
   insertProject,
@@ -15,8 +17,12 @@ import {
 import type { NewAppDeps } from './new-app.ts';
 import { fixtureRepos } from './placement/test-repos.ts';
 import { project, shape } from './shape.ts';
+import { renderProject } from './stubs.ts';
+import { RUST, SLOW } from './toolchains/test-rust-wasm.ts';
 
 const HARNESS = join(import.meta.dir, '..');
+/** A line only the fixture's kit template has. */
+const TEMPLATE_LINE = '//! From the kit template.';
 const CLI = join(HARNESS, 'src', 'cli.ts');
 const APP_FLAGS = [
   '--summary',
@@ -230,6 +236,83 @@ describe('new-app, own repo', () => {
     expect(pushed.stdout).toContain('feat/setup');
     expect(pushed.stdout).toContain('main');
   }, 60_000);
+});
+
+describe('new-app, a wasm app', () => {
+  test.skipIf(!RUST)(
+    'copies the kit template at its pin with kit.lock, and the repo passes check with both toolchains unedited',
+    async () => {
+      const wasm = recorder([]);
+      const code = await newApp(
+        [
+          'greeter',
+          'rust-wasm',
+          ...APP_FLAGS,
+          '--own-repo',
+          '--no-github',
+          '--sha',
+          harnessCommit,
+        ],
+        wasm.io,
+        join(repos, 'shop'),
+        wasm.deps,
+      );
+      expect(wasm.lines.join('\n')).not.toContain('failed');
+      expect(code).toBe(0);
+      const root = join(repos, 'greeter');
+      const pin = await kitPin('rust-wasm');
+      expect(wasm.templates).toEqual([pin?.commit ?? '']);
+      const kit = await read(root, 'crates/kit/src/lib.rs');
+      expect(kit.startsWith(TEMPLATE_LINE)).toBe(true);
+      expect(await read(root, 'Cargo.toml')).toContain('name = "greeter"');
+      const lock: unknown = JSON.parse(await read(root, 'kit.lock'));
+      expect(lock).toMatchObject({
+        template: 'wasm-app',
+        version: pin?.version,
+        commit: pin?.commit,
+        files: {
+          'crates/kit/src/lib.rs': createHash('sha256')
+            .update(kit)
+            .digest('hex'),
+        },
+      });
+      for (const piece of [
+        'web/oxlint.config.ts',
+        'web/tsconfig.json',
+        'web/src/app/main.ts',
+        'crates/domain/clippy.toml',
+        'build.rs',
+      ])
+        expect(await tracked(root)).toContain(piece);
+      // The fixture repos have no network: cargo and deny run offline.
+      const rust = {
+        CARGO_HOME: process.env.CARGO_HOME,
+        RUSTUP_HOME: process.env.RUSTUP_HOME,
+      };
+      const checked = await check(root, rust, ['--offline']);
+      expect(checked.output).not.toContain('FAIL');
+      expect(checked.code).toBe(0);
+
+      // The Bun gates run on web/: its layer map and its own tsconfig.
+      await writeFile(
+        join(root, 'web', 'src', 'text', 'catalogue.ts'),
+        "import '../app/main.ts';\n\nexport const TEXT = { greeting: (name: string): string => name };\n",
+      );
+      await writeFile(
+        join(root, 'web', 'src', 'app', 'main.ts'),
+        "import { TEXT } from '../text/catalogue.ts';\n\nexport const TITLE: number = TEXT.greeting('x');\n",
+      );
+      const red = await check(root, rust, [
+        '--offline',
+        '--only',
+        'lint,types',
+      ]);
+      expect(red.output).toContain('layer-imports');
+      expect(red.output).toContain('FAIL  types:web');
+      expect(red.code).toBe(1);
+    },
+    SLOW,
+  );
 });
 
 describe('new-app --into', () => {
@@ -461,6 +544,7 @@ function recorder(answers: readonly string[]): Recorder {
     questions: [],
     gh: [],
     rulesets: [],
+    templates: [],
     io: {
       log: (line) => record.lines.push(line),
       error: (line) => record.lines.push(line),
@@ -522,15 +606,49 @@ function recorder(answers: readonly string[]): Recorder {
         record.rulesets.push(repo);
         return Promise.resolve(3);
       },
+      kitTemplate: async (pin) => {
+        record.templates.push(pin.commit);
+        return { files: await kitTemplate(pin.name), executable: [] };
+      },
     },
   };
   return record;
 }
 
-async function check(root: string): Promise<{ code: number; output: string }> {
-  const result = await exec([process.execPath, CLI, 'check'], {
+/**
+ * The kit template of the fixture: the shape's own project under the
+ * template's app name, with one line only the template has.
+ */
+async function kitTemplate(name: string): Promise<Map<string, string>> {
+  const entry = project(name, shape('rust-wasm'));
+  const files = await renderProject(
+    {
+      app: name,
+      product: {
+        summary: 'The kit template',
+        domain: 'kit',
+        dataBoundary: 'public',
+        owner: 'octo',
+      },
+      projects: [entry],
+      sha: '0'.repeat(40),
+      harness: await harnessFacts(),
+    },
+    entry,
+  );
+  const kit = files.get('crates/kit/src/lib.rs') ?? '';
+  files.set('crates/kit/src/lib.rs', `${TEMPLATE_LINE}\n${kit}`);
+  return files;
+}
+
+async function check(
+  root: string,
+  extra: Record<string, string | undefined> = {},
+  flags: readonly string[] = [],
+): Promise<{ code: number; output: string }> {
+  const result = await exec([process.execPath, CLI, 'check', ...flags], {
     cwd: root,
-    env,
+    env: { ...env, ...extra },
   });
   return { code: result.code, output: `${result.stdout}${result.stderr}` };
 }
@@ -555,6 +673,8 @@ interface Recorder {
   readonly questions: string[];
   readonly gh: string[][];
   readonly rulesets: string[];
+  /** The kit commits the template was copied at. */
+  readonly templates: string[];
   readonly io: { log: (line: string) => void; error: (line: string) => void };
   readonly deps: NewAppDeps;
 }
