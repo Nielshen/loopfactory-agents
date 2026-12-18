@@ -343,7 +343,7 @@ export function prBody(
     `Task ${task.id} of \`${slug}\`, from the plan \`${planFile}\`.`,
     '',
     `- **Goal:** ${task.goal}`,
-    `- **Interface:** \`${task.interface}\``,
+    `- **Planned interface:** \`${task.interface}\``,
     `- **Files:** ${task.files.map((file) => `\`${file}\``).join(', ')}`,
     `- **Covers:** ${task.covers.length === 0 ? 'none' : task.covers.join(', ')}`,
     `- **Depends on:** ${place}`,

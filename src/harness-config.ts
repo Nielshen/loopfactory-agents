@@ -1,8 +1,8 @@
 /**
  * The parts of a repo's `harness.config.ts` that the stack, handoff and
  * `check --changed` tools read: `prBody`, `projects`, `agent`, `sweep`,
- * `trustedAccounts`, `private`, `publicFixtures`, `check`, `copies` and
- * `fileSize`.
+ * `trustedAccounts`, `private`, `publicFixtures`, `check`, `copies`,
+ * `fileSize`, `generated` and `interfaces`.
  * The file's default export is a plain object; a missing file or key gives
  * the defaults, a key of the wrong shape is an error. Step 7 wraps the file
  * in `defineConfig`; this reader takes the same object.
@@ -13,6 +13,10 @@ import { isGlob } from './check/copies.ts';
 import type { CopyPair } from './check/copies.ts';
 import { DEFAULT_FILE_SIZE, isLanguage } from './check/file-size.ts';
 import type { FileSizeLimits } from './check/file-size.ts';
+import type { GeneratedTree } from './check/generated.ts';
+import { INTERFACE_KINDS } from './check/interface-surface.ts';
+import type { InterfaceKind } from './check/interface-surface.ts';
+import type { InterfaceSnapshot } from './check/interfaces.ts';
 import { isRecord } from './check/shared.ts';
 import { DEFAULT_BODY_RULES } from './handoff/body-check.ts';
 import type { BodyRules } from './handoff/body-check.ts';
@@ -62,6 +66,8 @@ export function parseHarnessConfig(value: unknown): HarnessConfig {
     check,
     copies: parseCopies(config.copies),
     fileSize: parseFileSize(config.fileSize),
+    generated: parseGenerated(config.generated),
+    interfaces: parseInterfaces(config.interfaces),
   };
 }
 
@@ -170,6 +176,68 @@ function parseCopies(value: unknown): readonly CopyPair[] {
       throw configError(`${where}.regions`, 'true or false');
     return { source: entry.source, copy: entry.copy, regions };
   });
+}
+
+const REGENERATE = ['never', 'changed', 'always'] as const;
+
+/** `generated`: the trees of the `generated` rule (`src/check/generated.ts`). */
+function parseGenerated(value: unknown): readonly GeneratedTree[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw configError('generated', 'a list');
+  return value.map((entry: unknown, index) => {
+    const where = `generated[${index}]`;
+    if (
+      !isRecord(entry) ||
+      !isRepoPath(entry.path) ||
+      !isStringList(entry.from) ||
+      entry.from.length === 0 ||
+      !entry.from.every((source) => isRepoPath(source)) ||
+      !isStringList(entry.command) ||
+      entry.command.length === 0
+    )
+      throw configError(
+        where,
+        'an object with a `path`, `from` (repo-relative paths or globs) and a `command` (a list of strings)',
+      );
+    const regenerate = entry.regenerate ?? 'never';
+    if (!REGENERATE.some((mode) => mode === regenerate))
+      throw configError(
+        `${where}.regenerate`,
+        "'never', 'changed' or 'always'",
+      );
+    if (entry.cwd !== undefined && !isRepoPath(entry.cwd))
+      throw configError(`${where}.cwd`, 'a repo-relative directory');
+    return {
+      path: entry.path,
+      from: entry.from,
+      command: entry.command,
+      ...(entry.cwd === undefined ? {} : { cwd: entry.cwd }),
+      regenerate: REGENERATE.find((mode) => mode === regenerate) ?? 'never',
+    };
+  });
+}
+
+/** `interfaces`: the snapshots of the `interfaces` rule (`src/check/interfaces.ts`). */
+function parseInterfaces(value: unknown): readonly InterfaceSnapshot[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw configError('interfaces', 'a list');
+  return value.map((entry: unknown, index) => {
+    const kind = isRecord(entry) ? interfaceKind(entry.kind) : undefined;
+    if (!isRecord(entry) || !isRepoPath(entry.snapshot) || kind === undefined)
+      throw configError(
+        `interfaces[${index}]`,
+        `an object with a \`snapshot\` (a repo-relative file) and a \`kind\` (${INTERFACE_KINDS.join(', ')})`,
+      );
+    const { version } = entry;
+    if (version === undefined) return { snapshot: entry.snapshot, kind };
+    if (typeof version !== 'string' || version.trim() === '')
+      throw configError(`interfaces[${index}].version`, 'a version string');
+    return { snapshot: entry.snapshot, kind, version };
+  });
+}
+
+function interfaceKind(value: unknown): InterfaceKind | undefined {
+  return INTERFACE_KINDS.find((kind) => kind === value);
 }
 
 /** A repo-relative path: not empty, not absolute, no `..` or `.` segment. */
@@ -340,6 +408,10 @@ export interface HarnessConfig {
   readonly copies: readonly CopyPair[];
   /** The most lines a file may hold, per language whose linter has no cap (`src/check/file-size.ts`). */
   readonly fileSize: FileSizeLimits;
+  /** Generated trees: header, hand-edit and regeneration checks (`src/check/generated.ts`). */
+  readonly generated: readonly GeneratedTree[];
+  /** Interface snapshots that may only grow within a version (`src/check/interfaces.ts`). */
+  readonly interfaces: readonly InterfaceSnapshot[];
 }
 
 /** The `check` section (`src/check.ts`). */

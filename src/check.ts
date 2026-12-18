@@ -49,6 +49,8 @@ import { checkDocs } from './check/docs.ts';
 import { checkFileSize } from './check/file-size.ts';
 import { checkFixedTests } from './check/fixed-tests.ts';
 import { checkFrozen } from './check/frozen.ts';
+import { checkGenerated } from './check/generated.ts';
+import { checkInterfaces } from './check/interfaces.ts';
 import { checkKnip } from './check/knip.ts';
 import { checkLessons } from './check/lessons.ts';
 import { checkLoosened } from './check/loosened.ts';
@@ -301,6 +303,12 @@ async function runRules(
     safely('copies', async () => checkCopies(root, config.copies)),
     safely('file-size', async () =>
       checkFileSize(root, config.fileSize, config.check.lint, env),
+    ),
+    safely('generated', async () =>
+      checkGenerated(root, config.generated, env),
+    ),
+    safely('interfaces', async () =>
+      checkInterfaces(root, config.interfaces, env),
     ),
   ]);
 }

@@ -408,7 +408,7 @@ describe('titles, bodies and stack shape', () => {
     expect(body).toContain(
       'Task T3 of `keys`, from the plan `docs/specs/keys.plan.yaml`.',
     );
-    expect(body).toContain('- **Interface:** `rotate(): void`');
+    expect(body).toContain('- **Planned interface:** `rotate(): void`');
     expect(body).toContain('- **Files:** `src/a.ts`, `src/b.ts`');
     expect(body).toContain('- **Covers:** none');
   });

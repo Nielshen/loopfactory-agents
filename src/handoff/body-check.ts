@@ -5,7 +5,9 @@
  * draft of what cost extra rounds), its `Lesson:` lines (each `none`, or a
  * lesson with the rule that holds it or the reason no rule can) and GitHub's
  * length limit. A write checks only what it would break (`writeProblems`);
- * `bodyProblems` checks a whole body.
+ * `bodyProblems` checks a whole body. The `Interface:` line a pull request
+ * that changes an interface snapshot needs is checked by the `interfaces`
+ * rule (`interfaceProblems`).
  */
 import { closingKeywordProblems } from './closing-keywords.ts';
 import { fencedRanges, inRanges, readSection } from './sections.ts';
@@ -61,6 +63,19 @@ const PLACEHOLDER_START = new RegExp(
 const MIN_REASON_WORDS = 3;
 const LESSON_FILL =
   '"→ rule: <where>" (a pull request such as #12 or repo#12, open counts; a path; a rule id in backticks), or "→ no rule possible: <why>, and what catches it instead"';
+/**
+ * A pull request's `Interface:` line, in any case: plain, quoted, as a list
+ * item, or bold; group 1 is its value.
+ */
+const INTERFACE =
+  /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?interface(?:\*\*|__)?[ \t]*:(?:\*\*|__)?(.*)$/i;
+const INTERFACE_FILL =
+  'write "Interface: <what was added, changed or removed, and who must follow>" with your own words in place of the angle brackets';
+/** An `Interface:` value that denies a change the snapshot shows. */
+const NO_CHANGE =
+  /^(?:none|unchanged|no(?:thing)?(?:[ \t]+\w+)?[ \t]+changes?d?)\.?$/i;
+/** A template slot left in: `<what changed>` or `[what changed]`, with a space inside. */
+const SLOT = /<[a-z][a-z ,]* [a-z ,]*>|\[[a-z][a-z ,]* [a-z ,]*\]/i;
 const FRICTION_FILL =
   'a short lesson draft of what cost extra rounds (the same failure twice, a wrong or missing instruction, a failing tool, a hook denial, an owner correction) with an evidence link';
 
@@ -255,6 +270,66 @@ function isPlace(place: string): boolean {
   }
   const number = /#(\d+)$/.exec(place)?.[1];
   return number === undefined || Number(number) > 0;
+}
+
+/**
+ * What is wrong with a body whose pull request changes the interface
+ * snapshots `changed` (`src/check/interfaces.ts`): it needs an `Interface:`
+ * line that says what changed in at least `MIN_REASON_WORDS` words, and
+ * none that says `none`. Nothing when no snapshot changed.
+ */
+export function interfaceProblems(
+  body: string,
+  changed: readonly string[],
+): string[] {
+  if (changed.length === 0) return [];
+  const snapshots = changed.join(', ');
+  const values = interfaceLinesOf(body);
+  if (values.length === 0)
+    return [
+      `the interface snapshot ${snapshots} changed: add an "Interface:" line to the body that says what changed and who must follow (${INTERFACE_FILL})`,
+    ];
+  const said = values.find((value) => NO_CHANGE.test(value));
+  if (said !== undefined)
+    return [
+      `the body says "Interface: ${said}", but the interface snapshot ${snapshots} changed: say what changed (${INTERFACE_FILL})`,
+    ];
+  return values.some((value) => isReason(value) && !hasSlot(value))
+    ? []
+    : [
+        `the "Interface:" line "${values[0] ?? ''}" does not say what changed in ${snapshots}: give it in at least ${MIN_REASON_WORDS} words of your own (${INTERFACE_FILL})`,
+      ];
+}
+
+/**
+ * Whether a value still holds a template slot (`<what changed>`,
+ * `[what changed]`) outside inline code and the text of a markdown link,
+ * where angle and square brackets are ordinary.
+ */
+export function hasSlot(value: string): boolean {
+  return SLOT.test(
+    value.replaceAll(/`[^`]*`/g, ' ').replaceAll(/\[[^\]]*\]\([^)]*\)/g, ' '),
+  );
+}
+
+/**
+ * The values of a body's `Interface:` lines outside fenced code and HTML
+ * comments, in any case: plain, quoted, as a list item, or bold.
+ */
+export function interfaceLinesOf(body: string): string[] {
+  const skipped = [...fencedRanges(body), ...commentRanges(body)];
+  return [...body.matchAll(/^.*$/gm)]
+    .filter((line) => !inRanges(line.index, skipped))
+    .flatMap((line) => {
+      const value = INTERFACE.exec(line[0])?.[1];
+      return value === undefined
+        ? []
+        : [
+            withoutComments(value)
+              .replaceAll(/^(?:\*\*|__)|(?:\*\*|__)$/g, '')
+              .trim(),
+          ];
+    });
 }
 
 /**
