@@ -627,7 +627,7 @@ export interface CrateList {
   readonly refused: readonly Refusal[];
 }
 
-export interface CrateRow {
+interface CrateRow {
   readonly name: string;
   /** The only features a dependency may name; undefined: the crate's defaults. */
   readonly features: readonly string[] | undefined;
@@ -638,7 +638,7 @@ export interface CrateRow {
   readonly use: Use;
 }
 
-export interface Refusal {
+interface Refusal {
   readonly name: string;
   /** Only these features are refused; undefined: the whole crate. */
   readonly features: readonly string[] | undefined;
@@ -649,7 +649,7 @@ export interface NpmList {
   readonly packages: ReadonlyMap<string, Use>;
 }
 
-export type Use = 'runtime' | 'dev';
+type Use = 'runtime' | 'dev';
 
 interface CargoPackage {
   readonly name: string;
