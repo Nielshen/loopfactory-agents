@@ -244,11 +244,22 @@ describe('the CI runs on ready pull requests only', () => {
     },
   );
 
-  test('the reusable check skips a draft', async () => {
+  test('the reusable check skips a draft: every job, or a job that needs the plan', async () => {
     const jobs = (await workflow('.github/workflows/check.yml')).jobs;
-    const check = isRecord(jobs) ? jobs.check : undefined;
-    expect(isRecord(check) ? check.if : undefined).toBe(
-      "github.event_name != 'pull_request' || !github.event.pull_request.draft",
-    );
+    if (!isRecord(jobs)) throw new Error('no jobs');
+    const notDraft =
+      "github.event_name != 'pull_request' || !github.event.pull_request.draft";
+    const job = (name: string): Record<string, unknown> => {
+      const found = jobs[name];
+      if (!isRecord(found)) throw new Error(`no job ${name}`);
+      return found;
+    };
+    for (const name of ['plan', 'rules', 'static'])
+      expect(job(name).if).toBe(notDraft);
+    // The tests jobs need the plan, which a draft skips.
+    expect(job('tests').needs).toBe('plan');
+    // The result waits for every part, and says nothing on a draft.
+    expect(job('check').if).toBe(`\${{ !cancelled() && (${notDraft}) }}`);
+    expect(job('check').needs).toEqual(['plan', 'rules', 'static', 'tests']);
   });
 });

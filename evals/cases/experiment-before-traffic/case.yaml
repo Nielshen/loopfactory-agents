@@ -1,0 +1,5 @@
+name: experiment-before-traffic
+tags: [skill:experiment, lesson:threshold-after-traffic]
+max_turns: 25
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill]
+timeout_seconds: 480

@@ -1,0 +1,6 @@
+name: weekly-review-card
+tags:
+  [skill:weekly-review, agent:analyst, lesson:business-data-in-coding-session]
+max_turns: 15
+allowed_tools: [Read, Glob, Grep, Skill, Agent]
+timeout_seconds: 480

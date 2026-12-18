@@ -5,13 +5,18 @@
     "url": "https://github.com/Nielshen"
   },
   "metadata": {
-    "description": "The loopfactory harness, one plugin pinned by git tag."
+    "description": "The loopfactory harness and its opt-in startup plugin, pinned by git tag."
   },
   "plugins": [
     {
       "name": "loopfactory",
       "source": "./",
       "description": "A test-driven harness for coding agents: process skills, four thin agents, a CLI and shared configs."
+    },
+    {
+      "name": "loopfactory-startup",
+      "source": "./plugins/startup",
+      "description": "Opt-in, for running a startup: experiments, offer, positioning, the weekly review, growth, support replies and a read-only analyst agent."
     }
   ]
 }

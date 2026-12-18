@@ -40,6 +40,12 @@ export const VERBS: ReadonlySet<string> = new Set([
   'worktree',
 ]);
 
+/**
+ * The value of a script in the scripts map that runs the CLI without a verb
+ * (`"loopfactory": "bun bin/loopfactory"`): the verb follows the script name.
+ */
+export const CLI_SCRIPT = '*';
+
 const SEGMENT_SPLIT = /&&|\|\||[;|&\n()]/;
 const HEREDOC_START = /<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/;
 const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
@@ -52,9 +58,25 @@ const BUN_VALUE_OPTIONS = new Set(['--cwd', '--env-file', '--config', '-c']);
 const RUNNERS = new Set(['bunx', 'npx', 'pnpx']);
 
 /**
+ * What a `package.json` script runs: its first verb, `CLI_SCRIPT` when it
+ * runs the CLI without one, or undefined.
+ */
+export function scriptVerb(command: string): string | undefined {
+  const [found] = cliVerbs(command);
+  if (found !== undefined) return found;
+  const [first = '', ...rest] = words(
+    withoutHeredocs(command).replaceAll(QUOTED, "''"),
+  );
+  const [cli = '', ...after] =
+    first === 'bun' ? withoutOptions(rest) : [first, ...rest];
+  return isLoopfactory(cli) && after.length === 0 ? CLI_SCRIPT : undefined;
+}
+
+/**
  * The verbs of `command`: `loopfactory <verb>`, through `bunx`/`npx`,
  * `[bun] bin/loopfactory <verb>`, or `bun run <script>` when `scripts` maps
- * that script to a verb.
+ * that script to a verb (or `bun run <script> <verb>` when it maps the
+ * script to `CLI_SCRIPT`).
  */
 export function cliVerbs(
   command: string,
@@ -109,8 +131,9 @@ function segmentVerb(
   const [second = '', ...more] = withoutOptions(rest);
   if (isLoopfactory(second)) return verb(more[0]);
   if (second !== 'run') return undefined;
-  const [script = ''] = withoutOptions(more);
-  return scripts.get(script);
+  const [script = '', next] = withoutOptions(more);
+  const mapped = scripts.get(script);
+  return mapped === CLI_SCRIPT ? verb(next) : mapped;
 }
 
 function withoutOptions(tokens: readonly string[]): readonly string[] {

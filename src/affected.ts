@@ -42,8 +42,8 @@ import {
 import type { ProjectConfig } from './harness-config.ts';
 import { MODULE_FILE, buildImportGraph } from './import-graph.ts';
 
-const TEST_FILE = /(?:^|[./_])(?:test|spec)\.[cm]?[jt]sx?$/;
-const ROOT_CONFIG =
+export const TEST_FILE = /(?:^|[./_])(?:test|spec)\.[cm]?[jt]sx?$/;
+export const ROOT_CONFIG =
   /^(?:package\.json|bun\.lockb?|tsconfig[\w.-]*\.json|bunfig\.toml|[\w.-]+\.config\.[cm]?[jt]s)$/;
 const LINTABLE = MODULE_FILE;
 
@@ -64,21 +64,38 @@ export async function runChangedTools(
         output: `no base to compare with${request.base === undefined ? '' : `: ${request.base} does not resolve`}`,
       },
     ];
-  const change = await changedFiles(root, base, request.env);
+  let change: Change;
+  try {
+    change = await changedFiles(root, base, request.env);
+  } catch (error) {
+    return [
+      {
+        name: 'changed',
+        code: 1,
+        output: error instanceof Error ? error.message : String(error),
+      },
+    ];
+  }
   const projects = request.projects ?? (await workspaceProjects(root));
   const graph = await buildImportGraph(root);
   const plan = planChanged(change, projects, graph);
+  const include = request.include ?? (() => true);
   return Promise.all(
-    commands(plan, root, request).map(async (tool) => {
-      if (tool.command === undefined)
-        return { name: tool.name, code: 0, output: '', skipped: tool.skip };
-      const result = await exec(tool.command, { cwd: tool.cwd, env: tool.env });
-      return {
-        name: tool.name,
-        code: result.code,
-        output: `${result.stdout}${result.stderr}`,
-      };
-    }),
+    commands(plan, root, request)
+      .filter((tool) => include(tool.name))
+      .map(async (tool) => {
+        if (tool.command === undefined)
+          return { name: tool.name, code: 0, output: '', skipped: tool.skip };
+        const result = await exec(tool.command, {
+          cwd: tool.cwd,
+          env: tool.env,
+        });
+        return {
+          name: tool.name,
+          code: result.code,
+          output: `${result.stdout}${result.stderr}`,
+        };
+      }),
   );
 }
 
@@ -93,7 +110,7 @@ export function planChanged(
   graph: GraphView,
 ): ChangedPlan {
   const all = withRoot(projects);
-  const changed = [...change.files, ...change.deleted];
+  const changed = [...change.files, ...change.deleted, ...(change.other ?? [])];
   const global = changed.some((file) => ROOT_CONFIG.test(file));
   const touched = global
     ? all
@@ -210,7 +227,15 @@ function commands(
       command:
         plan.tests.length === 0
           ? undefined
-          : [bun, 'test', ...plan.tests.map((file) => `./${file}`)],
+          : [
+              bun,
+              'test',
+              ...(request.parallelTests === true ? ['--parallel'] : []),
+              ...(request.shard === undefined
+                ? []
+                : [`--shard=${request.shard}`]),
+              ...plan.tests.map((file) => `./${file}`),
+            ],
       cwd: root,
       env: { ...env, TZ: 'UTC', CI: 'true' },
       skip: 'no affected tests',
@@ -263,8 +288,13 @@ function typeTools(
   ];
 }
 
-/** Changed since `base`: committed, staged, unstaged, untracked; existing files only. */
-async function changedFiles(
+/**
+ * Changed since `base`: committed, staged, unstaged, untracked. `files` are
+ * the regular files that exist, `deleted` the paths that are gone, `other` a
+ * changed symlink or submodule. Throws when git cannot compare: an empty
+ * list must mean that nothing changed.
+ */
+export async function changedFiles(
   root: string,
   base: string,
   env: Record<string, string | undefined>,
@@ -273,21 +303,31 @@ async function changedFiles(
     cwd: root,
     env,
   });
+  if (diff.code !== 0)
+    throw new Error(`git diff against ${base} failed: ${diff.stderr.trim()}`);
   const untracked = await exec(
     ['git', 'ls-files', '-z', '--others', '--exclude-standard'],
     { cwd: root, env },
   );
+  if (untracked.code !== 0)
+    throw new Error(`git ls-files failed: ${untracked.stderr.trim()}`);
   const names = [
     ...new Set(`${diff.stdout}${untracked.stdout}`.split('\0')),
   ].filter((name) => name !== '');
   const files: string[] = [];
   const deleted: string[] = [];
+  const other: string[] = [];
   for (const name of names) {
     const info = await lstat(join(root, name)).catch(() => undefined);
     if (info === undefined) deleted.push(name);
     else if (info.isFile()) files.push(name);
+    else other.push(name);
   }
-  return { files: files.toSorted(), deleted: deleted.toSorted() };
+  return {
+    files: files.toSorted(),
+    deleted: deleted.toSorted(),
+    other: other.toSorted(),
+  };
 }
 
 async function mergeBase(
@@ -343,6 +383,12 @@ export interface ChangedRequest {
   /** False when a lint baseline compares the findings instead. */
   readonly lint: boolean;
   readonly hasTsconfig: (dir: string) => boolean;
+  /** `bun test --parallel` (`check.parallelTests`); undefined: one file at a time. */
+  readonly parallelTests?: boolean;
+  /** `--shard <i>/<n>`: one slice of the affected test files. */
+  readonly shard?: string;
+  /** `--only`: the tools to run; undefined: all of them. */
+  readonly include?: (tool: string) => boolean;
 }
 
 export interface ChangedPlan {
@@ -360,6 +406,8 @@ export interface ChangedPlan {
 export interface Change {
   readonly files: readonly string[];
   readonly deleted: readonly string[];
+  /** A changed symlink or submodule: no file lint or format can read, but a change. */
+  readonly other?: readonly string[];
 }
 
 /** What `planChanged` needs of the import graph. */
