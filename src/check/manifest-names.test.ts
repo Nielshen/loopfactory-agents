@@ -104,7 +104,10 @@ describe('outbound hosts', () => {
     expect(hostMatches('api.example.com', 'api.example.com')).toBe(true);
     expect(hostMatches('api.example.com', 'api.example.com:443')).toBe(true);
     expect(hostMatches('api.example.com', 'api.example.com:8443')).toBe(false);
-    expect(hostMatches('smtp.example.net:587', 'smtp.example.net')).toBe(true);
+    expect(hostMatches('smtp.example.net:587', 'smtp.example.net')).toBe(false);
+    expect(hostMatches('smtp.example.net:587', 'smtp.example.net:587')).toBe(
+      true,
+    );
     expect(hostMatches('*.example.org', 'eu.example.org')).toBe(true);
     expect(hostMatches('*.example.org', 'a.b.example.org')).toBe(false);
     expect(hostMatches('*.example.org', 'example.org')).toBe(false);

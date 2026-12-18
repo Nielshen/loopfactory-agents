@@ -5,6 +5,7 @@ import {
   rustViews,
   stringValue,
   testPath,
+  testSource,
 } from './rust-source.ts';
 
 describe('rust source', () => {
@@ -52,5 +53,30 @@ describe('rust source', () => {
       'crates/kit/src/host.rs',
     ])
       expect(testPath(path)).toBe(false);
+  });
+
+  test('test sources: a fixtures or testdata directory counts only outside src/', () => {
+    for (const path of [
+      'tests/a.rs',
+      'crates/x/tests/a.rs',
+      'fixtures/a.rs',
+      'src/a_test.rs',
+    ])
+      expect(testSource(path)).toBe(true);
+    for (const path of [
+      'src/fixtures/a.rs',
+      'apps/x/src/testdata/b.rs',
+      'src/lib.rs',
+    ])
+      expect(testSource(path)).toBe(false);
+  });
+
+  test('a file that starts with #![cfg(test)] is one test range', () => {
+    const text =
+      '//! Doc.\n#![allow(dead_code)]\n#![cfg(test)]\nconst A: u8 = 1;\n';
+    expect(cfgTestRanges(rustViews(text).masked)).toEqual([[0, text.length]]);
+    expect(
+      cfgTestRanges(rustViews('const A: u8 = 1;\n#![cfg(test)]\n').masked),
+    ).toEqual([]);
   });
 });

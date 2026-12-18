@@ -7,17 +7,24 @@
  *
  * An app is a directory with `app.toml` and `Cargo.toml`; its code is the
  * Rust files below it, tests and `#[cfg(test)]` items aside. The names are
- * read from its constants, by the constant's name:
+ * read from its constants of a string type (`&str`, a list of them) or of
+ * an enum list (`[Kind; N]`), by the constant's name; a number such as
+ * `MAX_STREAMS: usize` is no name:
  *
  * | Constant | `app.toml` |
  * |---|---|
  * | `…_SUBJECT`, `…_SUBJECTS` | a `[[call]]` `subject`, or `lf.cap.<capability>.…` of a `platform` capability |
  * | `…_BUCKET`, `…_BUCKETS` | `[capabilities] keyvalue` `buckets` (`keyvalue = true` takes any) |
  * | `…_STREAM`, `…_STREAMS` | `[capabilities] messaging` `streams` (`messaging = true` takes any) |
- * | `…_HOST`, `…_HOSTS` | `[network] outbound` (a `*.` entry matches one label), or `public` |
+ * | `…_HOST`, `…_HOSTS` | `[network] outbound` (a `*.` entry matches one label; no port is 443), or `public` |
  * | `…_CAPABILITY`, `CAPABILITIES` | `[capabilities] platform` |
  *
- * A value is a string literal, a list of them, another constant, or an
+ * A subject constant is a subject the app sends to. One it serves, or
+ * publishes into a stream of its own, is named otherwise (`…_TOPIC`):
+ * `app.toml` version 1 has no section for it.
+ *
+ * A value is a string literal, a list of them, another constant (in the
+ * same file, else the only one of that name in the app), or an
  * enum's variants (`Kind::ALL`, `[Kind::A, Kind::B]`), read through the
  * enum's `as_str` match (`Self::A => "a"`). A value the rule cannot read
  * is a finding: name the strings plainly. In the other direction, an
@@ -32,13 +39,15 @@
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import {
+  appDirs,
   blank,
   cfgTestRanges,
   closingBracket,
+  deepestDir,
   lineAt,
   rustViews,
   stringValue,
-  testPath,
+  testSource,
 } from './rust-source.ts';
 import { isRecord, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
@@ -70,15 +79,7 @@ export async function checkManifestNames(
   files?: readonly string[],
 ): Promise<RuleResult> {
   const listed = files ?? (await repoFiles(root));
-  const present = new Set(listed);
-  const apps = listed
-    .filter(
-      (file) =>
-        posix.basename(file) === MANIFEST &&
-        !testPath(file) &&
-        present.has(posix.join(posix.dirname(file), 'Cargo.toml')),
-    )
-    .map((file) => posix.dirname(file));
+  const apps = appDirs(listed);
   const findings = (
     await Promise.all(
       apps.map(async (dir) => appFindings(root, dir, listed, apps)),
@@ -94,7 +95,7 @@ async function appFindings(
   files: readonly string[],
   apps: readonly string[],
 ): Promise<Finding[]> {
-  const manifestFile = dir === '.' ? MANIFEST : `${dir}/${MANIFEST}`;
+  const manifestFile = posix.join(dir, MANIFEST);
   const manifestText = await readFile(join(root, manifestFile), 'utf8');
   let parsed: unknown;
   try {
@@ -105,26 +106,14 @@ async function appFindings(
   }
   const sources = await Promise.all(
     files
-      .filter((file) => file.endsWith('.rs') && !testPath(file))
-      .filter((file) => appOf(file, apps) === dir)
+      .filter((file) => file.endsWith('.rs') && !testSource(file))
+      .filter((file) => deepestDir(file, apps) === dir)
       .map(async (file) =>
         source(file, await readFile(join(root, file), 'utf8')),
       ),
   );
   const code = codeNames(sources);
   return compare(code, manifestOf(parsed), manifestFile, manifestText);
-}
-
-/** The app directory a file belongs to: the deepest one above it. */
-function appOf(file: string, apps: readonly string[]): string | undefined {
-  let best: string | undefined;
-  for (const dir of apps)
-    if (
-      (dir === '.' || file.startsWith(`${dir}/`)) &&
-      (best === undefined || dir.length > best.length || best === '.')
-    )
-      best = dir;
-  return best;
 }
 
 function source(file: string, text: string): Source {
@@ -148,7 +137,7 @@ function codeNames(sources: readonly Source[]): CodeNames {
   const findings: Finding[] = [];
   for (const constant of constants) {
     const kind = KINDS.find(([, pattern]) => pattern.test(constant.name))?.[0];
-    if (kind === undefined) continue;
+    if (kind === undefined || !namesType(constant.type)) continue;
     const { file } = constant.source;
     const line = lineAt(constant.source.code, constant.index);
     const values = resolve(
@@ -156,6 +145,7 @@ function codeNames(sources: readonly Source[]): CodeNames {
       constant.owner,
       { constants, impls },
       0,
+      constant.source,
     );
     if (values === undefined)
       findings.push({
@@ -200,6 +190,7 @@ function constantsOf(at: Source, impls: readonly ImplBlock[]): Constant[] {
       name: match[1] ?? '',
       source: at,
       index: match.index,
+      type: at.masked.slice(afterColon, equals).trim(),
       value: at.code.slice(equals + 1, end).trim(),
       owner,
     });
@@ -238,6 +229,7 @@ function resolve(
   self: string | undefined,
   scope: Scope,
   depth: number,
+  from: Source,
 ): string[] | undefined {
   if (depth > MAX_DEPTH) return undefined;
   const value = expression.trim().replace(/^&/u, '').trim();
@@ -245,7 +237,9 @@ function resolve(
   if (literal !== undefined) return [literal];
   if (value.startsWith('[') && value.endsWith(']')) {
     const items = splitTopLevel(value.slice(1, -1));
-    const resolved = items.map((item) => resolve(item, self, scope, depth + 1));
+    const resolved = items.map((item) =>
+      resolve(item, self, scope, depth + 1, from),
+    );
     return resolved.every((item) => item !== undefined)
       ? resolved.flat()
       : undefined;
@@ -257,12 +251,10 @@ function resolve(
   const [, head, tail] = path;
   if (head === undefined) return undefined;
   if (tail === undefined) {
-    const constant = scope.constants.find(
-      (item) => item.name === head && item.owner === undefined,
-    );
+    const constant = freeConstant(head, from, scope.constants);
     return constant === undefined
       ? undefined
-      : resolve(constant.value, undefined, scope, depth + 1);
+      : resolve(constant.value, undefined, scope, depth + 1, constant.source);
   }
   const type = head === 'Self' ? self : head;
   if (type === undefined) return undefined;
@@ -270,9 +262,35 @@ function resolve(
     (item) => item.name === tail && item.owner === type,
   );
   if (constant !== undefined)
-    return resolve(constant.value, type, scope, depth + 1);
+    return resolve(constant.value, type, scope, depth + 1, constant.source);
   const name = variantName(type, tail, scope.impls);
   return name === undefined ? undefined : [name];
+}
+
+/** A constant outside any `impl` by name: the one in `from`'s file, else the only one in the app. */
+function freeConstant(
+  name: string,
+  from: Source,
+  constants: readonly Constant[],
+): Constant | undefined {
+  const named = constants.filter(
+    (item) => item.name === name && item.owner === undefined,
+  );
+  return (
+    named.find((item) => item.source === from) ??
+    (named.length === 1 ? named[0] : undefined)
+  );
+}
+
+/** A type that holds names: `&str`, a list of them, or a list of an enum (`[Kind; 3]`, `&[Self]`). */
+function namesType(type: string): boolean {
+  const dense = type.replaceAll(/\s+/gu, '');
+  return (
+    /^&(?:'static)?str$/u.test(dense) ||
+    /^&?(?:'static)?\[(?:&(?:'static)?str|(?:[a-z_]\w*::)*[A-Z]\w*)(?:;[^\]]+)?\]$/u.test(
+      dense,
+    )
+  );
 }
 
 /** The string `as_str` gives a variant, from the match arms in the type's `impl` blocks. */
@@ -449,8 +467,8 @@ const UNDECLARED = {
 /** Whether an `outbound` entry (`host`, `host:port`, `*.domain`) lets the app reach `host` (`host` or `host:port`). */
 export function hostMatches(entry: string, host: string): boolean {
   const [entryHost = '', entryPort = '443'] = entry.toLowerCase().split(':');
-  const [codeHost = '', codePort] = host.toLowerCase().split(':');
-  if (codePort !== undefined && codePort !== entryPort) return false;
+  const [codeHost = '', codePort = '443'] = host.toLowerCase().split(':');
+  if (codePort !== entryPort) return false;
   if (entryHost.startsWith('*.')) {
     const domain = entryHost.slice(2);
     const label = codeHost.slice(0, -domain.length - 1);
@@ -492,6 +510,8 @@ interface Constant {
   readonly name: string;
   readonly source: Source;
   readonly index: number;
+  /** The declared type. */
+  readonly type: string;
   /** The value's expression, comments blanked. */
   readonly value: string;
   /** The type whose `impl` block holds it, for `Self`. */

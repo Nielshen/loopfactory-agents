@@ -5,14 +5,17 @@
  * host-specific lives in the component's `src/host.rs`. Shipped once here
  * instead of as a test in every app.
  *
- * - **Bindings.** No Rust file but a component's `src/host.rs` (a crate
- *   with `wit/world.wit` beside its `src/`) names `wasmcloud::`, a
- *   `wasmcloud:` interface, `wit_bindgen` or `generate!` with any bracket.
- *   Comments do not count; string literals do, and whitespace is ignored,
- *   so `generate ! (` counts too. Tests and test data are exempt (a
- *   `tests/`, `fixtures/` or `testdata/` directory, `*_test.rs`,
- *   `tests.rs`).
- * - **World.** Every `import`, `include` and foreign `use` of a
+ * It holds for every wasm app (a directory with `app.toml` beside a
+ * `Cargo.toml`) and the Cargo workspace it builds in, the kit's crates
+ * included; a component without `app.toml`, such as a platform's own, is
+ * no app, and a nested workspace of its own is not the app's.
+ *
+ * - **Bindings.** No Rust file of the workspace but an app's `src/host.rs`
+ *   names `wasmcloud::`, a `wasmcloud:` interface, `wit_bindgen` or
+ *   `generate!` with any bracket. Comments do not count; string literals
+ *   do, and so does whitespace around `::` and `!` (`generate ! (`).
+ *   Tests and test data are exempt (`testSource` in `rust-source.ts`).
+ * - **World.** Every `import`, `include` and foreign `use` of an app's
  *   `wit/world.wit` names a `wasi:` package or one of `HOST_INTERFACES`,
  *   the platform's host interfaces. A named import (`import x: func()`) is
  *   refused: the host would have to supply it.
@@ -24,7 +27,15 @@
  */
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { lineAt, rustViews, testPath } from './rust-source.ts';
+import {
+  appDirs,
+  cargoWorkspaces,
+  deepestDir,
+  lineAt,
+  rustViews,
+  testSource,
+  workspaceOf,
+} from './rust-source.ts';
 import { repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
@@ -34,15 +45,21 @@ const HOST_INTERFACES: readonly string[] = [
   'wasmcloud:nats/',
   'wasmcloud:postgres/',
 ];
+/** The one module of an app with host bindings. */
 const HOST_MODULE = 'src/host.rs';
 const WORLD = 'wit/world.wit';
 
-/** The markers of host bindings, matched in code without comments and whitespace; the first that matches is named. */
+/**
+ * The markers of host bindings, matched in code without comments, with
+ * any whitespace around `::` and `!`; the first that matches a line is
+ * named. A `wasmcloud:` interface is a package path (`wasmcloud:nats`),
+ * not a binding named `wasmcloud` with a type.
+ */
 const MARKERS: readonly (readonly [RegExp, string])[] = [
-  [/wasmcloud::/u, 'wasmcloud::'],
-  [/wasmcloud:/u, 'a wasmcloud: interface'],
-  [/wit_bindgen/u, 'wit_bindgen'],
-  [/generate![([{]/u, 'generate!'],
+  [/\bwasmcloud\s*::/gu, 'wasmcloud::'],
+  [/\bwasmcloud:[a-z]/gu, 'a wasmcloud: interface'],
+  [/\bwit_bindgen\b/gu, 'wit_bindgen'],
+  [/\bgenerate\s*!\s*[([{]/gu, 'generate!'],
 ];
 
 export async function checkHostSeam(
@@ -50,15 +67,21 @@ export async function checkHostSeam(
   files?: readonly string[],
 ): Promise<RuleResult> {
   const listed = files ?? (await repoFiles(root));
-  const worlds = listed.filter(
-    (file) => (file === WORLD || file.endsWith(`/${WORLD}`)) && !testPath(file),
-  );
-  const components = new Set(
-    worlds.map((world) => posix.dirname(posix.dirname(world))),
-  );
+  const present = new Set(listed);
+  const apps = appDirs(listed);
+  const workspaces = await cargoWorkspaces(root, listed);
+  const scanned = new Set(apps.map((app) => workspaceOf(app, workspaces)));
+  const boundaries = new Set([...workspaces, ...scanned]);
+  const hosts = new Set(apps.map((app) => posix.join(app, HOST_MODULE)));
+  const worlds = apps
+    .map((app) => posix.join(app, WORLD))
+    .filter((world) => present.has(world));
   const sources = listed.filter(
     (file) =>
-      file.endsWith('.rs') && !testPath(file) && !hostModule(file, components),
+      file.endsWith('.rs') &&
+      !testSource(file) &&
+      !hosts.has(file) &&
+      scanned.has(deepestDir(file, boundaries) ?? ''),
   );
   const findings = (
     await Promise.all([
@@ -73,47 +96,23 @@ export async function checkHostSeam(
   return { rule: RULE, findings, notices: [] };
 }
 
-/** The component's own `src/host.rs`. */
-function hostModule(file: string, components: ReadonlySet<string>): boolean {
-  if (file !== HOST_MODULE && !file.endsWith(`/${HOST_MODULE}`)) return false;
-  const dir =
-    file === HOST_MODULE ? '.' : file.slice(0, -HOST_MODULE.length - 1);
-  return components.has(dir);
-}
-
 /** One finding per line of a Rust file that names a host binding. */
 export function bindingFindings(file: string, text: string): Finding[] {
   const { code } = rustViews(text);
   const findings: Finding[] = [];
-  const dense = denseIndex(code);
   const seen = new Set<number>();
-  for (const [pattern, name] of MARKERS) {
-    const global = new RegExp(pattern.source, 'gu');
-    for (const match of dense.text.matchAll(global)) {
-      const line = lineAt(code, dense.positions[match.index] ?? 0);
+  for (const [pattern, name] of MARKERS)
+    for (const match of code.matchAll(pattern)) {
+      const line = lineAt(code, match.index);
       if (seen.has(line)) continue;
       seen.add(line);
       findings.push({
         file,
         line,
-        message: `names ${name} outside the component's src/host.rs: app and kit code reach the host only through wasi:* and the kit traits (ADR 0014); move the binding into src/host.rs`,
+        message: `names ${name} outside the app's src/host.rs: app and kit code reach the host only through wasi:* and the kit traits (ADR 0014); move the binding into src/host.rs`,
       });
     }
-  }
   return findings.toSorted((a, b) => (a.line ?? 0) - (b.line ?? 0));
-}
-
-/** The text without whitespace, with the index in the original of each character kept. */
-function denseIndex(code: string): { text: string; positions: number[] } {
-  const chars: string[] = [];
-  const positions: number[] = [];
-  for (let at = 0; at < code.length; at += 1) {
-    const char = code[at] ?? '';
-    if (/\s/u.test(char)) continue;
-    chars.push(char);
-    positions.push(at);
-  }
-  return { text: chars.join(''), positions };
 }
 
 const STATEMENT = /(^|[;{}])(\s*)(import|include|use)\s+([^;{}]+)/gu;

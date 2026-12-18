@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { cp } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import {
   allowedImport,
@@ -34,7 +34,7 @@ describe('host-seam', () => {
     expect(result.findings).toEqual([]);
   });
 
-  test('a binding outside the host module is red, spread over lines or in a string; so is a host.rs of a crate without a world', async () => {
+  test('a binding outside the host module is red, spread over lines, in a string or in a fixtures module under src/; so is a host.rs of a crate that is no app', async () => {
     const { root, files } = await fixture('binding');
     const result = await checkHostSeam(root, files);
     expect(
@@ -49,6 +49,7 @@ describe('host-seam', () => {
       ['crates/kit/src/lib.rs', 3, 'names wit_bindgen'],
       ['src/app.rs', 2, 'names wasmcloud::'],
       ['src/app.rs', 6, 'names generate!'],
+      ['src/fixtures/bind.rs', 2, 'names wit_bindgen'],
     ]);
     expect(result.findings[0]?.message).toContain(
       'move the binding into src/host.rs',
@@ -73,12 +74,44 @@ describe('host-seam', () => {
 
   test('the rule reads only what it is given and fails whatever check.lint says', async () => {
     const { root } = await fixture('binding');
-    const result = await checkHostSeam(root, ['src/app.rs', 'wit/world.wit']);
+    const result = await checkHostSeam(root, [
+      'Cargo.toml',
+      'app.toml',
+      'src/app.rs',
+      'wit/world.wit',
+    ]);
     expect(result.findings.map((finding) => finding.file)).toEqual([
       'src/app.rs',
       'src/app.rs',
     ]);
     expect(result.notices).toEqual([]);
+  });
+
+  test('an app in a repo workspace: the kit at the root is checked; a component without app.toml is not', async () => {
+    const root = await testTempDir('host-seam-repo-');
+    const files: Record<string, string> = {
+      'Cargo.toml': '[workspace]\nmembers = ["apps/*", "crates/*"]\n',
+      'apps/notes/Cargo.toml': '[package]\nname = "notes"\n',
+      'apps/notes/app.toml': 'schema = 1\n',
+      'apps/notes/wit/world.wit':
+        'world app { import wasi:config/store@0.2.0-rc.1; }\n',
+      'apps/notes/src/host.rs': 'wit_bindgen::generate!({});\n',
+      'crates/kit/src/lib.rs': 'pub use wasmcloud::nats;\n',
+      'images/probe/Cargo.toml': '[package]\nname = "probe"\n[workspace]\n',
+      'images/probe/wit/world.wit':
+        'world probe { import example:own/thing; }\n',
+      'images/probe/src/lib.rs': 'wit_bindgen::generate!({});\n',
+    };
+    await Promise.all(
+      Object.entries(files).map(async ([path, text]) => {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), text);
+      }),
+    );
+    const result = await checkHostSeam(root, Object.keys(files).toSorted());
+    expect(result.findings.map((finding) => finding.file)).toEqual([
+      'crates/kit/src/lib.rs',
+    ]);
   });
 });
 

@@ -4,6 +4,9 @@ use self::wire::Capability;
 /// The capabilities, in the order of app.toml.
 pub const CAPABILITIES: [Capability; 2] = wire::Capability::ALL;
 
+/// Another constant of the same name, in another module.
+const PREFIX: &str = "elsewhere";
+
 pub mod wire {
     #[derive(Debug, Clone, Copy)]
     pub enum Capability {

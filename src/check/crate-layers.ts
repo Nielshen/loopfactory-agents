@@ -1,8 +1,8 @@
 /**
  * The `crate-layers` rule (docs/guides/wasm-app-architecture.md, "Dependencies
  * point inward"): each crate of a Cargo workspace depends only on the
- * crates of its row in `rust.layers` of `harness.config.ts`, which the
- * shape renders:
+ * crates of its row in `rust.layers` of `harness.config.ts` (the
+ * rust-wasm shape is to render it; until then a repo writes it):
  *
  * ```ts
  * rust: {
@@ -24,8 +24,10 @@
  * - Every root of a `pure` crate's library and binaries starts with
  *   `#![forbid(unsafe_code)]` among its inner attributes.
  *
- * Without `rust.layers` the rule passes and runs nothing. It fails at every
- * `check.lint` level: it is a boundary.
+ * Without `rust.layers` the rule passes and runs nothing. With it, `check`
+ * needs cargo with the toolchain the project pins (as the cargo steps do);
+ * without cargo the finding says so. It fails at every `check.lint`
+ * level: it is a boundary.
  */
 import { realpath } from 'node:fs/promises';
 import { join, relative } from 'node:path';
@@ -54,6 +56,8 @@ const ROOT_KINDS = new Set([
   'proc-macro',
   'bin',
 ]);
+/** The exit code `exec` gives a command it could not start. */
+const NOT_FOUND = 127;
 /** Lines of cargo's error output a finding quotes. */
 const ERROR_LINES = 10;
 
@@ -112,6 +116,17 @@ async function workspacePackages(
     timeoutMs: METADATA_TIMEOUT_MS,
   });
   const where = dir === '.' ? 'Cargo.toml' : `${dir}/Cargo.toml`;
+  if (result.code === NOT_FOUND)
+    return {
+      packages: [],
+      findings: [
+        {
+          file: where,
+          message:
+            'cargo was not found, so the crate layers were not checked: install the toolchain the project pins (rust-toolchain.toml)',
+        },
+      ],
+    };
   if (result.code !== 0)
     return {
       packages: [],

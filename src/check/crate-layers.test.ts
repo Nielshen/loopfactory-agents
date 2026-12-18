@@ -105,6 +105,17 @@ describe('crate-layers without cargo', () => {
     expect(result.findings).toEqual([]);
   });
 
+  test('without cargo on the PATH the finding says to install it', async () => {
+    const root = await testTempDir('crate-layers-nocargo-');
+    await Bun.write(join(root, 'Cargo.toml'), '[package]\nname = "app"\n');
+    const result = await checkCrateLayers(root, LAYERS, undefined, {
+      PATH: join(root, 'no-bin'),
+    });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      'cargo was not found, so the crate layers were not checked: install the toolchain the project pins (rust-toolchain.toml)',
+    ]);
+  });
+
   test('the table on read packages: dev-dependencies aside, one finding per crate it reaches', () => {
     const base = '/repo';
     const packages: CargoPackage[] = [

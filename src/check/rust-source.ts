@@ -6,16 +6,8 @@
  * one is an index into the others.
  */
 
-/** Directories whose files are tests or test data. */
-const TEST_DIRS = new Set(['tests', 'fixtures', 'testdata']);
-const TEST_FILE = /(?:^|_)tests?\.rs$/;
-
-/** A test file or test data, by its repo-relative path alone. */
-export function testPath(file: string): boolean {
-  const segments = file.split('/');
-  const name = segments.pop() ?? '';
-  return TEST_FILE.test(name) || segments.some((dir) => TEST_DIRS.has(dir));
-}
+import { readFile } from 'node:fs/promises';
+import { join, posix } from 'node:path';
 
 /** The comment-free and the literal-free views of a Rust file. */
 export function rustViews(text: string): RustViews {
@@ -42,14 +34,19 @@ export function blank(
 }
 
 const CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/g;
+/** A file whose inner attributes, at its start, include `#![cfg(test)]`: all of it is test code. */
+const FILE_CFG_TEST =
+  /^\s*(?:#\s*!\s*\[[^\]]*\]\s*)*#\s*!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/u;
 
 /**
  * The ranges of the items under a `#[cfg(test)]` attribute, read from the
  * masked view: from the attribute to the item's `;` or closing brace,
  * whichever comes first at its own depth. A `#[cfg(test)] mod tests;`
- * covers only that line; its file is a test file by name.
+ * covers only that line; its file is a test file by name. A file that
+ * starts with `#![cfg(test)]` is one range.
  */
 export function cfgTestRanges(masked: string): [number, number][] {
+  if (FILE_CFG_TEST.test(masked)) return [[0, masked.length]];
   const ranges: [number, number][] = [];
   CFG_TEST.lastIndex = 0;
   for (
@@ -212,6 +209,113 @@ export function stringValue(literal: string): string | undefined {
         return { n: '\n', r: '\r', t: '\t', '0': '\0' }[escape] ?? escape;
       },
     );
+}
+
+const APP_MANIFEST = 'app.toml';
+const CARGO_MANIFEST = 'Cargo.toml';
+const WORKSPACE_TABLE = /^\s*\[workspace\]/mu;
+
+/**
+ * The wasm apps of a repo (ADR 0014's layout): the directories with
+ * `app.toml` beside a `Cargo.toml`, tests and test data aside. A
+ * component without `app.toml`, such as a platform's own, is no app.
+ */
+export function appDirs(files: readonly string[]): string[] {
+  const present = new Set(files);
+  return files
+    .filter(
+      (file) =>
+        posix.basename(file) === APP_MANIFEST &&
+        !testPath(file) &&
+        present.has(posix.join(posix.dirname(file), CARGO_MANIFEST)),
+    )
+    .map((file) => posix.dirname(file));
+}
+
+/** Directories whose files are tests or test data. */
+const TEST_DIRS = new Set(['tests', 'fixtures', 'testdata']);
+const TEST_DATA_DIRS = new Set(['fixtures', 'testdata']);
+const TEST_FILE = /(?:^|_)tests?\.rs$/;
+
+/** Test code or test data anywhere, by its repo-relative path alone: what is never an app. */
+export function testPath(file: string): boolean {
+  const segments = file.split('/');
+  const name = segments.pop() ?? '';
+  return TEST_FILE.test(name) || segments.some((dir) => TEST_DIRS.has(dir));
+}
+
+/**
+ * A Rust file that only tests build, by its path: below a `tests/`
+ * directory, below `fixtures/` or `testdata/` outside `src/` (a module
+ * under `src/` is compiled whatever its directory is called), or named
+ * `tests.rs`, `test.rs`, `*_test.rs` or `*_tests.rs`, the usual file of a
+ * `#[cfg(test)] mod tests;`. A production module with such a name is not
+ * seen: the known gap of reading paths.
+ */
+export function testSource(file: string): boolean {
+  const segments = file.split('/');
+  const name = segments.pop() ?? '';
+  if (TEST_FILE.test(name) || segments.includes('tests')) return true;
+  const source = segments.indexOf('src');
+  return segments.some(
+    (dir, index) =>
+      TEST_DATA_DIRS.has(dir) && (source === -1 || index < source),
+  );
+}
+
+/** The directories whose `Cargo.toml` has a `[workspace]` table. */
+export async function cargoWorkspaces(
+  root: string,
+  files: readonly string[],
+): Promise<Set<string>> {
+  const manifests = files.filter(
+    (file) => posix.basename(file) === CARGO_MANIFEST,
+  );
+  const tables = await Promise.all(
+    manifests.map(async (file) =>
+      WORKSPACE_TABLE.test(await readFile(join(root, file), 'utf8'))
+        ? posix.dirname(file)
+        : undefined,
+    ),
+  );
+  return new Set(tables.filter((dir) => dir !== undefined));
+}
+
+/**
+ * The Cargo workspace an app builds in, as Cargo finds it: the nearest
+ * directory from the app up to the root with a `[workspace]` table, else
+ * the app's own directory.
+ */
+export function workspaceOf(
+  app: string,
+  workspaces: ReadonlySet<string>,
+): string {
+  for (let dir = app; ; dir = posix.dirname(dir)) {
+    if (workspaces.has(dir)) return dir;
+    if (dir === '.') return app;
+  }
+}
+
+/** The deepest of `dirs` a file lies in; undefined when none holds it. */
+export function deepestDir(
+  file: string,
+  dirs: Iterable<string>,
+): string | undefined {
+  let best: string | undefined;
+  for (const dir of dirs)
+    if (
+      isUnder(file, dir) &&
+      (best === undefined ||
+        best === '.' ||
+        (dir !== '.' && dir.length > best.length))
+    )
+      best = dir;
+  return best;
+}
+
+/** Whether a repo file lies in a directory (`.` is the root). */
+function isUnder(file: string, dir: string): boolean {
+  return dir === '.' || file.startsWith(`${dir}/`);
 }
 
 export interface RustViews {
