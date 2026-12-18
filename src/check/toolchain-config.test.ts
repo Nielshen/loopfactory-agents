@@ -31,12 +31,20 @@ describe("the shape's lists a product may lengthen", () => {
     expect(
       rendered.bans.deny.map((entry) => [entry.crate, entry.wrappers]),
     ).toEqual([
-      ['wit-bindgen', ['status', 'wasip2', 'wasip3']],
+      ['wstd', ['status']],
+      ['wasi', ['status', 'getrandom']],
       ['wasip2', ['status', 'getrandom', 'wstd']],
       ['wasip3', ['status', 'getrandom', 'wstd']],
+      ['wit-bindgen', ['status', 'wasi', 'wasip2', 'wasip3']],
+      ['wit-bindgen-rt', ['status', 'wasi', 'wit-bindgen']],
+      ['wit-bindgen-rust-macro', ['status', 'wit-bindgen']],
       ['axum', ['status']],
       ['axum-core', ['status', 'axum']],
+      ['hyper', ['status', 'axum']],
+      ['http-body', ['status', 'axum', 'axum-core', 'http-body-util', 'hyper']],
+      ['http-body-util', ['status', 'axum', 'axum-core']],
       ['tower', ['status', 'axum']],
+      ['tower-layer', ['status', 'axum', 'axum-core', 'tower']],
       ['tower-service', ['status', 'axum', 'axum-core', 'tower']],
     ]);
   });

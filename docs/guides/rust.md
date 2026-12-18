@@ -283,15 +283,17 @@ the harness's.
 - **Licences** are permissive only (Apache-2.0, with or without the LLVM exception, MIT,
   BSD-3-Clause, ISC, Unicode-3.0, Zlib); a product adds one with a pull request of its own.
 - **Bans.** Two versions of one crate are red unless the product names the duplicate with a
-  reason; wildcards are red. The HTTP frame and the WIT bindings are banned with `wrappers`,
-  each crate of the chain that carries them too: only the component crate may depend on any of
-  them, beside the crates that legitimately bring the next one. `axum` brings `axum-core` and
-  `tower`, which bring `tower-service`. `getrandom` and `wstd` bring the WASI bindings `wasip2`
-  and `wasip3`, which bring `wit-bindgen`. So `domain`, `api` and `kit` cannot reach the HTTP
-  frame or the bindings, directly or through one of those crates (checked with cargo-deny
-  0.22.3: a direct parent outside `wrappers` fails, for each of the seven). The step allows
-  `unused-wrapper`, as an app rarely has every carrier. A product adds the crates it never takes
-  after these entries. `cargo deny` runs with `--workspace`: under a root
+  reason; wildcards are red. Fifteen named crates are banned with `wrappers`: the WASI runtime
+  and bindings (`wstd`, `wasi`, `wasip2`, `wasip3`, `wit-bindgen`, `wit-bindgen-rt`,
+  `wit-bindgen-rust-macro`) and the HTTP frame (`axum`, `axum-core`, `hyper`, `http-body`,
+  `http-body-util`, `tower`, `tower-layer`, `tower-service`). Each may be a dependency of the
+  component crate and of the crates that bring it in the component's own tree (`axum`,
+  `getrandom`, `wstd` and the banned carriers), and of no other crate; checked with cargo-deny
+  0.22.3, which fails `kit` depending on any of the fifteen. This is a list of named crates,
+  not a closed set: a crate it does not name can still bring the same capability. The backstop
+  is the WIT snapshot (below): what the component imports from the host is reviewed in the
+  diff. The step allows `unused-wrapper`, as an app rarely has every carrier. A product adds the
+  crates it never takes after these entries. `cargo deny` runs with `--workspace`: under a root
   package it otherwise checks only that package's graph, and a member nothing depends on would
   pass unseen. `[bans.build]` refuses executables and scripts in the crates that
   run at build time (build scripts and proc macros), and `allow-build-scripts` lists the crates

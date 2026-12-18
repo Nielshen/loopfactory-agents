@@ -15,6 +15,11 @@ title: "Later, not now"
   catalog and the capabilities (sections [16](platform.md) and [17](security-rules.md), steps [16](build/step-16-deploy-checks.md) to [21](build/step-21-capabilities.md)).
 - More shapes (`expo-android`, a Rust library beside `rust-wasm`), an npm release, the official marketplace.
 - `placement extract` for splitting a project out of its host.
+- A closed set for the crates of a `rust-wasm` workspace (H5 review, 2026-12-18): `crate-layers`
+  reads each non-component crate's full transitive dependency set from `cargo metadata` and
+  holds it to a per-layer allow-list in `rust.layers`. That replaces the open `bans.deny` list of
+  carriers in `deny.toml`, which only names crates and needed a new entry for each variant a
+  review found (`wstd`, `wasi`, `wit-bindgen-rt`, `hyper`, …).
 - A task cache (for example Turborepo) inside a product, only if a product's `check --changed`
   time shows the need. A shared package repo, only at the second consumer.
 - A weekly news radar as a self-check input.

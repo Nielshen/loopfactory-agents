@@ -266,20 +266,41 @@ describe('the lint set on a rendered rust-wasm project', () => {
   );
 
   test.skipIf(!RUST)(
-    'the HTTP frame and the bindings fail cargo deny in a crate beside the component, directly or one hop away; through the crates that carry them, they pass',
+    "each crate the shape bans fails cargo deny in a crate beside the component; through the crates that bring it in the component's tree, it passes",
     async () => {
       const root = await rendered();
       const crates: Record<string, string> = {};
       // Leaves first: each crate's dependencies are made before it.
       const graph: readonly (readonly [string, readonly string[]])[] = [
         ['tower-service', []],
-        ['wit-bindgen', []],
-        ['axum-core', ['tower-service']],
-        ['tower', ['tower-service']],
-        ['axum', ['axum-core', 'tower', 'tower-service']],
+        ['tower-layer', []],
+        ['http-body', []],
+        ['http-body-util', ['http-body']],
+        ['hyper', ['http-body']],
+        [
+          'axum-core',
+          ['http-body', 'http-body-util', 'tower-layer', 'tower-service'],
+        ],
+        ['tower', ['tower-layer', 'tower-service']],
+        [
+          'axum',
+          [
+            'axum-core',
+            'http-body',
+            'http-body-util',
+            'hyper',
+            'tower',
+            'tower-layer',
+            'tower-service',
+          ],
+        ],
+        ['wit-bindgen-rt', []],
+        ['wit-bindgen-rust-macro', []],
+        ['wit-bindgen', ['wit-bindgen-rt', 'wit-bindgen-rust-macro']],
+        ['wasi', ['wit-bindgen', 'wit-bindgen-rt']],
         ['wasip2', ['wit-bindgen']],
         ['wasip3', ['wit-bindgen']],
-        ['getrandom', ['wasip2', 'wasip3']],
+        ['getrandom', ['wasi', 'wasip2', 'wasip3']],
         ['wstd', ['wasip2', 'wasip3']],
       ];
       const on = (names: readonly string[]): string =>
@@ -316,15 +337,9 @@ describe('the lint set on a rendered rust-wasm project', () => {
       expect(passed.text).not.toContain('unused-wrapper');
       expect(passed.code).toBe(0);
 
-      const banned = [
-        'axum',
-        'axum-core',
-        'tower',
-        'tower-service',
-        'wit-bindgen',
-        'wasip2',
-        'wasip3',
-      ];
+      const banned = graph
+        .map(([name]) => name)
+        .filter((name) => name !== 'getrandom');
       await edit(root, 'crates/kit/Cargo.toml', (text) =>
         text.replace('[dependencies]\n', `[dependencies]\n${on(banned)}`),
       );
@@ -332,7 +347,7 @@ describe('the lint set on a rendered rust-wasm project', () => {
         root,
         'crates/kit/src/lib.rs',
         (text) =>
-          `${text}\n${banned.map((name) => `pub use ${name.replace('-', '_')}::VALUE as ${name.replace('-', '_').toUpperCase()};`).join('\n')}\n`,
+          `${text}\n${banned.map((name) => `pub use ${name.replaceAll('-', '_')}::VALUE as ${name.replaceAll('-', '_').toUpperCase()};`).join('\n')}\n`,
       );
       await run(root, 'cargo', 'generate-lockfile', '--offline');
       const refused = await bans(root);
