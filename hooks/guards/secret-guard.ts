@@ -1,25 +1,32 @@
 /**
  * The secret guard (issue #5) as a plugin `PreToolUse` hook on `Bash`,
  * `Read` and `Grep`: a command that would print a secret value into the
- * session (`cat .env`, `printenv`, `kubectl get secret -o yaml`, `bao kv get`,
- * a password-manager read), or a `Read` or `Grep` of a secret file, is not
- * run silently. The hook answers `ask` with the reason and the
- * broker way, so only a person in the permission prompt can allow that one
- * command; a headless run (`claude -p`, an eval, an agent without a person)
- * has nobody to answer and the call is refused. Best effort: least privilege
- * and short-lived credentials are the real protection.
+ * session (`cat .env`, `base64 .env`, `printenv`, `env -0`,
+ * `bun -e ... .env`, `kubectl get secret -o yaml`, `bao kv get`, a
+ * password-manager read), or a `Read` or `Grep` of a secret file, is not run
+ * silently. The hook answers `ask` with the reason and the broker way, so
+ * only a person in the permission prompt can allow that one command; a
+ * headless run (`claude -p`, an eval, an agent without a person) has nobody
+ * to answer and the call is refused.
+ *
+ * Lightweight defense-in-depth guardrail only — NOT a hard OS or sandbox
+ * isolation boundary. A determined command or script can still obfuscate
+ * reads or invoke arbitrary code; least privilege, short-lived credentials
+ * and OS/container isolation are the real protection.
  *
  * Heredoc bodies (unless a shell, ssh or an interpreter reads them) and
  * quoted message arguments (`-m`, `--body`, `--title`, git's and gh's `-t`
  * and `-b`, unless they run a command) are text and are dropped first.
- * Each simple command of the line (split at `;`, `&&`, `||`, `|`, `&`,
- * newlines, `$(`, `(`, `)` and backticks, leading `VAR=value`, `sudo`,
- * `command`, `exec`, `nohup` and `time` removed, output redirections removed
- * because a write prints nothing, a path before the program dropped,
+ * Each simple command of the line (split at unquoted `;`, `&&`, `||`, `|`,
+ * `&`, newlines, `(` and `)`, plus `$(…)` and backtick substitutions even
+ * inside double quotes; leading `VAR=value`, `sudo`, `command`, `exec`,
+ * `nohup`, `time` and command-wrapping `env` removed; output redirections
+ * removed because a write prints nothing; a path before the program dropped;
  * `sh -c '…'` and ssh's quoted command read inside) is matched. The defaults
  * run on the whole line before the repo's own patterns, so a slow repo
- * pattern cannot time the hook out before they ran. A dump piped straight into a count-only filter (`wc`,
- * `grep -c`, `grep -q`) prints no value and passes.
+ * pattern cannot time the hook out before they ran. A dump piped straight
+ * into a count-only filter (`wc`, `grep -c`, `grep -q`) prints no value and
+ * passes.
  *
  * A repo extends the list in its `harness.config.ts` under
  * `secretGuard: { commands: ['<regex>', …] }`, matched case-insensitively
@@ -37,14 +44,19 @@ import { join } from 'node:path';
 const NAME = String.raw`[\w.*?\[\]-]`;
 const SECRET_FILE = String.raw`(?<![^\s/'"=<])(?:\.env(?!\.(?:example|sample|template|dist)(?!${NAME}))${NAME}*|\.netrc|\.npmrc|\.pgpass|\.kube/config|id_(?:rsa|ecdsa|ed25519)|${NAME}+\.(?:pem|key)|\.aws/credentials|credentials\.json)(?=$|[\s'"|;&)])`;
 const SECRET_NAME = String.raw`(?:\w*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|KEY|APIKEY|CREDENTIALS?|AUTH|PRIVATE|DSN|DATABASE_URL)(?:_\w*)?\b`;
+const INLINE_INTERPRETER = String.raw`^(?:bun|node|deno|python\d*(?:\.\d+)?|ruby|perl|php)\s+(?:-\S+\s+)*(?:-[a-z]*[ecpr]|--eval|--print|eval)\b[\s\S]*`;
+const INLINE_ENV = String.raw`(?<!\.)\b(?:process\.env|Bun\.env|Deno\.env|os\.environ|os\.getenv|\$_ENV|\$_SERVER|getenv\s*\()`;
+const ENV_OPT = String.raw`(?:-0|--null|-i|--ignore-environment|-u\s+\S+|--unset(?:=|\s+)\S+|\w+=(?:'[^']*'|"[^"]*"|\S*))`;
 
 /** The default patterns: each a regular expression on one simple command. */
 const DEFAULT_COMMANDS: readonly string[] = [
-  String.raw`^(?:cat|less|more|head|tail|bat|nl|grep|egrep|rg|awk|strings|xxd|od|source|\.)\s.*${SECRET_FILE}`,
+  String.raw`^(?:cat|less|more|head|tail|bat|nl|grep|egrep|rg|awk|strings|xxd|od|base64|hexdump|tac|rev|cut|tr|jq|source|\.)(?:\s|<).*${SECRET_FILE}`,
   String.raw`^sed\s(?!(?:.*\s)?(?:-[a-z]*i|--in-place))(?=.*${SECRET_FILE})`,
-  String.raw`^(?:env|printenv|set|export|declare\s+-[a-z]*[px][a-z]*|export\s+-p)$`,
-  String.raw`^printenv\s+${SECRET_NAME}`,
-  String.raw`^(?:echo|printf)\b.*\$\{?${SECRET_NAME}`,
+  String.raw`^(?:env|printenv)(?:\s+${ENV_OPT})*$`,
+  String.raw`^(?:set|export(?:\s+-p)?|declare\s+-[a-z]*[px][a-z]*)$`,
+  String.raw`^printenv\s+(?:.*\s)?${SECRET_NAME}`,
+  String.raw`^(?:echo|printf)\b[\s\S]*\$\{?${SECRET_NAME}`,
+  String.raw`${INLINE_INTERPRETER}(?:${SECRET_FILE}|${INLINE_ENV})`,
   String.raw`^(?:bao|vault)\s+(?:kv\s+get|read)\b`,
   String.raw`^(?:kubectl|oc)\s(?=.*\bget\b)(?=.*\bsecrets?\b)(?=.*(?:\s-o\s*=?\s*|--output[=\s]+)(?:yaml|json|jsonpath|go-template|template|custom-columns))`,
   String.raw`^op\s+read\b`,
@@ -64,13 +76,20 @@ const DEFAULT_COMMANDS: readonly string[] = [
   String.raw`^sops\s+(?:-d|--decrypt)\b`,
 ];
 
+/** Case-sensitive defaults (e.g. Ruby/Perl uppercase `ENV`, avoiding lowercase `env.foo`). */
+const CASE_SENSITIVE_COMMANDS: readonly RegExp[] = [
+  new RegExp(String.raw`${INLINE_INTERPRETER}(?<!\.)\bENV(?:\[|\{|\.)`),
+];
+
 const BROKER_WAY =
   "Work with the secret by reference instead: create, rotate, grant and revoke it through the secret broker, read only its metadata (version, age, consumers), and debug through telemetry or the broker's redacting `run`. Never ask a person to paste a value into the chat; point them to the console form or a local setup script that writes it straight into the secrets store.";
 const COUNT_ONLY = /^(?:wc\b|grep\s+(?:-\w*[cq]\w*|--count|--quiet)\b)/;
-const PREFIX =
-  /^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+|(?:sudo|command|exec|nohup|time)\s+)+/;
-/** A command line run by another program: `sh -c '…'`, or ssh's quoted remote command. */
-const INNER = /^(?:(?:ba|z|da)?sh\s+-c\s+|ssh\s.*?)(['"])([\s\S]*)\1\s*$/;
+const PREFIX = new RegExp(
+  String.raw`^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+|(?:sudo|command|exec|nohup|time)\s+|env\s+(?:${ENV_OPT}\s+)*(?![-\s]|\w+=|$))+`,
+);
+/** A command line run by another program: `sh -c '…'` (with optional flags), or ssh's quoted remote command. */
+const INNER =
+  /^(?:(?:ba|z|da)?sh\s+(?:-[a-z]+\s+)*-[a-z]*c\s+|ssh\s.*?)(['"])([\s\S]*)\1\s*$/;
 /**
  * A heredoc body up to its end word (or the end of the line): text, not
  * commands, unless a shell, ssh or an interpreter reads it (`RUNS_BODY`).
@@ -90,8 +109,8 @@ const SHORT_MESSAGE = new RegExp(
   String.raw`(?<=\b(?:git|gh)\s[^;&|\n]*)(\s-[tb](?:\s+|=))${QUOTED}`,
   'g',
 );
-/** An output redirection and its target: a write prints nothing. */
-const REDIRECT = /(?:\d|&)?>>?\s*(?:'[^']*'|"[^"]*"|[^\s;&|<>]+)/g;
+/** An output redirection and its target (including fd duplications like `2>&1`): a write prints nothing. */
+const REDIRECT = /(?:\d|&)?>>?\s*(?:&(?:\d+|-)|'[^']*'|"[^"]*"|[^\s;&|<>]+)/g;
 const FILE_TOOLS: Readonly<Record<string, readonly string[]>> = {
   Read: ['file_path'],
   Grep: ['path', 'glob'],
@@ -123,7 +142,7 @@ export function decide(
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'ask',
-      permissionDecisionReason: `Secret guard: \`${dump}\` may print a secret value into the session. Only a person may allow it, once. ${BROKER_WAY}`,
+      permissionDecisionReason: `Secret guard (defense-in-depth guardrail, not an OS isolation boundary): \`${dump}\` may print a secret value into the session. Only a person may allow it, once. ${BROKER_WAY}`,
       additionalContext: `The secret guard held \`${dump}\`. ${BROKER_WAY}`,
     },
   };
@@ -138,8 +157,8 @@ export function findDump(
     .replace(HEREDOC, textBody)
     .replace(MESSAGE, "$1''")
     .replace(SHORT_MESSAGE, "$1''");
-  for (const pipeline of commands.split(/;|&&|\|\||\n|&(?!>)|\$\(|[()`]/)) {
-    const parts = pipeline.split('|').map(simple);
+  for (const pipeline of splitPipelines(commands)) {
+    const parts = splitStages(pipeline).map(simple);
     for (const [index, part] of parts.entries()) {
       const inner = INNER.exec(part)?.[2];
       if (inner !== undefined) {
@@ -154,6 +173,155 @@ export function findDump(
     }
   }
   return undefined;
+}
+
+/**
+ * Splits a shell command line into pipelines at unquoted separators (`;`,
+ * `&&`, `||`, `\n`, `&` not followed by `>`, `(`, `)`) and extracts `$(…)`
+ * and backtick command substitutions (even inside double quotes) as
+ * additional pipelines. Quoted text stays intact so inline interpreter
+ * arguments (`bun -e "…"`, `python3 -c "…"`) keep their punctuation.
+ */
+function splitPipelines(text: string): string[] {
+  const out: string[] = [];
+  let buf = '';
+  let quote: '' | "'" | '"' = '';
+  const flush = (): void => {
+    if (buf.trim() !== '') out.push(buf);
+    buf = '';
+  };
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index] ?? '';
+    const prev = text[index - 1] ?? '';
+    const next = text[index + 1] ?? '';
+    if (quote === "'") {
+      buf += ch;
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '\\' && index + 1 < text.length) {
+      buf += ch + next;
+      index += 1;
+      continue;
+    }
+    if (ch === '$' && next === '(') {
+      const end = matchingParen(text, index + 2);
+      out.push(...splitPipelines(text.slice(index + 2, end)));
+      index = end;
+      continue;
+    }
+    if (ch === '`') {
+      const end = matchingBacktick(text, index + 1);
+      out.push(...splitPipelines(text.slice(index + 1, end)));
+      index = end;
+      continue;
+    }
+    if (quote === '"') {
+      buf += ch;
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      buf += ch;
+      continue;
+    }
+    if ((ch === '&' && next === '&') || (ch === '|' && next === '|')) {
+      flush();
+      index += 1;
+      continue;
+    }
+    if (
+      ch === ';' ||
+      ch === '\n' ||
+      ch === '(' ||
+      ch === ')' ||
+      (ch === '&' && prev !== '>' && prev !== '<' && next !== '>')
+    ) {
+      flush();
+      continue;
+    }
+    buf += ch;
+  }
+  flush();
+  return out;
+}
+
+function matchingParen(text: string, start: number): number {
+  let depth = 1;
+  let quote: '' | "'" | '"' = '';
+  for (let index = start; index < text.length; index += 1) {
+    const ch = text[index] ?? '';
+    if (quote === "'") {
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '\\') {
+      index += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return text.length;
+}
+
+function matchingBacktick(text: string, start: number): number {
+  for (let index = start; index < text.length; index += 1) {
+    const ch = text[index] ?? '';
+    if (ch === '\\') {
+      index += 1;
+      continue;
+    }
+    if (ch === '`') return index;
+  }
+  return text.length;
+}
+
+/** Splits one pipeline at unquoted `|`, keeping pipes inside quotes intact. */
+function splitStages(pipeline: string): string[] {
+  const stages: string[] = [];
+  let buf = '';
+  let quote: '' | "'" | '"' = '';
+  for (let index = 0; index < pipeline.length; index += 1) {
+    const ch = pipeline[index] ?? '';
+    if (quote === "'") {
+      buf += ch;
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '\\' && index + 1 < pipeline.length) {
+      buf += ch + (pipeline[index + 1] ?? '');
+      index += 1;
+      continue;
+    }
+    if (quote === '"') {
+      buf += ch;
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      buf += ch;
+      continue;
+    }
+    if (ch === '|') {
+      stages.push(buf);
+      buf = '';
+      continue;
+    }
+    buf += ch;
+  }
+  stages.push(buf);
+  return stages;
 }
 
 /** A heredoc without its body, unless the program it feeds runs the body. */
@@ -186,7 +354,11 @@ function secretFileUse(
 
 /** The default patterns plus a repo's own, compiled; an invalid one is skipped. */
 export function patterns(extra: readonly string[] = []): RegExp[] {
-  return compile([...DEFAULT_COMMANDS, ...extra]);
+  return [
+    ...compile(DEFAULT_COMMANDS),
+    ...CASE_SENSITIVE_COMMANDS,
+    ...compile(extra),
+  ];
 }
 
 /** Each source as a case-insensitive pattern; an invalid one is skipped. */
@@ -238,15 +410,6 @@ function unescape(body: string): string {
   return body.replace(/\\(.)/g, (_, char: string) => named[char] ?? char);
 }
 
-interface Ask {
-  readonly hookSpecificOutput: {
-    readonly hookEventName: 'PreToolUse';
-    readonly permissionDecision: 'ask';
-    readonly permissionDecisionReason: string;
-    readonly additionalContext: string;
-  };
-}
-
 /** One simple command: trimmed, prefixes removed, the program without its path. */
 function simple(text: string): string {
   const trimmed = text.replace(REDIRECT, ' ').trim().replace(PREFIX, '');
@@ -275,4 +438,13 @@ function readEvent(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+interface Ask {
+  readonly hookSpecificOutput: {
+    readonly hookEventName: 'PreToolUse';
+    readonly permissionDecision: 'ask';
+    readonly permissionDecisionReason: string;
+    readonly additionalContext: string;
+  };
 }

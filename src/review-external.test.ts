@@ -6,6 +6,7 @@ import {
   lstat,
   mkdir,
   readFile,
+  readdir,
   rename,
   symlink,
   writeFile,
@@ -282,14 +283,76 @@ describe('the reviewing agent', () => {
       ['Grep', { pattern: 'x', path: '/tmp/r', glob: '{/etc/*,a}' }],
       ['Glob', { pattern: '/srv/home-x/**' }],
       ['Glob', { pattern: '{/etc/*,*.ts}', path: '/tmp/r' }],
+      ['Glob', { path: '/tmp/r', pattern: '{../outside,a}/*' }],
+      ['Glob', { path: '/tmp/r', pattern: '{..,a}/{..,b}/{..,c}/etc/passwd' }],
       ['Write', { file_path: '/tmp/r/work/planted.ts' }],
       ['Write', { file_path: '/tmp/r/review.md' }],
+      ['Write', { file_path: 'link/../pwn.md' }],
       ['Write', {}],
       ['Bash', { command: 'gh pr merge 7' }],
       ['WebFetch', { url: 'https://example.com' }],
       ['Edit', { file_path: '/tmp/r/agent/review.md' }],
     ] as const)
       expect(policy(tool, input)).toBeString();
+  });
+
+  test('refuses symlinks escaping the workspace, including non-existent targets beneath them', async () => {
+    const base = await tempDir();
+    const root = join(base, 'review');
+    const work = join(root, 'work');
+    const agent = join(root, 'agent');
+    const outside = join(base, 'outside');
+    await mkdir(work, { recursive: true });
+    await mkdir(agent, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(work, 'ok.ts'), 'export const x = 1;\n');
+    await writeFile(join(outside, 'secret.txt'), 'secret\n');
+    await symlink(join(work, 'ok.ts'), join(work, 'in-workspace-link.ts'));
+    await symlink(join(outside, 'secret.txt'), join(work, 'escape-file'));
+    await symlink(outside, join(work, 'escape-dir'));
+    await symlink(
+      join(outside, 'missing-target.txt'),
+      join(work, 'dangling-outside'),
+    );
+    await symlink(outside, join(agent, 'escape-out'));
+    await symlink(join(outside, 'new-file.md'), join(agent, 'dangling-out.md'));
+    await mkdir(join(work, 'a', 'b', 'deep'), { recursive: true });
+    await symlink(join(work, 'a', 'b', 'deep'), join(work, 'shortcut'));
+    // Relative dangling symlink inside work/a/b/deep: 5 parents up escapes
+    // `review` to `base/outside`, whereas un-canonicalized `work/shortcut` has fewer segments.
+    await symlink(
+      '../../../../../outside/not-yet.txt',
+      join(work, 'a', 'b', 'deep', 'rel-dangling'),
+    );
+    await symlink(join(work, 'loop-b'), join(work, 'loop-a'));
+    await symlink(join(work, 'loop-a'), join(work, 'loop-b'));
+    const policy = toolPolicy(root, agent);
+    expect(
+      policy('Read', { file_path: join(work, 'in-workspace-link.ts') }),
+    ).toBeUndefined();
+    expect(
+      policy('Write', { file_path: join(agent, 'review.md') }),
+    ).toBeUndefined();
+    for (const [tool, input] of [
+      ['Read', { file_path: join(work, 'escape-file') }],
+      ['Grep', { pattern: 'secret', path: join(work, 'escape-dir') }],
+      [
+        'Read',
+        { file_path: join(work, 'escape-dir', 'does-not-exist', 'a.txt') },
+      ],
+      ['Glob', { path: work, pattern: 'escape-dir/*.txt' }],
+      ['Read', { file_path: join(work, 'dangling-outside') }],
+      ['Read', { file_path: join(work, 'shortcut', 'rel-dangling') }],
+      ['Read', { file_path: join(work, 'loop-a') }],
+      ['Read', { file_path: join(work, 'loop-a', 'child.txt') }],
+      ['Write', { file_path: join(agent, 'escape-out', 'pwn.md') }],
+      ['Write', { file_path: `${agent}/escape-out/../pwn.md` }],
+      ['Write', { file_path: join(agent, 'dangling-out.md') }],
+    ] as const)
+      expect(
+        policy(tool, input),
+        `${tool} ${JSON.stringify(input)}`,
+      ).toBeString();
   });
 });
 
@@ -569,6 +632,36 @@ describe('reviewExternal without a sandbox run', () => {
     });
     expect(code).toBe(1);
     expect(out.lines.join('\n')).toContain('the PR head moved');
+  });
+
+  test('aborts fail-closed without invoking the agent when the symlink sweep reports errors', async () => {
+    const root = await tempDir();
+    const { remote, sha } = await hostileFork(root);
+    const out = io();
+    let agentInvoked = false;
+    const code = await reviewExternal(['7'], out.io, {
+      runtime: NO_SANDBOX,
+      tmpRoot: root,
+      allowFileProtocol: true,
+      pullRequest: () => Promise.resolve(pullRequest(remote, sha)),
+      sweepLinks: () =>
+        Promise.resolve({ removed: [], errors: ['locked: EACCES'] }),
+      reviewAgent: () => {
+        agentInvoked = true;
+        return Promise.resolve('should-not-run');
+      },
+    });
+    expect(code).toBe(1);
+    expect(agentInvoked).toBe(false);
+    expect(out.lines.join('\n')).toContain('symlink sweep failed');
+    expect(out.lines.join('\n')).toContain('locked: EACCES');
+    const reviewDirs = (await readdir(root)).filter((entry) =>
+      entry.startsWith('loopfactory-review-7-'),
+    );
+    expect(reviewDirs).toHaveLength(1);
+    expect(
+      await Bun.file(join(root, reviewDirs[0] ?? '', 'review.md')).exists(),
+    ).toBe(false);
   });
 
   test('the fixture catches a leak when it runs outside the sandbox', async () => {

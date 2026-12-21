@@ -41,7 +41,7 @@ import {
   ghPullRequest,
   removeEscapingLinks,
 } from './review-external/fetch.ts';
-import type { PullRequest } from './review-external/fetch.ts';
+import type { LinkSweep, PullRequest } from './review-external/fetch.ts';
 import { renderReview } from './review-external/review.ts';
 import type { Step } from './review-external/review.ts';
 import {
@@ -102,7 +102,16 @@ export async function reviewExternal(
     io.error(`review-external: ${fetchProblem}`);
     return 1;
   }
-  const steps = await sandboxSteps(runtime, workDir, options.timeoutMs);
+  const steps = await sandboxSteps(
+    runtime,
+    workDir,
+    options.timeoutMs,
+    deps.sweepLinks ?? removeEscapingLinks,
+  );
+  if (typeof steps === 'string') {
+    io.error(`review-external: ${steps}`);
+    return 1;
+  }
   const reviewPath = join(root, 'review.md');
   const review = {
     pr,
@@ -195,7 +204,8 @@ async function sandboxSteps(
   runtime: Runtime,
   workDir: string,
   timeoutMs: number,
-): Promise<Step[]> {
+  sweepLinks: (root: string) => Promise<LinkSweep>,
+): Promise<Step[] | string> {
   const manifest = await readManifest(workDir);
   const steps: Step[] = [];
   if (manifest !== undefined) {
@@ -213,21 +223,17 @@ async function sandboxSteps(
       timeoutMs,
     });
     steps.push(toStep('dependencies', install));
-    const sweep = await removeEscapingLinks(workDir);
-    if (sweep.removed.length > 0 || sweep.errors.length > 0)
-      steps.push({
-        name: 'links removed',
-        verdict:
-          sweep.errors.length === 0
-            ? `${sweep.removed.length} symlink(s) not resolving inside the work folder`
-            : `${sweep.removed.length} removed, ${sweep.errors.length} path(s) unreadable: read the work folder with care`,
-        command: [],
-        output: [
-          ...sweep.removed,
-          ...sweep.errors.map((line) => `error ${line}`),
-        ].join('\n'),
-      });
   }
+  const sweep = await sweepLinks(workDir);
+  if (sweep.errors.length > 0)
+    return `symlink sweep failed; refusing to inspect work folder with unverified links: ${sweep.errors.join('; ')}`;
+  if (sweep.removed.length > 0)
+    steps.push({
+      name: 'links removed',
+      verdict: `${sweep.removed.length} symlink(s) not resolving inside the work folder`,
+      command: [],
+      output: sweep.removed.join('\n'),
+    });
   const tests = await runSandboxed(runtime, {
     workDir,
     command: ['bun', 'test'],
@@ -303,6 +309,8 @@ export interface ReviewDeps {
   readonly allowFileProtocol?: boolean;
   /** Returns the path of the agent's review, or `failed: <why>`. */
   readonly reviewAgent?: (paths: AgentPaths) => Promise<string>;
+  /** Overrides `removeEscapingLinks` in tests. */
+  readonly sweepLinks?: (root: string) => Promise<LinkSweep>;
 }
 
 interface ReviewOptions {
