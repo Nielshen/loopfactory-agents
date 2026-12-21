@@ -76,7 +76,7 @@ export async function runToolchains(
       request.projects.map(async (project) => {
         const dir = join(root, project.path);
         return Promise.all(
-          found(dir).map(async (toolchain) => ({
+          found(dir, project.shape).map(async (toolchain) => ({
             project,
             toolchain,
             context: await withBuildDir(
@@ -169,7 +169,7 @@ export async function fixToolchains(
       ci: false,
       lint: request.lint,
     });
-    for (const toolchain of found(join(root, project.path)))
+    for (const toolchain of found(join(root, project.path), project.shape))
       for (const step of toolchain.fixes(context))
         await exec(step.command, {
           cwd: join(root, project.path),
@@ -521,8 +521,8 @@ export interface ToolchainRequest {
   /** A diff file of the change per project path, for gates that look only at changed code. */
   readonly diffs?: ReadonlyMap<string, string>;
   readonly env: Record<string, string | undefined>;
-  /** The toolchains of a project directory; default: by their marker files. */
-  readonly toolchainsOf?: (dir: string) => readonly Toolchain[];
+  /** The toolchains of a project directory; default: by their marker files and shape. */
+  readonly toolchainsOf?: (dir: string, shape?: string) => readonly Toolchain[];
 }
 
 /** The parts of `check` a toolchain step can belong to. */

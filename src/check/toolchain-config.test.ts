@@ -233,7 +233,7 @@ describe('checkToolchainConfig', () => {
       {
         file: 'harness.config.ts',
         message:
-          'the artifact assets/app.wasm of app is not under target/, where the cargo build writes; the budget, validate and interface steps would check another file',
+          'the artifact assets/app.wasm of app is not under target/, where the cargo build writes; the artifact steps would check another file',
       },
       {
         file: 'apps/app/clippy.toml',
@@ -248,6 +248,35 @@ describe('checkToolchainConfig', () => {
         file: 'apps/app/crates/domain/clippy.toml',
         message:
           'missing: the shape rust-wasm writes one for this crate; copy shapes/rust-wasm/project/crates/domain/clippy.toml',
+      },
+    ]);
+  });
+
+  test('flags interfaceSnapshot on a rust-native artifact', async () => {
+    const root = await testTempDir('toolchain-config-native-');
+    await exec(['git', 'init', '-q'], { cwd: root });
+    await writeFile(
+      join(root, 'harness.config.ts'),
+      "export default { projects: [{ name: 'svc', shape: 'rust-native', path: '.', stages: {}, artifacts: [{ path: 'target/release/svc', maxBytes: 10, interfaceSnapshot: 'wit/svc.wit' }] }] };\n",
+    );
+    await mkdir(join(root, '.config'), { recursive: true });
+    for (const config of [
+      'rust-toolchain.toml',
+      'rustfmt.toml',
+      'clippy.toml',
+      'deny.toml',
+      '.config/nextest.toml',
+    ])
+      await writeFile(
+        join(root, config),
+        (await shapeFile('rust-native', config, 'svc')) ?? '',
+      );
+    const result = await checkToolchainConfig(root);
+    expect(result.findings).toEqual([
+      {
+        file: 'harness.config.ts',
+        message:
+          'the artifact target/release/svc of svc sets interfaceSnapshot, which rust-native does not support (native binaries have no WIT interface); remove interfaceSnapshot',
       },
     ]);
   });

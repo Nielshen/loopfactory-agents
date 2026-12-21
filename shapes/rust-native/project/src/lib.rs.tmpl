@@ -1,0 +1,33 @@
+//! {{app}}: a native Rust service crate. It wires the layers: `api` for the
+//! request and response types, `kit` for the runtime traits.
+
+use api::Greeting;
+use kit::Clock;
+
+/// The app's name.
+pub const NAME: &str = "{{app}}";
+
+/// The greeting for `name` and the time it was made, read from `clock`.
+#[must_use]
+pub fn greet(name: &str, clock: &impl Clock) -> (Greeting, u64) {
+    (Greeting::for_name(name), clock.now_ms())
+}
+
+#[cfg(test)]
+mod tests {
+    use kit::FixedClock;
+
+    use super::{NAME, greet};
+
+    #[test]
+    fn names_the_app() {
+        assert_eq!(NAME, "{{app}}");
+    }
+
+    #[test]
+    fn greets_at_the_clock_s_time() {
+        let (greeting, at) = greet("Ada", &FixedClock(7));
+        assert_eq!(greeting.text, "Hello, Ada", "the api's greeting");
+        assert_eq!(at, 7, "the clock's time");
+    }
+}

@@ -156,6 +156,48 @@ describe('host-seam', () => {
       ),
     ).toEqual(['vendor/binder/src/lib.rs']);
   });
+
+  test('skips rust-native projects while still checking rust-wasm projects in the same repo', async () => {
+    const mixed = await repo({
+      'apps/native/Cargo.toml': '[package]\nname = "native"\n',
+      'apps/native/app.toml': 'schema = 1\n',
+      'apps/native/src/lib.rs':
+        'generate!({ world: "x" });\nuse wasmcloud::nats;\n',
+      'apps/wasm/Cargo.toml': '[package]\nname = "wasm"\n',
+      'apps/wasm/app.toml': 'schema = 1\n',
+      'apps/wasm/src/lib.rs': 'wit_bindgen::generate!({});\n',
+    });
+    const projects = [
+      { name: 'native', path: 'apps/native', shape: 'rust-native', stages: {} },
+      { name: 'wasm', path: 'apps/wasm', shape: 'rust-wasm', stages: {} },
+    ];
+    const result = await checkHostSeam(mixed.dir, mixed.files, projects);
+    expect(result.findings.map((finding) => finding.file)).toEqual([
+      'apps/wasm/src/lib.rs',
+    ]);
+    const nativeOnly = await checkHostSeam(mixed.dir, mixed.files, [
+      { name: 'root', path: '.', shape: 'rust-native', stages: {} },
+    ]);
+    expect(nativeOnly.findings).toEqual([]);
+  });
+
+  test('a root rust-native project does not shadow a nested rust-wasm project, even at a one-character path', async () => {
+    const nested = await repo({
+      'Cargo.toml': '[package]\nname = "root"\n',
+      'app.toml': 'schema = 1\n',
+      'src/lib.rs': 'generate!({});\n',
+      'w/Cargo.toml': '[package]\nname = "w"\n',
+      'w/app.toml': 'schema = 1\n',
+      'w/src/lib.rs': 'wit_bindgen::generate!({});\n',
+    });
+    const result = await checkHostSeam(nested.dir, nested.files, [
+      { name: 'root', path: '.', shape: 'rust-native', stages: {} },
+      { name: 'w', path: 'w', shape: 'rust-wasm', stages: {} },
+    ]);
+    expect(result.findings.map((finding) => finding.file)).toEqual([
+      'w/src/lib.rs',
+    ]);
+  });
 });
 
 describe('binding markers', () => {

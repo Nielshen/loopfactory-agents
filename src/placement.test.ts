@@ -123,6 +123,34 @@ describe('the rule: one case per gate', () => {
       ),
     ).toBe('HOST');
   });
+
+  test('a rust-native app is refused by a Bun-only host, accepted by a rust-native or cargo host, while rust-wasm still requires cargo', () => {
+    const native = { ...APP, shape: 'rust-native' as const };
+    const wasm = { ...APP, shape: 'rust-wasm' as const };
+    expect(decide(native, [host('shop')]).rows[0]).toMatchObject({
+      stack: 'bun, lacks rust-native',
+      result: 'excluded: stack',
+    });
+    expect(
+      resultOf(
+        { ...native, sameProduct: ['services'] },
+        host('services', { toolchains: ['bun', 'rust-native'] }),
+      ),
+    ).toBe('HOST');
+    expect(
+      resultOf(
+        { ...native, sameProduct: ['crates'] },
+        host('crates', { toolchains: ['bun', 'cargo'] }),
+      ),
+    ).toBe('HOST');
+    expect(
+      decide(wasm, [host('services', { toolchains: ['bun', 'rust-native'] })])
+        .rows[0],
+    ).toMatchObject({
+      stack: 'bun+rust-native, lacks cargo',
+      result: 'excluded: stack',
+    });
+  });
 });
 
 describe('the rule: private data and code that may go public', () => {

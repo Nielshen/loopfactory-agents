@@ -5,6 +5,7 @@ import {
   parseProduct,
   project,
   shape,
+  shapeDefinition,
   shapedProjects,
   workspaceDirs,
 } from './shape.ts';
@@ -71,6 +72,28 @@ describe('defineConfig', () => {
       'web/*.config.ts',
     ]);
     expect(workspaceDirs(config)).toEqual(['web']);
+  });
+
+  test('rust-native resolves without web workspaces, wasm targets or acceptance adapter', () => {
+    const config = defineConfig({
+      product: PRODUCT,
+      projects: [project('service', shape('rust-native'))],
+    });
+    expect(config.projects).toEqual([
+      { name: 'service', shape: 'rust-native', path: '.', stages: {} },
+    ]);
+    expect(config.acceptance).toEqual({ projects: {} });
+    expect(entryPoints(config)).toEqual([
+      '*.config.ts',
+      'acceptance/*.spec.ts',
+    ]);
+    expect(workspaceDirs(config)).toEqual([]);
+    expect(shapeDefinition('rust-native')).toEqual({
+      toolchains: ['rust-native'],
+      lint: 'warn',
+      ci: { rustToolchainFile: 'rust-toolchain.toml' },
+      entries: [],
+    });
   });
 
   test('refuses a missing product block, a bad owner and a project listed twice', () => {
