@@ -35,6 +35,12 @@ export async function harnessFacts(): Promise<HarnessFacts> {
   const devDependencies = isRecord(manifest)
     ? manifest.devDependencies
     : undefined;
+  const peerDependencies = isRecord(manifest)
+    ? manifest.peerDependencies
+    : undefined;
+  const playwright = isRecord(peerDependencies)
+    ? peerDependencies['playwright-core']
+    : undefined;
   const publishConfig = isRecord(manifest) ? manifest.publishConfig : undefined;
   const registry = isRecord(publishConfig) ? publishConfig.registry : undefined;
   const typesBun = isRecord(devDependencies)
@@ -45,6 +51,7 @@ export async function harnessFacts(): Promise<HarnessFacts> {
     typeof repository !== 'string' ||
     typeof packageManager !== 'string' ||
     typeof typesBun !== 'string' ||
+    typeof playwright !== 'string' ||
     typeof registry !== 'string'
   )
     throw new Error('the harness package lacks its version or pins');
@@ -54,6 +61,7 @@ export async function harnessFacts(): Promise<HarnessFacts> {
     registry,
     bunVersion: packageManager.replace(/^bun@/, ''),
     typesBunVersion: typesBun,
+    playwrightVersion: playwright,
   };
 }
 
@@ -114,4 +122,6 @@ export interface HarnessFacts {
   readonly registry: string;
   readonly bunVersion: string;
   readonly typesBunVersion: string;
+  /** The `playwright-core` the web acceptance needs, an optional peer. */
+  readonly playwrightVersion: string;
 }

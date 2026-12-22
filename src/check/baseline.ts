@@ -12,7 +12,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { HARNESS_PACKAGE } from '../harness-facts.ts';
 import { checkKnip } from './knip.ts';
-import { baseCommit, exec, isRecord, toolBin, tsgolintPath } from './shared.ts';
+import {
+  baseCommit,
+  exec,
+  gitFile,
+  isRecord,
+  toolBin,
+  tsgolintPath,
+} from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 export const BASELINE_FILE = 'lint-baseline.json';
@@ -77,14 +84,19 @@ async function lintFindings(root: string, env: Env): Promise<RuleFinding[]> {
   try {
     parsed = JSON.parse(result.stdout);
   } catch {
-    throw new Error(
-      `oxlint failed: ${result.stderr.trim() || result.stdout.trim()}`,
-    );
+    parsed = undefined;
   }
   const diagnostics =
     isRecord(parsed) && Array.isArray(parsed.diagnostics)
       ? parsed.diagnostics
-      : [];
+      : undefined;
+  if (
+    diagnostics === undefined ||
+    (result.code !== 0 && diagnostics.length === 0)
+  )
+    throw new Error(
+      `oxlint failed: ${result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`}`,
+    );
   return diagnostics.filter(isRecord).map((diagnostic) => {
     const labels = Array.isArray(diagnostic.labels) ? diagnostic.labels : [];
     const first: unknown = labels[0];
@@ -172,10 +184,8 @@ export async function growthFindings(
           'no base commit found (fetch the base branch): baseline growth not compared',
       },
     ];
-  const before = await exec(['git', 'show', `${commit}:${BASELINE_FILE}`], {
-    cwd: root,
-  });
-  const old = before.code === 0 ? parseBaseline(before.stdout) : { files: {} };
+  const before = await gitFile(root, commit, BASELINE_FILE);
+  const old = before === undefined ? { files: {} } : parseBaseline(before);
   const grown: Finding[] = [];
   for (const [file, rules] of Object.entries(baseline.files))
     for (const [rule, count] of Object.entries(rules)) {
@@ -187,10 +197,9 @@ export async function growthFindings(
         });
     }
   if (grown.length === 0) return [];
-  const manifestBefore = await exec(['git', 'show', `${commit}:package.json`], {
-    cwd: root,
-  });
-  const pinBefore = harnessPin(manifestBefore.stdout);
+  const pinBefore = harnessPin(
+    (await gitFile(root, commit, 'package.json')) ?? '',
+  );
   const pinNow = harnessPin(
     await readFile(join(root, 'package.json'), 'utf8').catch(() => ''),
   );

@@ -7,9 +7,9 @@
  * `acceptance(slug, tests, { issue })`. A test drives the app through
  * `t.app()`, the handle of the adapter its project uses (`web` gives a
  * `WebApp`), and keeps costly setup across runs with `t.kept(name, build)`.
+ * This file imports nothing: a product's type check reads it, with or without
+ * Playwright installed.
  */
-import type { WebApp } from './web.ts';
-
 /** Builds a suite; `options.project` names the `acceptance.projects` entry its tests drive. */
 export function acceptance<App = WebApp>(
   slug: string,
@@ -73,4 +73,23 @@ export interface AcceptanceContext<App = WebApp> {
     name: string,
     build: (dir: string) => Promise<T>,
   ) => Promise<T>;
+}
+
+/** The handle of the `web` adapter (`src/acceptance/web.ts`). */
+export interface WebApp {
+  /** Opens `path`, relative to the project's URL. */
+  readonly goto: (path: string) => Promise<void>;
+  readonly click: (selector: string) => Promise<void>;
+  readonly fill: (selector: string, text: string) => Promise<void>;
+  /** Presses a key as Playwright names it (`Enter`, `Control+A`). */
+  readonly press: (key: string) => Promise<void>;
+  /** Whether `text` shows on the page within `timeoutMs` (default 5 s). */
+  readonly sees: (text: string, timeoutMs?: number) => Promise<boolean>;
+  /**
+   * Calls the function whose source is `source` in the page, e.g. the app's
+   * debug hook `"() => globalThis.app.state()"`; the result comes back through JSON.
+   */
+  readonly evaluate: <T>(source: string) => Promise<T>;
+  readonly wait: (ms: number) => Promise<void>;
+  readonly reload: () => Promise<void>;
 }

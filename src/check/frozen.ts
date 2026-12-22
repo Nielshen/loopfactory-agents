@@ -4,7 +4,7 @@
  * the ruleset enforces; `check` names every changed or deleted frozen file in
  * a notice, so the reviewer sees it. It never turns `check` red.
  */
-import { baseCommit, exec } from './shared.ts';
+import { baseCommit, gitOutput } from './shared.ts';
 import type { RuleResult } from './shared.ts';
 
 const RULE = 'frozen';
@@ -21,22 +21,16 @@ export async function checkFrozen(
       findings: [],
       notices: ['no base branch found: frozen files not compared, skipped'],
     };
-  const diff = await exec(
-    [
-      'git',
-      'diff',
-      '--name-only',
-      '--no-renames',
-      '--diff-filter=MD',
-      base,
-      '--',
-      FROZEN_DIR,
-    ],
-    {
-      cwd: root,
-    },
-  );
-  const changed = diff.stdout.split('\n').filter((file) => file !== '');
+  const diff = await gitOutput(root, [
+    'diff',
+    '--name-only',
+    '--no-renames',
+    '--diff-filter=MD',
+    base,
+    '--',
+    FROZEN_DIR,
+  ]);
+  const changed = diff.split('\n').filter((file) => file !== '');
   const notices = changed.map(
     (file) => `frozen file changed: ${file} (needs the code owner's review)`,
   );

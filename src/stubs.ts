@@ -184,7 +184,41 @@ export async function renderRepo(
   for (const entry of input.projects)
     for (const [path, content] of await pieces(input, entry))
       files.set(path, merged(path, files.get(path), content));
+  const manifest = files.get('package.json');
+  if (manifest !== undefined)
+    files.set(
+      'package.json',
+      withAcceptancePackage(manifest, input.projects, input.harness),
+    );
   return files;
+}
+
+/**
+ * The repo's root `package.json` with `playwright-core` as a dev dependency
+ * when a project's shape has web acceptance: an optional peer of the harness,
+ * so the repo that runs the suites names it. An entry of the repo's own stays.
+ */
+export function withAcceptancePackage(
+  manifest: string,
+  projects: readonly ShapedProject[],
+  harness: Pick<HarnessFacts, 'playwrightVersion'>,
+): string {
+  const web = projects.some(
+    ({ shape, path }) =>
+      shapeDefinition(shape).acceptance?.(path).adapter === 'web',
+  );
+  const record: unknown = JSON.parse(manifest);
+  if (!web || !isRecord(record)) return manifest;
+  const named = [record.dependencies, record.devDependencies].some(
+    (list) => isRecord(list) && list['playwright-core'] !== undefined,
+  );
+  if (named) return manifest;
+  return mergeJson(
+    manifest,
+    JSON.stringify({
+      devDependencies: { 'playwright-core': harness.playwrightVersion },
+    }),
+  );
 }
 
 /** A root `package.json` merges into the base one and a root `.gitignore` adds its lines; anything else replaces. */

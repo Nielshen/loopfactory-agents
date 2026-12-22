@@ -283,7 +283,8 @@ export async function changeDiffs(
     const diff = await exec(['git', 'diff', ...relative, base], {
       cwd: root,
     });
-    if (diff.code !== 0) continue;
+    if (diff.code !== 0)
+      throw new Error(`git diff against ${base} failed: ${diff.stderr.trim()}`);
     const id = createHash('sha256').update(diff.stdout).digest('hex');
     const file = join(state, `diff-${id.slice(0, 16)}.diff`);
     await writeFile(file, diff.stdout);

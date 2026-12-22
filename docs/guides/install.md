@@ -38,6 +38,15 @@ Imports use the package name: `@nielshen/loopfactory/oxlint`, `@nielshen/loopfac
 a commit instead, `"@nielshen/loopfactory": "github:Nielshen/loopfactory-agents#<full sha>"`, with the
 same SHA in the other three pins.
 
+Only a repo with web acceptance suites needs Playwright, so `playwright-core` is an optional peer:
+`new-app` adds it for a shape with web acceptance. Any other repo adds it with the line that
+`loopfactory acceptance` prints when it is missing, at the version the harness pins:
+
+```sh
+bun add --dev --exact playwright-core@<version>
+bunx playwright-core install chromium
+```
+
 ## Locally
 
 Give the GitHub CLI's token the `read:packages` scope once:
@@ -83,6 +92,15 @@ release workflow skips that step with a notice until the public switch.
 Up: [guides](index.md).
 
 ## Moving the pin
+
+`playwright-core` no longer comes with the harness. A repo with web acceptance suites adds it with
+the pin move, at the version the harness names as its peer (`peerDependencies` in its
+`package.json`), and moves it with every later pin move; the Renovate preset leaves it alone.
+
+The docs rule is stricter from the release with its own link check on. It also reports, in every
+`.md` file under `docs/`, a `#anchor` that has no heading in the other Markdown file it names, a
+file or directory name written in another case than on disk, and a `%` that starts no escape (write
+a literal one as `%25`). Fix the links with the pin move.
 
 From the release with check parts on, `check` runs the test files side by side (`bun test
 --parallel`). A suite whose files share state breaks under it: two files that download the same

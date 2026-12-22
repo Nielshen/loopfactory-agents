@@ -1,6 +1,6 @@
 /**
- * The two OKF rules of the docs linter (docs/plan/layout.md, section 3), as one remark
- * plugin. OKF 0.2: every `.md` file of the bundle except `index.md` and
+ * The two OKF rules of the docs linter (docs/plan/layout.md, section 3); the third
+ * rule, links that resolve, is `./links.ts`. OKF 0.2: every `.md` file of the bundle except `index.md` and
  * `log.md` has YAML frontmatter with a non-empty `type` (`okf-type`). House
  * rules (`okf-index`): an `index.md` has no frontmatter (the bundle root may
  * state `okf_version`); every directory has an `index.md` that links each
@@ -11,14 +11,15 @@
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { remark } from 'remark';
-import remarkFrontmatter from 'remark-frontmatter';
 import { lintRule } from 'unified-lint-rule';
+import { nodesOf, parseMarkdown } from './tree.ts';
+import type { LintFile, MdNode } from './tree.ts';
 
 const ORIGIN = 'remark-okf';
 const DOCS =
   'https://github.com/Nielshen/loopfactory-agents/blob/main/docs/plan/layout.md';
 const RESERVED = new Set(['index.md', 'log.md']);
+const LINKS = new Set(['link', 'definition']);
 const DATE_HEADING = /^(\d{4})-(\d{2})-(\d{2})(?:\s|$)/;
 
 /** `okf-type`: a concept file has frontmatter with a non-empty `type`. */
@@ -62,7 +63,7 @@ export const okfIndex = lintRule<MdNode>(
     if (!inBundle(path, bundle)) return;
     const dir = dirname(path);
     const name = basename(path);
-    for (const link of links(tree)) {
+    for (const link of nodesOf(tree, LINKS)) {
       if (link.url?.startsWith('/') === true) {
         file.message(
           `link ${link.url} starts with /: links between docs are relative`,
@@ -114,7 +115,7 @@ function checkListedIn(dir: string, target: string, file: LintFile): void {
     file.message(`directory ${basename(dir)}/ has no index.md`);
     return;
   }
-  if (!linkedPaths(dir, parse(text)).has(target)) {
+  if (!linkedPaths(dir, parseMarkdown(text)).has(target)) {
     file.message(`not listed in ${basename(dir)}/index.md`);
   }
 }
@@ -165,7 +166,7 @@ function unlisted(dir: string, linked: ReadonlySet<string>): string[] {
 /** The local targets a tree links, as absolute paths; a link to `sub/` or `sub/index.md` counts as `sub`. */
 function linkedPaths(dir: string, tree: MdNode): Set<string> {
   const paths = new Set<string>();
-  for (const link of links(tree)) {
+  for (const link of nodesOf(tree, LINKS)) {
     const url = link.url ?? '';
     if (url === '' || url.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(url))
       continue;
@@ -196,16 +197,6 @@ function isDirectory(path: string): boolean {
   }
 }
 
-function links(tree: MdNode): MdNode[] {
-  const found: MdNode[] = [];
-  const visit = (node: MdNode): void => {
-    if (node.type === 'link' || node.type === 'definition') found.push(node);
-    for (const child of node.children ?? []) visit(child);
-  };
-  visit(tree);
-  return found;
-}
-
 function plainText(node: MdNode): string {
   return (
     node.value ??
@@ -216,10 +207,6 @@ function plainText(node: MdNode): string {
 function frontmatter(tree: MdNode): MdNode | undefined {
   const first = tree.children?.[0];
   return first?.type === 'yaml' ? first : undefined;
-}
-
-function parse(text: string): MdNode {
-  return remark().use(remarkFrontmatter).parse(text);
 }
 
 function parseYaml(text: string): unknown {
@@ -242,29 +229,4 @@ function inBundle(path: string, bundle: string): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** The part of an mdast node these rules read. */
-interface MdNode {
-  readonly type: string;
-  readonly children?: readonly MdNode[] | undefined;
-  readonly value?: string | undefined;
-  readonly url?: string | undefined;
-  readonly depth?: number | undefined;
-  readonly position?: Position | undefined;
-}
-
-/** The part of a VFile these rules use. */
-interface LintFile {
-  message: (reason: string, place?: Position) => unknown;
-}
-
-interface Position {
-  readonly start: Point;
-  readonly end: Point;
-}
-
-interface Point {
-  readonly line: number;
-  readonly column: number;
 }

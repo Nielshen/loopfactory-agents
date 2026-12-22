@@ -82,6 +82,47 @@ export async function repoFiles(root: string): Promise<string[]> {
 }
 
 /**
+ * A file at a commit; undefined when the commit has no such file. Throws
+ * when git cannot tell, as with an object it cannot read.
+ */
+export async function gitFile(
+  root: string,
+  commit: string,
+  path: string,
+): Promise<string | undefined> {
+  const shown = await exec(['git', 'show', `${commit}:${path}`], {
+    cwd: root,
+  });
+  if (shown.code === 0) return shown.stdout;
+  const listed = await gitOutput(root, [
+    'ls-tree',
+    '--full-tree',
+    '--name-only',
+    commit,
+    '--',
+    path,
+  ]);
+  if (listed.trim() === '') return undefined;
+  throw new Error(`git show failed: ${shown.stderr.trim()}`);
+}
+
+/**
+ * What a git command prints; throws when git fails, so that a rule which
+ * reads a list of files never takes a failure for an empty list.
+ */
+export async function gitOutput(
+  root: string,
+  args: readonly string[],
+): Promise<string> {
+  const result = await exec(['git', ...args], { cwd: root });
+  if (result.code !== 0)
+    throw new Error(
+      `git ${args[0] ?? ''} failed: ${result.stderr.trim() || `exit ${result.code}`}`,
+    );
+  return result.stdout;
+}
+
+/**
  * Runs a command and collects its output; never throws for a non-zero exit.
  * The child gets the environment without the private names list; a `gh`
  * call gets a time limit and no prompt (`execDefaults`).
