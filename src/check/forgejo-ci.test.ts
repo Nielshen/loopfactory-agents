@@ -45,7 +45,11 @@ function runnerEnv(
   values: Record<string, string>,
 ): Record<string, string | undefined> {
   return Object.fromEntries(
-    Object.entries({ ACTIONS: 'true', ...values }).flatMap(([key, value]) => [
+    Object.entries({
+      ACTIONS: 'true',
+      SERVER_URL: 'https://code.example.org',
+      ...values,
+    }).flatMap(([key, value]) => [
       [`FORGEJO_${key}`, value],
       [`GITHUB_${key}`, value],
     ]),
@@ -126,6 +130,16 @@ describe('the host of a CI job', () => {
     expect(ciHost(runnerEnv({}))).toBe('forgejo');
     expect(ciHost({ GITHUB_ACTIONS: 'true' })).toBe('github');
     expect(ciHost({})).toBeUndefined();
+  });
+
+  test('stays GitHub on github.com, whatever a file of the pull request sets', () => {
+    expect(
+      ciHost({
+        GITHUB_ACTIONS: 'true',
+        GITHUB_SERVER_URL: 'https://github.com',
+        FORGEJO_ACTIONS: 'true',
+      }),
+    ).toBe('github');
   });
 
   test('a run without a target branch checks no pull request, whatever the event is called', () => {

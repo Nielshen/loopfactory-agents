@@ -31,9 +31,17 @@ export function forgejoBaseBranch(env: Env): string | undefined {
   return branch === '' ? undefined : branch;
 }
 
-/** The host whose Actions run this job; undefined outside CI. */
+/**
+ * The host whose Actions run this job; undefined outside CI. On github.com
+ * the runner always sets `GITHUB_SERVER_URL`, so there a stray
+ * `FORGEJO_ACTIONS` (a file of the pull request may hold one) is not believed.
+ */
 export function ciHost(env: Env): 'forgejo' | 'github' | undefined {
-  if (env.FORGEJO_ACTIONS === 'true') return 'forgejo';
+  if (
+    env.FORGEJO_ACTIONS === 'true' &&
+    env.GITHUB_SERVER_URL !== 'https://github.com'
+  )
+    return 'forgejo';
   return env.GITHUB_ACTIONS === 'true' ? 'github' : undefined;
 }
 
