@@ -22,14 +22,16 @@
  * A template named `*.tmpl` is written without that suffix, so no tool of the
  * harness loads a shape's TypeScript or config file as its own.
  *
- * Exit codes: 0 in sync or written; 1 drift, or not a product repo; 2 usage
- * error.
+ * Exit codes: 0 in sync or written; 1 drift, a Forgejo workflow written by
+ * hand that `--write` keeps, or not a product repo; 2 usage error.
  */
 import { readFile, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type { Io } from './check.ts';
 import { readPins, readWorkflowPin } from './check/pins.ts';
 import { isRecord } from './check/shared.ts';
+import { CI_STUBS, appBlockProblem, lostBy } from './ci-stub.ts';
+import type { Server } from './ci-stub.ts';
 import {
   HARNESS_PACKAGE,
   HARNESS_SCOPE,
@@ -47,11 +49,7 @@ const APP_START = 'loopfactory:app-start';
 const APP_END = 'loopfactory:app-end';
 const PLACEHOLDER = /\{\{([A-Za-z]+)\}\}/g;
 const FULL_SHA = /^[0-9a-f]{40}$/;
-/** The CI stub of each server a product can live on. */
-const CI_STUBS = {
-  github: '.github/workflows/check.yml',
-  forgejo: '.forgejo/workflows/check.yml',
-} as const;
+const CI_FILES: ReadonlySet<string> = new Set(Object.values(CI_STUBS));
 
 export async function stubs(
   args: readonly string[],
@@ -70,19 +68,30 @@ export async function stubs(
   }
   const generated = await generatedFiles(input);
   if (options.write) {
+    let kept = false;
     for (const [path, content] of generated) {
       const existing = await readText(join(root, path));
-      await Bun.write(
-        join(root, path),
-        existing === undefined ? content : withAppBlockOf(content, existing),
-      );
+      const written =
+        existing === undefined ? content : withAppBlockOf(content, existing);
+      const lost =
+        path === CI_STUBS.forgejo && existing !== undefined
+          ? lostBy(written, existing, isGenerated(existing))
+          : [];
+      if (lost.length > 0) {
+        kept = true;
+        io.error(
+          `stubs: kept ${path}: writing it would lose what is there by hand (${lost.map((job) => `job ${job}`).join(', ')}). Move the file away, run this again, then put jobs of your own between its app markers`,
+        );
+        continue;
+      }
+      await Bun.write(join(root, path), written);
       io.log(`stubs: wrote ${path}`);
     }
     if (options.forgejo === true && generated.has(CI_STUBS.github))
       io.log(
         `stubs: Forgejo does not run ${CI_STUBS.github} beside its own; delete it unless the product is on GitHub too`,
       );
-    return 0;
+    return kept ? 1 : 0;
   }
   const drift = await stubDrift(root, generated);
   for (const line of drift) io.log(`stubs: ${line}`);
@@ -168,7 +177,10 @@ export async function generatedFiles(
   return new Map([...base].filter(([, content]) => isGenerated(content)));
 }
 
-/** One line per generated file that is missing or differs outside its app block. */
+/**
+ * One line per generated file that is missing or differs outside its app
+ * block, or is a CI stub whose app block does more than add jobs.
+ */
 export async function stubDrift(
   root: string,
   generated: ReadonlyMap<string, string>,
@@ -185,6 +197,13 @@ export async function stubDrift(
       drift.push(
         `${path}:${line}: differs from what the pinned harness generates outside the app block; run \`loopfactory stubs --write\``,
       );
+    else if (CI_FILES.has(path)) {
+      const problem = appBlockProblem(content, actual);
+      if (problem !== undefined)
+        drift.push(
+          `${path}: the app block ${problem}; it may only hold jobs of its own`,
+        );
+    }
   }
   return drift;
 }
@@ -528,5 +547,3 @@ export interface StubInput {
   readonly pinsCommit?: true;
   readonly harness: HarnessFacts;
 }
-
-type Server = keyof typeof CI_STUBS;

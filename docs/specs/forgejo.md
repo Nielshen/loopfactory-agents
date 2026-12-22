@@ -196,7 +196,12 @@ the whole `CodeHost`.
   status `check / check (pull_request)`.
 - **Which stub a product has** is told by its files, not by asking a server: Forgejo's once it exists,
   GitHub's when it exists or neither does. `stubs --write --forgejo` writes Forgejo's for the first
-  time. A new app gets GitHub's.
+  time; one that somebody wrote by hand is kept, with a word on what to do. A new app gets GitHub's.
+- **The job's token** can write, and the runner puts it into every step. The stub's steps run without
+  it (`env -u`), which the rules do not miss: `pr-body` only skips the closing words of a pull request
+  below the top of its stack, as in GitHub's workflow. It is no wall against code in the job.
+- **The app block** stands before the job `check`, so none of its lines can belong to that job, and the
+  rule `stubs` reads both CI stubs as YAML: the job and everything outside `jobs` must be as generated.
 - **The runner's label** is `docker`, or the variable `CHECK_RUNNER`. **A draft** is skipped; taking
   `WIP:` off the title starts the run.
 - **The guide** is [a product on Forgejo](../guides/forgejo.md).

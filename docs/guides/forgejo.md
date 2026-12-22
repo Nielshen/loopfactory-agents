@@ -14,23 +14,44 @@ For Forgejo 15. What the harness covers there and why is in the [spec](../specs/
    `.forgejo/workflows/check.yml`, which installs the harness from the lockfile and runs
    `bun run check`. Forgejo ignores `.github/workflows/` once `.forgejo/workflows/` exists, so delete
    `.github/workflows/check.yml` unless the product is on GitHub too. From then on
-   `loopfactory stubs --write` and the rule `stubs` keep the file as they keep GitHub's.
+   `loopfactory stubs --write` and the rule `stubs` keep the file as they keep GitHub's. Jobs of your
+   own go between its app markers, whole and beside the job `check`. A workflow of that name written
+   by hand is kept, and the command says what to do.
 2. Switch Actions on for the repository, and give it a runner whose image holds:
-   - `git` and Node, which the checkout action needs;
-   - Bun at the version of `packageManager` in `package.json`;
+   - `git` and Node 24, which the checkout action needs;
+   - Bun at the version of `packageManager` in `package.json`. The job installs no Bun and nothing
+     compares the two, so the image moves together with that line;
    - gitleaks at the version the rule `secrets` names when it is missing;
    - what the product's own languages need for their checks.
 3. The job asks for a runner with the label `docker`. For another one set the variable
    `CHECK_RUNNER` of the repository or the organisation to its label.
-4. Two secrets of the repository or the organisation:
+4. Two secrets of the repository, not of the organisation, whose other repositories would get them
+   too:
    - `NPM_TOKEN`: the harness's package comes from GitHub Packages, which a token of Forgejo cannot
-     read. Use a GitHub token that can read packages and nothing else, since the workflow of anyone who
-     may write to the repository can read it.
+     read. Use a GitHub token that can read packages and nothing else, with an expiry date, since the
+     workflow of anyone who may write to the repository can read it.
    - `LOOPFACTORY_PRIVATE_NAMES`, only if the product has a list of private names.
-5. Protect `main` and require the status `check / check (pull_request)`.
+
+   A pull request from a fork gets no secrets, so its install fails and its check is red.
+   `stack merge` refuses forks anyway: bring the work in on a branch of the repository.
+5. Protect `main` and require the status `check / check (pull_request)`. A pull request can still
+   rewrite the workflow, or the script `check` in `package.json`, and get that status in green. The
+   protected file patterns `.forgejo/**` and `package.json` (written `.forgejo/**;package.json`) of the
+   branch protection stop these two ways. They hold up every other change of these files
+   too, each harness update included, until somebody lifts them for it.
+
+**The job's token can write to the repository.** Forgejo does not know `permissions`, and only the run
+of a fork gets a token that reads. The stub takes it out of the environment of the install and of the
+check, and the checkout leaves none behind, so a package in a version bump does not simply find it. Code
+that runs in the job can still get at it with some effort, for instance through files the runner uses
+after the step. The one check that would use the token is left out, as on GitHub: whether a pull
+request below the top of its stack closes an issue. `handoff --check` and `stack merge` ask that on the
+agent's machine.
 
 The job checks out with `actions/checkout`, which Forgejo fetches from the server its administrator
-set for actions (by default `data.forgejo.org`, which has the pinned commit).
+set for actions (by default `data.forgejo.org`, which has the pinned commit). Its version moves with the
+harness, and the harness's Renovate preset leaves it alone; another updater has to as well, or the rule
+`stubs` turns red.
 
 ## The agent's machine
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { checkPins } from './check/pins.ts';
+import { exec } from './check/shared.ts';
 import { checkStubs } from './check/stubs.ts';
 import { checkWorkflows } from './check/workflows.ts';
 import { harnessFacts } from './harness-facts.ts';
@@ -302,7 +303,10 @@ describe('stubs and the stubs rule', () => {
 
     // Both are kept while both are there; with Forgejo's alone no commit is named.
     const text = await readFile(stub, 'utf8');
-    await writeFile(stub, text.replace('bun run check', 'true'));
+    await writeFile(
+      stub,
+      text.replace('          bun run check', '          true'),
+    );
     expect(only(await drift())).toStartWith('.forgejo/workflows/check.yml:');
     await rm(join(root, '.github/workflows/check.yml'));
     expect(await stubs(['--write'], collect().io, root)).toBe(0);
@@ -315,6 +319,109 @@ describe('stubs and the stubs rule', () => {
     expect(pins).toMatchObject({ findings: [], notices: [] });
     await rm(stub);
     expect(only(await drift())).toContain('names no harness commit');
+  });
+
+  test('the app block of a CI stub adds jobs and cannot touch the check', async () => {
+    const root = await productRepo();
+    await stubs(['--write', '--forgejo'], collect().io, root);
+    const drift = async (path: string, block: string): Promise<string[]> => {
+      const file = join(root, path);
+      const original = await readFile(file, 'utf8');
+      await writeFile(
+        file,
+        original.replace('app-start\n', `app-start\n${block}\n`),
+      );
+      const { findings } = await checkStubs(root);
+      await writeFile(file, original);
+      return findings.map((finding) => finding.message);
+    };
+    const [github, forgejo] = [
+      '.github/workflows/check.yml',
+      '.forgejo/workflows/check.yml',
+    ] as const;
+    const own = '  own:\n    runs-on: docker\n    steps:\n      - run: ls';
+    for (const path of [github, forgejo])
+      expect(await drift(path, own)).toEqual([]);
+    const touches = 'the app block changes the job `check`';
+    expect(only(await drift(github, '    if: false'))).toContain(touches);
+    expect(only(await drift(forgejo, '---\njobs:'))).toContain('unreadable');
+    expect(only(await drift(forgejo, 'x:'))).toContain(touches);
+    for (const path of [github, forgejo])
+      expect(
+        only(
+          await drift(
+            path,
+            `${own}\ndefaults: { run: { shell: 'true {0}' } }\njobs:`,
+          ),
+        ),
+      ).toContain('the app block changes');
+    // Under \`jobs:\` a line of the job itself has nothing to belong to.
+    const shell = "    defaults: { run: { shell: 'true {0}' } }";
+    expect(only(await drift(forgejo, shell))).toContain(forgejo);
+  });
+
+  test('--write keeps a Forgejo workflow that has more than the harness writes', async () => {
+    const root = await productRepo();
+    const file = join(root, '.forgejo/workflows/check.yml');
+    const steps = '\n    steps:\n      - run: bun run check\n';
+    const write = async (...jobs: string[]): Promise<void> => {
+      await mkdir(dirname(file), { recursive: true });
+      const text = jobs.map((job) => `  ${job}:${steps}`).join('');
+      await writeFile(file, `on: push\njobs:\n${text}`);
+    };
+    for (const [jobs, named] of [
+      [['check', 'deploy'], '(job deploy)'],
+      [['check'], '(job check)'],
+    ] as const) {
+      await write(...jobs);
+      const before = await readFile(file, 'utf8');
+      const { io, lines } = collect();
+      expect(await stubs(['--write'], io, root)).toBe(1);
+      expect(lines.join('\n')).toContain(
+        `kept .forgejo/workflows/check.yml: writing it would lose what is there by hand ${named}`,
+      );
+      expect(await readFile(file, 'utf8')).toBe(before);
+    }
+    await rm(file);
+    await stubs(['--write', '--forgejo'], collect().io, root);
+    const text = await readFile(file, 'utf8');
+    const deploy = `  deploy:${steps}`;
+    await writeFile(file, text + deploy);
+    expect(await stubs(['--write'], collect().io, root)).toBe(1);
+    const inside = text.replace('app-start\n', `app-start\n${deploy}`);
+    await writeFile(file, inside);
+    expect(await stubs(['--write'], collect().io, root)).toBe(0);
+    expect(await readFile(file, 'utf8')).toBe(inside);
+  });
+
+  test('no step of the Forgejo stub hands the job token to what it runs', async () => {
+    const shape = 'shapes/base/.forgejo/workflows/check.yml';
+    const text = await readFile(join(import.meta.dir, '..', shape), 'utf8');
+    expect(text).toContain('persist-credentials: false');
+    const bin = await testTempDir('stubs-token-');
+    await writeFile(join(bin, 'bun'), '#!/bin/sh\necho "$*"\nenv\n', {
+      mode: 0o755,
+    });
+    const { jobs } = Bun.YAML.parse(text) as {
+      jobs: { check: { steps: { run?: string }[] } };
+    };
+    const runs = jobs.check.steps.flatMap(({ run }) => run ?? []);
+    expect(runs).toHaveLength(2);
+    for (const run of runs) {
+      const { stdout } = await exec(['sh', '-e', '-c', run], {
+        cwd: bin,
+        env: {
+          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          GITHUB_TOKEN: 'job-token',
+          FORGEJO_TOKEN: 'job-token',
+          ACTIONS_RUNTIME_TOKEN: 'job-token',
+          NPM_TOKEN: 'npm',
+        },
+      });
+      expect(stdout).toMatch(/^(?:install|run check)/);
+      expect(stdout).toContain('NPM_TOKEN=npm');
+      expect(stdout).not.toContain('job-token');
+    }
   });
 
   test('the CI stub of Forgejo checks out with the action the harness pins', async () => {
