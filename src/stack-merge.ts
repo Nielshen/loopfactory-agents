@@ -330,7 +330,7 @@ class MergeRun {
     // First of all, since a workflow may run again when a body changes.
     await this.link();
     await this.settled(number, (view) => view.headRefOid === head);
-    const ready = await this.checked(number);
+    const ready = await this.checked(number, head);
     this.mergeable(ready, true);
     await this.trust.refusePusher({
       number,
@@ -348,12 +348,7 @@ class MergeRun {
     });
     // That can take minutes, and the host merges into whatever base the PR has
     // now, whatever its checks say: it is judged again, with finished checks.
-    const now = await this.checked(number);
-    this.mergeable(now, true);
-    if (now.headRefOid !== head)
-      throw new StackStop(
-        `#${number} got another head, ${now.headRefOid.slice(0, 12)}, during its check; run again`,
-      );
+    this.mergeable(await this.checked(number, head), true);
     await this.cancelScheduled(number);
     const answer = await orStop(
       this.host.mergePullRequest(number, head, this.mergeTimeoutMs),
@@ -646,12 +641,14 @@ class MergeRun {
       );
   }
 
-  /** `number` once its checks have finished. */
-  private async checked(number: number): Promise<PrView> {
-    return this.settled(
+  /** `number` once the checks of `head` have finished, or at once when it is closed. */
+  private async checked(number: number, head: string): Promise<PrView> {
+    const view = await this.settled(
       number,
-      (view) =>
-        view.checks !== 'pending' && view.mergeStateStatus !== 'UNKNOWN',
+      (found) =>
+        found.state !== 'OPEN' ||
+        found.headRefOid !== head ||
+        (found.checks !== 'pending' && found.mergeStateStatus !== 'UNKNOWN'),
       CHECK_TRIES,
       CHECK_POLL_MS,
     ).catch(() => {
@@ -659,6 +656,11 @@ class MergeRun {
         `the checks of #${number} have not finished; run again once they have`,
       );
     });
+    if (view.state === 'OPEN' && view.headRefOid !== head)
+      throw new StackStop(
+        `#${number} got another head, ${view.headRefOid.slice(0, 12)}, during its check; run again`,
+      );
+    return view;
   }
 
   /** `number` once `ready` holds for it, polling a few times. */
