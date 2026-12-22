@@ -23,6 +23,7 @@ import {
 } from '../handoff/body-check.ts';
 import type { BodyRules } from '../handoff/body-check.ts';
 import { openPullRequestsOnto } from '../handoff/gh.ts';
+import { ciHost } from '../host/ci.ts';
 import { effectiveLint } from '../toolchains/toolchain.ts';
 import { exec, isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
@@ -69,7 +70,7 @@ export async function prBody(
   const file = env.LOOPFACTORY_PR_BODY_FILE;
   if (file !== undefined && file !== '')
     return { body: await readFile(file, 'utf8'), head: undefined };
-  if (env.GITHUB_ACTIONS === 'true') return eventBody(env.GITHUB_EVENT_PATH);
+  if (ciHost(env) !== undefined) return eventBody(env.GITHUB_EVENT_PATH);
   const viewed = await exec(
     ['gh', 'pr', 'view', '--json', 'body,headRefName,state'],
     { cwd: root, env },

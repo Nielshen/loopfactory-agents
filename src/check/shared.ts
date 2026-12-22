@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { ciHost, forgejoBaseBranch } from '../host/ci.ts';
 
 /** The exit code of a command `exec` stopped at its time limit, as `timeout(1)` uses. */
 export const TIMED_OUT = 124;
@@ -34,22 +35,25 @@ const PRIVATE_ENV = [
 ];
 
 /**
- * The base of a branch comparison: the merge commit's first parent on a
- * `pull_request` event in CI (checked out at depth 2), the merge base with
- * `main` otherwise. `undefined` when there is none.
+ * The base of a branch comparison: on a `pull_request` event the merge
+ * commit's first parent on GitHub (checked out at depth 2) and the merge base
+ * with the target branch on Forgejo, which checks out the pull request's head
+ * (full history needed); the merge base with `main` otherwise. `undefined`
+ * when there is none.
  */
 export async function baseCommit(
   root: string,
   env: Record<string, string | undefined>,
 ): Promise<string | undefined> {
+  const target = forgejoBaseBranch(env);
+  const branches =
+    target === undefined
+      ? ['origin/main', 'main', 'origin/master', 'master']
+      : [`origin/${target}`];
   const candidates =
-    env.GITHUB_EVENT_NAME === 'pull_request'
+    env.GITHUB_EVENT_NAME === 'pull_request' && ciHost(env) !== 'forgejo'
       ? [['rev-parse', '--verify', '--quiet', 'HEAD^1']]
-      : ['origin/main', 'main', 'origin/master', 'master'].map((branch) => [
-          'merge-base',
-          'HEAD',
-          branch,
-        ]);
+      : branches.map((branch) => ['merge-base', 'HEAD', branch]);
   for (const args of candidates) {
     const found = await exec(['git', ...args], { cwd: root });
     if (found.code === 0 && found.stdout.trim() !== '')
