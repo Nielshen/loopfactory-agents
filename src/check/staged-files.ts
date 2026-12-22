@@ -7,7 +7,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Copies } from './scan-copies.ts';
-import { gitPaths, withoutPrivateNames } from './shared.ts';
+import { childEnv, gitPaths } from './shared.ts';
 
 const SUBMODULE = '160000';
 
@@ -48,7 +48,7 @@ async function readBlobs(
 ): Promise<Uint8Array[]> {
   const child = Bun.spawn(['git', 'cat-file', '--batch'], {
     cwd: root,
-    env: withoutPrivateNames(process.env),
+    env: childEnv(process.env),
     stdin: new TextEncoder().encode(ids.map((id) => `${id}\n`).join('')),
     stdout: Bun.file(output),
     stderr: 'ignore',
