@@ -48,9 +48,9 @@ One container per run, removed afterwards (`--rm`), one at a time:
   <args>
 ```
 
-The runs: `bun install --ignore-scripts [--frozen-lockfile]` with network and the work folder
-writable; then `bun test` and, when the fork has the script, `bun run typecheck`, each with no
-network and the work folder read-only. The container CLI itself is spawned with only `PATH`,
+The runs: `bun install --config=/dev/null --ignore-scripts [--frozen-lockfile]` with network and
+the work folder writable; then `bun test` and, when the fork has the script, `bun run typecheck`,
+each with no network and the work folder read-only. The container CLI itself is spawned with only `PATH`,
 `HOME`, `TMPDIR`, `USER` and `LANG`, so no token reaches even the host-side CLI. The image comes
 from Docker Hub, pinned by digest.
 
@@ -68,10 +68,15 @@ from Docker Hub, pinned by digest.
   `GIT_LFS_SKIP_SMUDGE=1`, only the `https` and `file` protocols, no submodules.
 - **The fetched head must be the reported head.** `gh pr view` and the fetch are two calls; the
   fork can push in between. The run refuses when they differ.
-- **The install phase has network but runs no fork code.** It can still reach the host's local
-  network (the default network of `container` is NATed through the host), so a fork-controlled
-  registry URL in `bunfig.toml` (or a git dependency) could make Bun fetch from a LAN address,
-  and the offline tests could print what it got. `container` 1.5.0 has no flag to block private
+- **The install phase has network, so it must run no fork code**, and `--ignore-scripts` alone does
+  not ensure that: Bun loads the file a `bunfig.toml` names under `[install.security] scanner`.
+  `--config=/dev/null` replaces the fork's file, so its other install settings are ignored too.
+  Probed on the host with Bun 1.4.5 and that flag: a `bunfig.toml` or `.bunfig.toml` in the root or
+  a workspace (scanner, `preload`), `.npmrc`, `.env` files that set Bun's variables, lifecycle
+  scripts and `trustedDependencies` ran nothing. Not run in a container.
+- **The install can still reach the host's local network** (the default network of `container` is
+  NATed through the host), so a fork-controlled registry URL in `.npmrc` or the lockfile (or a git
+  dependency) could make Bun fetch from a LAN address, and the offline tests could print what it got. `container` 1.5.0 has no flag to block private
   address ranges, so the review header says so.
 - **Bun's recursive `readdir` follows directory links**, and the install can plant arbitrary links
   (a git dependency is copied with its links). The link sweep therefore walks by hand, descends

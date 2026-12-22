@@ -46,6 +46,7 @@ import { renderReview } from './review-external/review.ts';
 import type { Step } from './review-external/review.ts';
 import {
   SANDBOX_IMAGE,
+  installCommand,
   runSandboxed,
   runtimeProblem,
   sandboxRuntime,
@@ -212,12 +213,7 @@ async function sandboxSteps(
     const lockfile = await Bun.file(join(workDir, 'bun.lock')).exists();
     const install = await runSandboxed(runtime, {
       workDir,
-      command: [
-        'bun',
-        'install',
-        '--ignore-scripts',
-        ...(lockfile ? ['--frozen-lockfile'] : []),
-      ],
+      command: installCommand(lockfile),
       network: true,
       writable: true,
       timeoutMs,

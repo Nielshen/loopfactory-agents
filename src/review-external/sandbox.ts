@@ -120,6 +120,22 @@ async function removed(runtime: Runtime, name: string): Promise<boolean> {
   return false;
 }
 
+/**
+ * The dependency install, the one run with network, so it must not execute
+ * fork code. `--ignore-scripts` is not enough: a `bunfig.toml` can name a
+ * file as `install.security.scanner`, which Bun then loads. An empty config
+ * of our own replaces the fork's; its other install settings are lost with it.
+ */
+export function installCommand(lockfile: boolean): string[] {
+  return [
+    'bun',
+    'install',
+    '--config=/dev/null',
+    '--ignore-scripts',
+    ...(lockfile ? ['--frozen-lockfile'] : []),
+  ];
+}
+
 /** The CLI arguments for one sandboxed run; pure, so a test can read them. */
 export function sandboxArgs(
   runtime: Runtime,

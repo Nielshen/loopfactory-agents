@@ -30,6 +30,7 @@ import {
 import { DEFAULT_MODEL } from '../eval/config.ts';
 import { DENIED_READS, runnerEnv } from '../eval/isolation.ts';
 import { ensureRunner } from '../eval/runner.ts';
+import { globMayLeave } from './glob.ts';
 
 const READ_TOOLS = ['Read', 'Grep', 'Glob'];
 const REVIEW_TOOLS = [...READ_TOOLS, 'Write'];
@@ -189,7 +190,7 @@ export function toolPolicy(
     for (const key of [...pathFields, 'glob']) {
       const value = fields[key];
       if (typeof value !== 'string') continue;
-      if (UNSAFE_PATH.test(value))
+      if (UNSAFE_PATH.test(value) || (isGlob(tool, key) && globMayLeave(value)))
         return 'paths with ~, .. or an absolute alternative are closed to the reviewing agent';
       if (!pathFields.includes(key)) continue;
       const base = key === 'pattern' ? globBase : agentDir;
@@ -198,6 +199,11 @@ export function toolPolicy(
     }
     return undefined;
   };
+}
+
+/** Which fields hold a glob; the `pattern` of Grep is a regex. */
+function isGlob(tool: string, key: string): boolean {
+  return key === 'glob' || (tool === 'Glob' && key === 'pattern');
 }
 
 function insideReal(target: string, realDir: string): boolean {
