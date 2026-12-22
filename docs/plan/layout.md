@@ -20,7 +20,7 @@ loopfactory/
                           rulesets, stubs, context, release, …
   src/                    one module per verb, each with tests
   src/lint-rules/         the own Oxlint rules (JS plugin)
-  src/remark-okf/         the two docs lint rules
+  src/remark-okf/         the three docs lint rules
   k8s/                    later: the `Platform` interface and the generic constructs (section 16)
   rules/                  later: the security rule catalog, one directory per rule (section 17)
   config/                 exported: oxlint, oxfmt, tsconfig.base.json, remark, knip
@@ -83,20 +83,23 @@ frontmatter, except that the bundle root may state `okf_version`.
 |---|---|---|
 | Every `.md` under `docs/` except `index.md` and `log.md` has parseable frontmatter with a non-empty `type` | OKF 0.2 | Own rule `okf-type` |
 | `index.md` has no frontmatter (root: only `okf_version`); `log.md` date headings are `YYYY-MM-DD` | OKF 0.2 | Own rule `okf-index` |
-| Every link to a local file or heading resolves | House rule | `remark-validate-links` |
+| Every link to a local file or heading resolves, in the case the disk has | House rule | Own rule `okf-link` |
 | Every directory under `docs/` has an `index.md` that links each file and subdirectory in it | House rule | Own rule `okf-index` |
-| Links between docs are relative (`./x.md`, `../adr/0001.md`) | House rule | `remark-validate-links` resolves them; a link starting with `/` is reported by `okf-index` |
+| Links between docs are relative (`./x.md`, `../adr/0001.md`) | House rule | Own rule `okf-link` resolves them; a link starting with `/` is reported by `okf-index` |
 
-The linter is **remark** with `remark-frontmatter`, `remark-validate-links` and one own plugin
-holding the two rules (written with `unified-lint-rule`, with tests). A lint rule sees one file at
+The linter is **remark** with `remark-frontmatter` and three own rules (written with
+`unified-lint-rule`, with tests). A lint rule sees one file at
 a time, so the directory rule works from both sides: on an `index.md` it reports entries that are
 missing or point nowhere, and on a concept file it reports a directory without an `index.md` or an
 index that does not list the file. No Markdown style rules are switched on; the formatter handles
-style. `check` runs the linter through `unified-engine` on `docs/` with every warning fatal.
+style. `check` runs the linter on `docs/` with every warning fatal.
+
+`okf-link` replaced `remark-validate-links` and `unified-engine`: they brought 134 packages, and as
+wired here never checked a heading in another file.
 
 Considered and not used: `remark-lint-frontmatter-schema` (stale, four extra dependencies, and its
 source appears to pass a file that has no frontmatter at all) and `markdownlint-cli2` (active, but
-all three of our rules would be add-ons).
+all of our rules would be add-ons).
 
 Outside the docs rule, because they are not in the bundle or have their own format: `README.md`,
 `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, every `SKILL.md` and agent file, eval

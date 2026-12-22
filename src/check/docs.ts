@@ -1,13 +1,12 @@
 /**
  * Docs rule (docs/plan/layout.md, section 3): the docs linter of `@nielshen/loopfactory/remark` over
- * `docs/`, through `unified-engine`, with every warning fatal.
+ * every `.md` file under `docs/` (hidden ones too, `node_modules` not), with
+ * every warning fatal.
  */
-import { stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
-import { engine } from 'unified-engine';
-import type { Options } from 'unified-engine';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 import { base } from '../../config/remark.ts';
-import type { RuleResult } from './shared.ts';
+import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'docs';
 const BUNDLE = 'docs';
@@ -15,37 +14,56 @@ const BUNDLE = 'docs';
 export async function checkDocs(root: string): Promise<RuleResult> {
   if (!(await isDirectory(join(root, BUNDLE))))
     return { rule: RULE, findings: [], notices: ['no docs/: skipped'] };
-  const options: Options = {
-    processor: () => base(BUNDLE),
-    cwd: root,
-    files: [BUNDLE],
-    extensions: ['md'],
-    detectConfig: false,
-    detectIgnore: false,
-    out: false,
-    output: false,
-    frail: true,
-    color: false,
-    reporter: () => '',
-  };
-  const context = await engine(options);
-  const findings = context.files.flatMap((file) =>
-    file.messages.map((message) => ({
-      file: relative(root, join(file.cwd, file.path)),
-      ...(message.line === undefined ? {} : { line: message.line }),
-      message: `${origin(message.source, message.ruleId)} ${message.reason}`,
-    })),
-  );
+  const processor = base(BUNDLE).freeze();
+  const findings: Finding[] = [];
+  for (const path of await markdownFiles(root, BUNDLE))
+    findings.push(...(await lint(processor, root, path)));
   return { rule: RULE, findings, notices: [] };
 }
 
-/** `source:ruleId`; remark-validate-links already puts the rule id into its source. */
-function origin(
-  source: string | undefined,
-  ruleId: string | undefined,
-): string {
-  if (source?.includes(':') === true) return source;
-  return `${source ?? 'remark'}:${ruleId ?? 'error'}`;
+async function lint(
+  processor: ReturnType<typeof base>,
+  root: string,
+  path: string,
+): Promise<Finding[]> {
+  let value: string;
+  try {
+    value = await readFile(join(root, path), 'utf8');
+  } catch (error) {
+    return [{ file: path, message: `cannot be read: ${String(error)}` }];
+  }
+  const { promise, resolve, reject } = Promise.withResolvers<Finding[]>();
+  processor.run(
+    processor.parse(value),
+    { cwd: root, path, value },
+    (error, _tree, file) => {
+      if (error !== undefined || file === undefined) {
+        reject(error ?? new Error(`${path}: not linted`));
+        return;
+      }
+      resolve(
+        file.messages.map(({ line, source, ruleId, reason }) => ({
+          file: path,
+          ...(line === undefined ? {} : { line }),
+          message: `${source ?? 'remark'}:${ruleId ?? 'error'} ${reason}`,
+        })),
+      );
+    },
+  );
+  return promise;
+}
+
+/** The `.md` files under `dir`, relative to `root`, through symbolic links too. */
+async function markdownFiles(root: string, dir: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const name of (await readdir(join(root, dir))).toSorted()) {
+    if (name === 'node_modules') continue;
+    const path = join(dir, name);
+    if (await isDirectory(join(root, path)))
+      found.push(...(await markdownFiles(root, path)));
+    else if (extname(name) === '.md') found.push(path);
+  }
+  return found;
 }
 
 async function isDirectory(path: string): Promise<boolean> {

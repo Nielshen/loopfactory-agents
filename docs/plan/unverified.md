@@ -37,8 +37,7 @@ Nothing was installed or run for this plan. Each point names the step that settl
 
 **Docs ([step 2a](build/step-02a-check.md)).**
 
-- That remark and `unified-engine` run under Bun; that `remark-validate-links` also checks links
-  to files outside the linted set; that the editor extension loads a local plugin.
+- That the editor extension loads a local plugin.
 - How many existing docs of the first two apps fail the two house rules.
 
 **Coding standards (steps [2a](build/step-02a-check.md) and [2b](build/step-02b-lint-rules.md)).**
