@@ -5,7 +5,7 @@
  * file's headings.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdir, symlink } from 'node:fs/promises';
+import { chmod, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import { checkDocs } from './docs.ts';
@@ -29,7 +29,7 @@ const B_HEADINGS = [
 ];
 
 /** `[title, Markdown of docs/a.md, answers]`: `<line>: <finding>`, the same before and now. */
-const SAME: readonly (readonly [string, string, readonly string[]])[] = [
+const SAME: readonly Same[] = [
   ['a file beside it', '[x](b.md)', []],
   ['a leading ./', '[x](./b.md)', []],
   ['a missing file', '[x](gone.md)', ['1: Cannot find file `gone.md`']],
@@ -194,6 +194,27 @@ const SAME: readonly (readonly [string, string, readonly string[]])[] = [
     [],
   ],
   ['a symbolic link', '[x](link.md)', []],
+  ['an anchor of a directory named like a file', '[x](../dir.md#x)', []],
+  [
+    'a missing file after an anchor of such a directory',
+    '[x](../dir.md#x) [y](gone.md)',
+    ['1: Cannot find file `gone.md`'],
+  ],
+  ...(
+    [
+      ['the name of a tag other than <a>', '<input name="zz">'],
+      ['an id in the text of an attribute', '<a title="the id=zz">y</a>'],
+      ['an id in quotes in an attribute', `<a title='the id="zz"'>y</a>`],
+      ['an attribute that ends in id', '<a data-id="zz">y</a>'],
+      ['an id in a script', `<script>\nconst x = '<a id="zz">';\n</script>`],
+      ['an id in a style', '<style>\n/* <a id="zz"> */\n</style>'],
+      ['an id in a closing tag', '<b>y</b id="zz">'],
+    ] as const
+  ).map(([title, html]): Same => [
+    title,
+    `[x](#zz)\n\n${html}`,
+    ['1: Cannot find heading for `#zz`'],
+  ]),
   ['a broken symbolic link', '[x](broken)', ['1: Cannot find file `broken`']],
   [
     'an HTML id inside a comment',
@@ -208,12 +229,7 @@ const SAME: readonly (readonly [string, string, readonly string[]])[] = [
 ];
 
 /** `[title, Markdown, answers before, answers now]`. */
-const CHANGED: readonly (readonly [
-  string,
-  string,
-  readonly string[],
-  readonly string[],
-])[] = [
+const CHANGED: readonly Changed[] = [
   [
     'a query and a missing anchor',
     '[x](b.md?plain=1#gone)',
@@ -303,6 +319,30 @@ const CHANGED: readonly (readonly [
     ['3: Cannot find heading for `#spot`'],
     [],
   ],
+  ...(
+    [
+      ['in single quotes', "<a id='zz'></a>"],
+      ['without quotes', '<a id=zz></a>'],
+      ['in capitals', '<A ID="ZZ"></A>'],
+      ['after a > in another attribute', '<a title="a > b" id="zz"></a>'],
+      ['on a line of its own', '<a\n  id = "zz"></a>'],
+      ['of a tag that closes itself', '<br id="zz"/>'],
+      ['of a script', '<script id="zz">\nlet x;\n</script>'],
+      ['after a script', '<script>\nlet x;\n</script><b id="zz"></b>'],
+      ['as the name of an <a>', '<a name="zz"></a>'],
+    ] as const
+  ).map(([title, html]): Changed => [
+    `an HTML id ${title}`,
+    `[x](#zz)\n\n${html}`,
+    ['1: Cannot find heading for `#zz`'],
+    [],
+  ]),
+  [
+    'a symbolic link in another case',
+    '[x](Link.md)',
+    [],
+    ['1: Cannot find file `Link.md`'],
+  ],
   [
     'an encoded anchor of its own',
     '## Über\n\n[x](#%C3%BCber)',
@@ -329,6 +369,7 @@ async function answers(markdown: string): Promise<string[]> {
     'src/x.ts': '// one\nconst x = "[a](zzz.md)";\n',
     'src/x.yaml': '# a comment\n',
     'pic.png': 'png',
+    'dir.md/file.txt': '',
     '../outside.md': '# Out\n',
   };
   for (const [path, text] of Object.entries(files))
@@ -369,3 +410,40 @@ test('checks hidden files, and not node_modules or other file types', async () =
   const dead = findings.filter(({ message }) => message.includes('gone.md'));
   expect(dead.map(({ file }) => file)).toEqual(['docs/.a.md', 'docs/.b/c.md']);
 });
+
+test('a link to a file that cannot be read is one finding, and the others stay', async () => {
+  const root = await testTempDir('docs-unreadable-');
+  await Bun.write(join(root, 'locked.md'), '# Locked\n');
+  await chmod(join(root, 'locked.md'), 0);
+  await Bun.write(
+    join(root, 'docs/index.md'),
+    '[x](../locked.md#locked)\n[y](gone.md)\n',
+  );
+  const { findings } = await checkDocs(root);
+  expect(findings.map(({ line }) => line)).toEqual([1, 2]);
+  expect(findings[0]?.message).toContain(
+    'Cannot check the link `../locked.md#locked`: EACCES',
+  );
+  expect(findings[1]?.message).toContain('Cannot find file `gone.md`');
+});
+
+test('a symbolic link counts by its own name, not by the one it leads to', async () => {
+  const root = await testTempDir('docs-symlink-');
+  await Bun.write(join(root, 'CHANGELOG.md'), '# Changes\n');
+  // Where the disk ignores case the name is taken, and the link is a wrong one.
+  const made = await symlink('CHANGELOG.md', join(root, 'changelog.md')).then(
+    () => true,
+    () => false,
+  );
+  await Bun.write(
+    join(root, 'docs/index.md'),
+    '[x](../changelog.md#changes)\n',
+  );
+  const { findings } = await checkDocs(root);
+  expect(findings).toHaveLength(made ? 0 : 1);
+});
+
+/** Title, Markdown of docs/a.md, and the answers. */
+type Same = readonly [string, string, readonly string[]];
+/** Title, Markdown of docs/a.md, the answers before, and now. */
+type Changed = readonly [string, string, readonly string[], readonly string[]];
