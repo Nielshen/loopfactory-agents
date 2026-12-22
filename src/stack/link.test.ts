@@ -137,6 +137,37 @@ test.each([{ after: 0 }, { after: 2 }])(
   SLOW,
 );
 
+test.each([
+  {
+    what: 'closed',
+    change: { state: 'CLOSED' as const },
+    says: '#1 is CLOSED, not open',
+  },
+  {
+    what: 'pushed to',
+    change: { headRefName: 'feat/b' },
+    says: '#1 got another head',
+  },
+])(
+  'a PR that is $what during the wait for its checks is not waited for',
+  async ({ change, says }) => {
+    const gh = await pair(false);
+    await gh.update({ number: 1, pr: { mergeStateStatus: 'UNKNOWN' } });
+    const said: string[] = [];
+    const say = (line: string): number => said.push(line);
+    let slept = 0;
+    const sleep = async (): Promise<void> => {
+      slept += 1;
+      if (slept === 1) await gh.update({ number: 1, pr: change });
+    };
+    const io = { log: say, error: say };
+    const code = await stackMerge(['1'], io, gh.repo, gh.env, { sleep });
+    expect(said.join('\n')).toContain(says);
+    expect({ code, slept }).toEqual({ code: 1, slept: 1 });
+  },
+  SLOW,
+);
+
 test(
   'a child behind many newer PRs is found, and a list that may be cut off stops',
   async () => {
