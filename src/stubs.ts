@@ -3,7 +3,7 @@
  * from the shape files under `shapes/` with the product's facts and the
  * harness version that renders them:
  *
- *   loopfactory stubs [--write] [--sha <sha>]
+ *   loopfactory stubs [--write [--sha <sha>] [--forgejo]]
  *
  * A file whose shape template holds an app block (`loopfactory:app-start`
  * to `loopfactory:app-end`) is generated: `CODEOWNERS`, the PR and issue
@@ -12,19 +12,26 @@
  * the installed harness renders, outside the app block. Without `--write`
  * the command prints the same comparison; with it, it writes the generated
  * files again and keeps each file's app block. `--sha` moves the CI stub to
- * another harness commit; without it the stub keeps its own. Every other
+ * another harness commit; without it the stub keeps its own.
+ *
+ * The CI stub is GitHub's (`.github/workflows/check.yml`) unless the product
+ * has Forgejo's (`.forgejo/workflows/check.yml`), which `--forgejo` writes for
+ * the first time; a product that has both keeps both in sync. Forgejo's runs
+ * the installed harness itself and names no commit. Every other
  * shape file is written once by `new-app` and then belongs to the product.
  * A template named `*.tmpl` is written without that suffix, so no tool of the
  * harness loads a shape's TypeScript or config file as its own.
  *
- * Exit codes: 0 in sync or written; 1 drift, or not a product repo; 2 usage
- * error.
+ * Exit codes: 0 in sync or written; 1 drift, a Forgejo workflow written by
+ * hand that `--write` keeps, or not a product repo; 2 usage error.
  */
 import { readFile, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type { Io } from './check.ts';
 import { readPins, readWorkflowPin } from './check/pins.ts';
 import { isRecord } from './check/shared.ts';
+import { CI_STUBS, appBlockProblem, lostBy } from './ci-stub.ts';
+import type { Server } from './ci-stub.ts';
 import {
   HARNESS_PACKAGE,
   HARNESS_SCOPE,
@@ -37,11 +44,12 @@ import { parseProduct, shapeDefinition, shapedProjects } from './shape.ts';
 import type { Product, ShapedProject } from './shape.ts';
 import type { ToolchainId } from './toolchains/toolchain.ts';
 
-const USAGE = 'usage: loopfactory stubs [--write] [--sha <sha>]';
+const USAGE = 'usage: loopfactory stubs [--write [--sha <sha>] [--forgejo]]';
 const APP_START = 'loopfactory:app-start';
 const APP_END = 'loopfactory:app-end';
 const PLACEHOLDER = /\{\{([A-Za-z]+)\}\}/g;
 const FULL_SHA = /^[0-9a-f]{40}$/;
+const CI_FILES: ReadonlySet<string> = new Set(Object.values(CI_STUBS));
 
 export async function stubs(
   args: readonly string[],
@@ -53,22 +61,37 @@ export async function stubs(
     io.error(USAGE);
     return 2;
   }
-  const input = await productStubInput(root, options.sha);
+  const input = await productStubInput(root, options.sha, options.forgejo);
   if (typeof input === 'string') {
     io.error(`stubs: ${input}`);
     return 1;
   }
   const generated = await generatedFiles(input);
   if (options.write) {
+    let kept = false;
     for (const [path, content] of generated) {
       const existing = await readText(join(root, path));
-      await Bun.write(
-        join(root, path),
-        existing === undefined ? content : withAppBlockOf(content, existing),
-      );
+      const written =
+        existing === undefined ? content : withAppBlockOf(content, existing);
+      const lost =
+        path === CI_STUBS.forgejo && existing !== undefined
+          ? lostBy(written, existing, isGenerated(existing))
+          : [];
+      if (lost.length > 0) {
+        kept = true;
+        io.error(
+          `stubs: kept ${path}: writing it would lose what is there by hand (${lost.map((job) => `job ${job}`).join(', ')}). Move the file away, run this again, then put jobs of your own between its app markers`,
+        );
+        continue;
+      }
+      await Bun.write(join(root, path), written);
       io.log(`stubs: wrote ${path}`);
     }
-    return 0;
+    if (options.forgejo === true && generated.has(CI_STUBS.github))
+      io.log(
+        `stubs: Forgejo does not run ${CI_STUBS.github} beside its own; delete it unless the product is on GitHub too`,
+      );
+    return kept ? 1 : 0;
   }
   const drift = await stubDrift(root, generated);
   for (const line of drift) io.log(`stubs: ${line}`);
@@ -77,29 +100,37 @@ export async function stubs(
 
 export function parseStubsArgs(
   args: readonly string[],
-): { readonly write: boolean; readonly sha?: string } | undefined {
+): StubsOptions | undefined {
   let write = false;
+  let forgejo = false;
   let sha: string | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--write') write = true;
+    else if (arg === '--forgejo') forgejo = true;
     else if (arg === '--sha' && FULL_SHA.test(args[index + 1] ?? '')) {
       sha = args[index + 1];
       index += 1;
     } else return undefined;
   }
-  if (sha !== undefined && !write) return undefined;
-  return sha === undefined ? { write } : { write, sha };
+  if ((sha !== undefined || forgejo) && !write) return undefined;
+  return {
+    write,
+    ...(sha === undefined ? {} : { sha }),
+    ...(forgejo ? { forgejo } : {}),
+  };
 }
 
 /**
  * What a product repo renders its stubs from: its product block, projects
  * and package name, the CI stub's harness commit (or `sha`) and the
- * installed harness. A string says why it cannot.
+ * installed harness. `forgejo` adds Forgejo's CI stub to those it has. A
+ * string says why it cannot.
  */
 export async function productStubInput(
   root: string,
   sha?: string,
+  forgejo = false,
 ): Promise<StubInput | string> {
   const pins = await readPins(root);
   if (pins.packagePin === undefined)
@@ -115,7 +146,13 @@ export async function productStubInput(
     projects: config?.projects,
   });
   const commit = sha ?? (await readWorkflowPin(root))?.sha;
-  if (commit === undefined)
+  const [onGithub, onForgejo] = await Promise.all([
+    Bun.file(join(root, CI_STUBS.github)).exists(),
+    Bun.file(join(root, CI_STUBS.forgejo)).exists(),
+  ]);
+  const servers: Server[] = forgejo || onForgejo ? ['forgejo'] : [];
+  if (onGithub || servers.length === 0) servers.push('github');
+  if (commit === undefined && servers.includes('github'))
     return 'the CI stub names no harness commit; pass --sha <sha>';
   const manifest = await readJson(join(root, 'package.json'));
   const app = isRecord(manifest) ? manifest.name : undefined;
@@ -125,7 +162,8 @@ export async function productStubInput(
     app,
     product,
     projects,
-    sha: commit,
+    sha: commit ?? '',
+    servers,
     ...(FULL_SHA.test(packageRef) ? { pinsCommit: true } : {}),
     harness: await harnessFacts(),
   };
@@ -135,11 +173,14 @@ export async function productStubInput(
 export async function generatedFiles(
   input: StubInput,
 ): Promise<Map<string, string>> {
-  const base = await renderDir(join(SHAPES_DIR, 'base'), values(input));
+  const base = await renderBase(input);
   return new Map([...base].filter(([, content]) => isGenerated(content)));
 }
 
-/** One line per generated file that is missing or differs outside its app block. */
+/**
+ * One line per generated file that is missing or differs outside its app
+ * block, or is a CI stub whose app block does more than add jobs.
+ */
 export async function stubDrift(
   root: string,
   generated: ReadonlyMap<string, string>,
@@ -156,6 +197,13 @@ export async function stubDrift(
       drift.push(
         `${path}:${line}: differs from what the pinned harness generates outside the app block; run \`loopfactory stubs --write\``,
       );
+    else if (CI_FILES.has(path)) {
+      const problem = appBlockProblem(content, actual);
+      if (problem !== undefined)
+        drift.push(
+          `${path}: the app block ${problem}; it may only hold jobs of its own`,
+        );
+    }
   }
   return drift;
 }
@@ -173,7 +221,7 @@ export async function renderRepo(
   ) => Promise<Map<string, string>> = renderProject,
 ): Promise<Map<string, string>> {
   const shared = values(input);
-  const files = await renderDir(join(SHAPES_DIR, 'base'), shared);
+  const files = await renderBase(input);
   const first = input.projects[0];
   if (first !== undefined)
     for (const [path, content] of await renderDir(
@@ -190,6 +238,15 @@ export async function renderRepo(
       'package.json',
       withAcceptancePackage(manifest, input.projects, input.harness),
     );
+  return files;
+}
+
+/** The files of `shapes/base`, with the CI stubs of the product's servers only. */
+async function renderBase(input: StubInput): Promise<Map<string, string>> {
+  const files = await renderDir(join(SHAPES_DIR, 'base'), values(input));
+  const { servers = ['github'] } = input;
+  for (const server of ['github', 'forgejo'] as const)
+    if (!servers.includes(server)) files.delete(CI_STUBS[server]);
   return files;
 }
 
@@ -469,12 +526,20 @@ async function readText(path: string): Promise<string | undefined> {
   return (await file.exists()) ? file.text() : undefined;
 }
 
+interface StubsOptions {
+  readonly write: boolean;
+  readonly sha?: string;
+  readonly forgejo?: boolean;
+}
+
 export interface StubInput {
   readonly app: string;
   readonly product: Product;
   readonly projects: readonly ShapedProject[];
-  /** The harness commit the CI stub pins. */
+  /** The harness commit GitHub's CI stub pins; empty without one. */
   readonly sha: string;
+  /** Where the product lives, one CI stub each; GitHub by default. */
+  readonly servers?: readonly Server[];
   /**
    * The product pins a commit, not a tag (before the harness's first tag):
    * the CI stub then carries no tag comment after the SHA.

@@ -1,6 +1,7 @@
 # Guides
 
 - [install.md](install.md): install `@nielshen/loopfactory` from GitHub Packages, locally and in CI, and the owner's settings after the first publish.
+- [forgejo.md](forgejo.md): a product on a Forgejo server: the CI stub, the runner's image and secrets, the agent's token, and what `stack merge` asks for.
 - [sessions.md](sessions.md): where to start a Claude Code session, in one repo, across repos, and while changing the harness.
 - [machine.md](machine.md): keep the machine in view while agents run in parallel: the verdict, the guard, and cleaning up leftovers.
 - [quality-contract.md](quality-contract.md): the gates every language provides, and how a language is added as a shape plus a toolchain module.

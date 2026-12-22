@@ -24,6 +24,12 @@
       "enabled": false
     },
     {
+      "description": "The CI stub of a product on Forgejo is generated: its checkout action moves with the harness pin and `loopfactory stubs --write`, and a bump of its own would turn the rule `stubs` red.",
+      "matchFileNames": [".forgejo/workflows/check.yml"],
+      "matchPackageNames": ["actions/checkout"],
+      "enabled": false
+    },
+    {
       "description": "The Bun runtime, its types and its setup action move together; last, so it wins over the groups above.",
       "matchPackageNames": ["bun", "@types/bun", "oven-sh/setup-bun"],
       "groupName": "bun"
