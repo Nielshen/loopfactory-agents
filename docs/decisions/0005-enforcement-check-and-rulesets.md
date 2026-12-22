@@ -99,3 +99,23 @@ is deterministic and unit-tested like the secret guard's; the eval case
 `dispatch-machine-throttle` covers the matching `parallel-dispatch` change, with the guard
 switched off in eval runs. It costs one Bun start and two short commands, under 100 ms per call
 even on a heavily loaded laptop, and no tokens on `ok` ([ADR 0015](0015-machine-guard.md)).
+
+## Amendment (2026-12-22): the secret guard's hook also holds unpinned runs
+
+Twice in one week an agent ran `bunx tsc` where TypeScript was not installed, and Bun fetched and
+ran `typescript@latest`; the written rule against it did not hold. The `PreToolUse` hook on `Bash`
+now refuses (`deny`) a command that would download a package without an exact version and run it
+(`bunx`, `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `deno run npm:…`, `uvx`, `pipx run`,
+`go run …@latest`, `npm create`) or that sends a download straight into a shell, and names the command that
+works, such as `bunx --no-install tsc` (`hooks/guards/run-guard.ts`). A tool that `bunx` or `npx`
+finds in `node_modules` or on the PATH passes. It is a `deny` and not an `ask`, because a pinned
+form always exists and no person has to decide. It fails open, the other way round from the secret
+guard: a false alarm on every `bunx` costs more than a rare miss, so what it cannot know (a
+directory from an unknown variable, a script that calls a runner, a tool that an install or any
+script earlier in the line may have brought) passes. Where `package.json` has a script of the
+tool's name, the answer names `bun run <name>` and no version: the package of that name on the
+registry may be somebody else's. It runs in the secret
+guard's process, after that guard has let the command pass and for about 200 ms (looked at between
+commands and lookups, not inside a single one), so a question about a secret never waits for it. The
+price: a yes to that question also lets a `bunx` in the same line run. It adds about 1 ms and no start, and no tokens unless it refuses;
+it is unit-tested like the other guards.
