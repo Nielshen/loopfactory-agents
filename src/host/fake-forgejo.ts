@@ -121,7 +121,14 @@ export function fakeForgejo(
     if (repo === undefined) return failed(404, NOT_FOUND);
     if (rest === '') return ofRepo(method, name, repo, body);
     const branches = repo.git.branches();
-    for (const pull of repo.pulls) follow(repo, pull, branches);
+    for (const pull of repo.pulls)
+      if (follow(repo, pull, branches) && repo.hasWorkflow) {
+        for (const run of repo.runs)
+          if (run.pull === pull.number && run.status === 'waiting')
+            run.status = 'cancelled';
+        const by = repo.git.pushes().findLast(({ sha }) => sha === pull.sha);
+        startRun(repo, pull, by?.login === OTHER.login ? OTHER : ME);
+      }
     return inRepo({ method, name, repo, branches, rest, query, body, user });
   }
 
@@ -148,7 +155,7 @@ export function fakeForgejo(
   }
 
   function inRepo(call: Call): Response {
-    const { name, repo, branches, rest, body, user } = call;
+    const { method, name, repo, branches, rest, body, user } = call;
     const [kind = '', key = '', action = ''] = rest
       .split('/')
       .map(decodeURIComponent);
@@ -164,7 +171,7 @@ export function fakeForgejo(
     if (kind === 'branch_protections') {
       const required = body.status_check_contexts;
       repo.required.set(
-        String(body.rule_name),
+        method === 'PATCH' ? key : String(body.rule_name),
         Array.isArray(required) ? required.map(String) : [],
       );
       return Response.json(body, { status: 201 });
@@ -194,18 +201,6 @@ export function fakeForgejo(
     }
     if (kind === 'activities')
       return page(repo.git.pushes().toReversed(), call.query, pushShown);
-    if (kind === 'issues') {
-      const { events = [] } = repo.pulls[Number(key) - 1] ?? {};
-      if (call.method === 'POST') {
-        events.push({ id: (ids += 1), type: 'comment', user });
-        return Response.json({}, { status: 201 });
-      }
-      // Its total is the page's own, and past the end it says nothing.
-      const { entries } = cut(events, call.query);
-      return Response.json(entries.length === 0 ? NOTHING : entries, {
-        headers: { 'x-total-count': String(entries.length) },
-      });
-    }
     if (kind === 'commits') {
       const pull = repo.pulls.find((entry) => entry.squash === key);
       return pull === undefined
@@ -275,13 +270,15 @@ export function fakeForgejo(
     }
     const pull = repo.pulls[Number(key) - 1];
     if (pull === undefined) return failed(404, NOT_FOUND);
-    if (action === 'merge' && (method === 'DELETE' || isLater(call, pull))) {
-      const isOn = method !== 'DELETE';
-      const type = isOn
-        ? 'pull_scheduled_merge'
-        : 'pull_cancel_scheduled_merge';
-      pull.events.push({ id: (ids += 1), type, user: call.user });
-      return empty(isOn ? 201 : 204);
+    if (action === 'merge' && method === 'DELETE') {
+      if (!pull.isScheduled) return failed(404, NOT_FOUND);
+      pull.isScheduled = false;
+      return empty(204);
+    }
+    if (action === 'merge' && body.merge_when_checks_succeed === true) {
+      // Even with green checks: Forgejo looks at them when the next one comes.
+      pull.isScheduled = true;
+      return empty(201);
     }
     if (action === 'merge') return merge(call, pull);
     if (method === 'PATCH') {
@@ -312,7 +309,8 @@ export function fakeForgejo(
   /** A run of the one workflow for `pull`, with its job, that waits for a runner. */
   function startRun(repo: Repo, pull: Pull, by: Account): void {
     const { number, sha, base } = pull;
-    const run: Run = { number: repo.runs.length + 1, sha, status: 'waiting' };
+    const about = { number: repo.runs.length + 1, pull: number, sha };
+    const run: Run = { ...about, status: 'waiting' };
     const payload = { number, pull_request: { base: { ref: base } } };
     repo.runs.unshift(run);
     run.shown = {
@@ -393,14 +391,6 @@ export function fakeForgejo(
   };
 }
 
-/** Whether the merge is to wait for its checks: with all of them green Forgejo merges at once. */
-function isLater({ repo, body }: Call, pull: Pull): boolean {
-  return (
-    body.merge_when_checks_succeed === true &&
-    latest(repo, pull.sha).some(({ status }) => status !== 'success')
-  );
-}
-
 function statusShown({ address, created, ...status }: Status): unknown {
   return { ...status, target_url: address, created_at: created };
 }
@@ -476,7 +466,7 @@ function newPull(
     body: '',
     sha: '0'.repeat(40),
     author: ME,
-    events: [],
+    isScheduled: false,
     ...pull,
     number: repo.pulls.length + 1,
   };
@@ -484,17 +474,19 @@ function newPull(
   return made;
 }
 
-/** An open PR's head is its branch's commit, and `refs/pull/<n>/head` names it. */
+/** An open PR's head is its branch's commit, and `refs/pull/<n>/head` names it; whether it moved. */
 function follow(
   repo: Repo,
   pull: Pull,
   branches: ReadonlyMap<string, string>,
-): void {
+): boolean {
   const sha = branches.get(pull.head);
-  if (pull.state === 'closed' || sha === undefined || sha === pull.sha) return;
-  if (pull.fork === true) return;
+  if (pull.state === 'closed' || sha === undefined || sha === pull.sha)
+    return false;
+  if (pull.fork === true) return false;
   pull.sha = sha;
   repo.git.showPull(pull.number, sha);
+  return true;
 }
 
 function settings(name: string, repo: Repo): unknown {
@@ -622,8 +614,8 @@ interface Pull {
   /** The last commit of its branch. */
   sha: string;
   author: Account;
-  /** Of its timeline, the merges scheduled and cancelled. */
-  readonly events: unknown[];
+  /** Its merge waits for its checks. */
+  isScheduled: boolean;
   readonly fork?: boolean;
   /** The commit of a merged PR. */
   squash?: string;
@@ -631,6 +623,7 @@ interface Pull {
 
 interface Run {
   readonly number: number;
+  readonly pull: number;
   readonly sha: string;
   status: string;
   /** What else the API says of it. */

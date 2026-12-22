@@ -112,8 +112,7 @@ client of the right server; `src/host/forgejo.ts` is Forgejo's, over REST with `
 `stack open`, `ready`, `merge`, `delete-branch` and `sweep` ask `resolveHost` for the server and use
 the whole `CodeHost`.
 
-- **Scopes of the token:** `write:repository`, `read:organization` and, for the timeline,
-  `read:issue`.
+- **Scopes of the token:** `write:repository` and `read:organization`.
 - **Git signs in on its own.** `FORGEJO_TOKEN` goes to no child process, so a push needs an SSH
   address of `origin` or a credential helper; a push that fails over the login says so.
 - **Trust** (`src/stack/trust.ts`), the strict form: `stack merge` lands work only in a private
@@ -131,10 +130,13 @@ the whole `CodeHost`.
   only the pusher of the head counts: when a member updates a branch on top of a stranger's commit,
   that commit lands with it, as if the member had reviewed it.
 - **Scheduled merges:** "merge when checks succeed" survives a push, and Forgejo would then merge
-  without any of this. When the timeline shows one, the run stops and says how to cancel it. If
-  Forgejo knows of none to cancel, its own merge failed: schedule it once more and cancel that.
-  Forgejo leaves comments on code, and mentions the token may not see, out of a page after cutting it,
-  so whole pages can be empty: reading ends at three in a row, and one behind more is not seen.
+  without any of this. So before a restack sets the base, right before it pushes, and right before
+  the merge itself the run cancels one on that pull request
+  (`DELETE /repos/{o}/{r}/pulls/{n}/merge`) and says so. It stops when the token may not. One that is
+  scheduled after that, or that Forgejo is carrying out just then, is not seen.
+- **Limit: tokens in the repository.** A member's token kept as a secret of the repository lets the
+  workflow of anyone who may write act as that member: push, post a status, start a run. Keep none
+  there; a bot of its own, outside the organisation, is no member.
 - **Checks** (`src/host/forgejo-checks.ts`): every status of the head must be a success, and every
   name that the protection of the target branch requires must be among them. A pending or missing
   one, or no status at all, stops or waits; any other word is red; an answer or a pattern that cannot
@@ -148,14 +150,18 @@ the whole `CodeHost`.
   Actions' jobs that ended well. A job skipped together with the one it needs has no such entry: it
   holds nothing up, but does not count as a required check either.
 - **Which run counts:** a run hangs on the commit, and anyone who may write can bring the same commit
-  to a branch and a base of their own. So only these runs on the head count: of `pull_request` for
-  this pull request; of `pull_request_target` for it, with the base it has now, since its workflow is
-  the base's; and of `push` to its branch. The last is on purpose: a required name that only a push
-  run gives is met by the push that made the head, not by one of the same commit to another branch.
+  to a branch and a base of their own. So only these runs on the head count: of `pull_request` and
+  `pull_request_target` for this pull request with the base it has now, since anyone who may write can
+  set another one for a while; and of `push` to its branch. The last is on purpose: a required name
+  that only a push run gives is met by the push that made the head, not by one of the same commit to
+  another branch.
   A run that somebody started whose work may not land does not count, nor does any other event. Of
   one workflow file and event the newest run counts, of several files the worst, by the state of the
-  run itself, so a rerun is waited for. A `pull_request` run counts whatever base it had, since a
-  stack is retargeted after its push.
+  run itself, so a rerun is waited for. A restack therefore sets the base before it pushes. A pull
+  request that got a new base otherwise needs a push, or to be closed and opened again.
+- **One concurrency group for `push` and `pull_request`** lets one run cancel the other, and the
+  cancelled one stays the newest of its event: the pull request is red until that run is started
+  again. Put `${{ github.event_name }}` into the name of the group.
 - **GitHub** has checks on the commit too, so a green run for another pull request can meet a required
   name there; but the harness reads all check runs that GitHub lists for the head, and a red one among
   them stops. A commit status there is the newest of its name, whoever posted it. Read from the code,
@@ -172,8 +178,8 @@ the whole `CodeHost`.
   server: two stacked pull requests, a stale head, a missing, a pending and a red required status, the
   merge with the branch deleted and the child retargeted; and with a second user who may write but is
   no member: a forged commit, a posted success, a scheduled merge, a pull request from a fork, one of
-  the same commit onto their own base. A job of Forgejo Actions is ended there as a runner would end
-  it. The fake answers from real bare repositories. The deploy key, the deleted account, the rerun of
+  the same commit onto their own base, a base of their own set for the time of a member's push. A job
+  of Forgejo Actions is ended there as a runner would end it. The fake answers from real bare repositories. The deploy key, the deleted account, the rerun of
   a job, two workflows of the same names and the hidden activity were tried by hand on 15.0.13.
 
 ## Next step

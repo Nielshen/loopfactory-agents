@@ -15,16 +15,13 @@ import type { User } from './code-host.ts';
 const PAGE = 50;
 /** The most requests one list may take. */
 const MAX_PAGES = 40;
-/** So many empty pages in a row end a list with gaps. */
-const EMPTY_PAGES = 3;
 
 /**
  * The entries of a list, page by page, until all that the server counts are
  * read or a page holds what `until` looks for. When the count changes on the
  * way, entries have moved between pages: the list is read from the start
  * again. A list takes at most `MAX_PAGES` requests; a longer one is an error,
- * never a shorter list. A list with `gaps` counts its pages only and may leave
- * whole ones empty: it ends where several in a row are.
+ * never a shorter list.
  */
 export async function everyPage(
   server: Server,
@@ -35,23 +32,20 @@ export async function everyPage(
   let found: Entry[] = [];
   let read = 0;
   let total: number | undefined;
-  let empty = 0;
   for (let tries = 0, page = 1; tries < MAX_PAGES; tries += 1, page += 1) {
     const url = `${path}?${query}limit=${PAGE}&page=${page}`;
-    const { body, total: counted } = ok(await request(server, 'GET', url));
-    const list = entriesOf === undefined ? body : entriesOf(body);
+    const answer = ok(await request(server, 'GET', url));
+    const list = entriesOf === undefined ? answer.body : entriesOf(answer.body);
     if (!Array.isArray(list))
       throw new HostError(`GET ${path}`, 'returned an invalid list');
-    const now = options.gaps === true ? Infinity : counted;
-    if (total !== undefined && total !== now) {
+    if (total !== undefined && total !== answer.total) {
       found = [];
       read = 0;
       page = 0;
       total = undefined;
       continue;
     }
-    total = now;
-    empty = list.length === 0 ? empty + 1 : 0;
+    total = answer.total;
     read += list.length;
     // Forgejo leaves a hole for an entry it could not load itself.
     const entries = list.filter(isRecord);
@@ -59,8 +53,7 @@ export async function everyPage(
       throw new HostError(`GET ${path}`, 'returned an entry without content');
     found.push(...entries);
     if (until !== undefined && entries.some(until)) return found;
-    if (empty === (options.gaps === true ? EMPTY_PAGES : 1) || read >= total)
-      return found;
+    if (list.length === 0 || read >= total) return found;
   }
   throw new HostError(
     `GET ${path}`,
@@ -180,8 +173,6 @@ interface ListOptions {
   readonly entries?: (body: unknown) => unknown;
   /** An entry that is missing is an error. */
   readonly noHoles?: boolean;
-  /** Entries are left out of a page after it was cut, and its total is its own. */
-  readonly gaps?: boolean;
   /** Reading stops after the page with an entry like this. */
   readonly until?: (entry: Entry) => boolean;
 }

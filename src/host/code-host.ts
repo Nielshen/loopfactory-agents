@@ -36,8 +36,11 @@ export interface ForgejoHost extends CodeHost {
     branch: string,
     head: string,
   ) => Promise<readonly User[]>;
-  /** Who scheduled the merge of a PR for when its checks pass, if anyone did. */
-  readonly scheduledBy: (number: number) => Promise<User | undefined>;
+  /**
+   * Cancels the merge of a PR that somebody scheduled for when its checks
+   * pass; false when there is none. Throws when the token may not.
+   */
+  readonly cancelScheduledMerge: (number: number) => Promise<boolean>;
 }
 
 /** What decides on Forgejo whose work may land in a repo. */

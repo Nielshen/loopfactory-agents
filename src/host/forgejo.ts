@@ -13,7 +13,7 @@ import type {
   PullRequest,
   User,
 } from './code-host.ts';
-import { pushersOf, scheduledBy } from './forgejo-activity.ts';
+import { pushersOf } from './forgejo-activity.ts';
 import { NoAnswer, everyPage, ok, request, userOf } from './forgejo-api.ts';
 import type { Server } from './forgejo-api.ts';
 import { checksOf } from './forgejo-checks.ts';
@@ -134,7 +134,13 @@ export function forgejoHost(server: Server): ForgejoHost {
       return userOf(path, isRecord(body) ? body.user : undefined);
     },
     pushersOf: async (branch, head) => pushersOf(server, branch, head),
-    scheduledBy: async (number) => scheduledBy(server, number),
+    cancelScheduledMerge: async (number) => {
+      const path = `${pulls}/${number}/merge`;
+      const answer = await request(server, 'DELETE', path);
+      if (answer.status === 404) return false;
+      ok(answer);
+      return true;
+    },
   };
 }
 

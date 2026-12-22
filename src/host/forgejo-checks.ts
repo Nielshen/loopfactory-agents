@@ -18,6 +18,10 @@ import type { Server } from './forgejo-api.ts';
 const PASSED: ReadonlySet<string> = new Set(['success', 'skipped']);
 /** The address of a job, which its statuses carry. */
 const RUN = /\/actions\/runs\/(\d+)\/jobs\/\d+$/;
+const PULL_EVENTS: ReadonlySet<string> = new Set([
+  'pull_request',
+  'pull_request_target',
+]);
 /** A run in one of these has not ended. */
 const RUNNING: ReadonlySet<string> = new Set(['waiting', 'running', 'blocked']);
 
@@ -88,10 +92,10 @@ export async function checksOf(
 /**
  * The runs that speak for `pr`. A run hangs on a commit, and anyone who may
  * write can bring the same commit to a branch and a base of their own. So only
- * a run of this pull request counts, or of a push to its branch; one of
- * `pull_request_target`, whose workflow is the base's, only for the base it has
- * now; and none that somebody started whose work may not land. Of the runs of
- * one workflow file for one event the newest counts.
+ * a run of this pull request with the base it has now counts, or of a push to
+ * its branch, and none that somebody started whose work may not land: they can
+ * set another base for a while, too. Of the runs of one workflow file for one
+ * event the newest counts.
  */
 function runsFor(
   pr: PullRequest,
@@ -100,10 +104,8 @@ function runsFor(
 ): Run[] {
   const isFor = ({ event, ref, pull, base }: Run): boolean => {
     if (event === 'push') return ref === `refs/heads/${pr.headRefName}`;
-    if (pull !== pr.number) return false;
     return (
-      event === 'pull_request' ||
-      (event === 'pull_request_target' && base === pr.baseRefName)
+      PULL_EVENTS.has(event) && pull === pr.number && base === pr.baseRefName
     );
   };
   const newest = new Map<string, Run>();
@@ -148,7 +150,7 @@ function objection(status: Status, known: Known): string | undefined {
       ? undefined
       : 'no job of Forgejo Actions shows it';
   if (known.runs.some((run) => run.number === number))
-    return `run ${number ?? ''} of Forgejo Actions is not the newest one for this pull request by someone whose work may land`;
+    return `run ${number ?? ''} of Forgejo Actions is not the newest one for this pull request and its current base by someone whose work may land; closing and reopening it, or a push, starts one`;
   return isGreen ? 'no run of Forgejo Actions shows it' : undefined;
 }
 

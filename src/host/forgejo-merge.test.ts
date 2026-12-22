@@ -357,13 +357,14 @@ describe('the checks of a head on Forgejo', () => {
         push('success', { trigger_event: 'workflow_dispatch' }),
         push('success', { event_payload: '' }),
         pulled(4, 'success', { event_payload: '{"number":2}' }),
+        pulled(4, 'success', {}, 'own'),
         pulled(4, 'success', { trigger_event: 'pull_request_target' }, 'own'),
       ])
         expect(await ofRuns([run], jobs, job(1, 'success'))).toContain(
           'does not count: run 4 of Forgejo Actions is not the newest one for this pull request',
         );
       for (const run of [
-        pulled(4, 'success', {}, 'feat/below'),
+        pulled(4, 'success'),
         pulled(4, 'success', { trigger_event: 'pull_request_target' }),
       ])
         expect(await ofRuns([run], jobs, job(1, 'success'))).toBe(GREEN);
@@ -433,26 +434,6 @@ describe('the checks of a head on Forgejo', () => {
     );
   });
 
-  test('a scheduled merge is found behind pages the server left empty', async () => {
-    const entry = { id: 7, type: 'pull_scheduled_merge', user: MALLORY };
-    const said = [[{ id: 1, type: 'comment' }], NOTHING, NOTHING, [entry]];
-    let asked = 0;
-    const timeline = (): Response => {
-      const page = said[asked] ?? NOTHING;
-      asked += 1;
-      const total = Array.isArray(page) ? page.length : 0;
-      return Response.json(page, {
-        headers: { 'x-total-count': String(total) },
-      });
-    };
-    const by = await withServer(
-      { '/issues/1/timeline': timeline },
-      async (host) => host.scheduledBy(1),
-    );
-    expect(by).toEqual(MALLORY);
-    expect(asked).toBe(7);
-  });
-
   test('a PR without a branch (AGit) counts as one from a fork', async () => {
     const pushed = { ...PULL, flow: 1 };
     const isFork = await withServer({ '/pulls/1': pushed }, async (host) =>
@@ -488,6 +469,25 @@ describe('a merge on Forgejo', () => {
     expect(await merge(refused, PULL)).toBe(message);
     const other = { ...merged, head: { ...PULL.head, sha: 'cd'.repeat(20) } };
     expect(await merge(refused, other)).toBe(message);
+  });
+
+  test('that is scheduled is cancelled, unless the token may not', async () => {
+    const cancel = async (status: number): Promise<unknown> =>
+      withServer(
+        {
+          'DELETE /pulls/1/merge': () =>
+            status === 204
+              ? new Response(undefined, { status })
+              : Response.json({ message: 'no' }, { status }),
+        },
+        async (host) =>
+          host.cancelScheduledMerge(1).catch((error: unknown) => String(error)),
+      );
+    expect(await cancel(204)).toBe(true);
+    expect(await cancel(404)).toBe(false);
+    expect(await cancel(403)).toContain(
+      'DELETE repos/octo/app/pulls/1/merge: 403 no',
+    );
   });
 
   test('without an answer in time is left open', async () => {

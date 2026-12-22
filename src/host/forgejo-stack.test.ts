@@ -21,6 +21,8 @@ import { forgejoServers } from './test-forgejo.ts';
 
 const SLOW = 120_000;
 const DAY_MS = 86_400_000;
+/** A merge for when the checks pass. */
+const LATER = { Do: 'squash', merge_when_checks_succeed: true };
 const CHECK = 'check / check (pull_request)';
 const BODY =
   '## Summary\n\nx\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: ready.\nFriction: none\n<!-- handoff:end -->\n';
@@ -99,6 +101,21 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       context,
       state,
     });
+  const requires = async (...names: readonly string[]): Promise<unknown> =>
+    api('PATCH', `repos/${repo}/branch_protections/main`, {
+      status_check_contexts: names,
+    });
+  /** Ends the job on the commit that is checked out in `dir`, once it waits. */
+  const runJobOn = async (dir: string): Promise<void> => {
+    const sha = await git(['rev-parse', 'HEAD'], dir);
+    const runs = `repos/${repo}/actions/runs?limit=9&page=1&head_sha=${sha}`;
+    await until(async () => {
+      const { workflow_runs: list } = await api('GET', runs);
+      if (!Array.isArray(list) || list.length === 0)
+        throw new Error('no run yet');
+    });
+    await until(async () => server.runJob(repo, 'success'));
+  };
   const isMerged = async (number: number): Promise<unknown> =>
     (await api('GET', `${pulls}/${number}`)).merged;
   const refusal = async (call: Promise<unknown>): Promise<string> => {
@@ -458,20 +475,19 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
   );
 
   test(
-    'a merge that someone scheduled stops the run until it is cancelled',
+    'a merge that someone scheduled is cancelled right before ours',
     async () => {
-      await post(6, 'pending');
-      // Comments must not hide it: Forgejo counts the timeline page by page.
-      for (let count = 0; count < 51; count += 1)
-        await api('POST', `repos/${repo}/issues/6/comments`, { body: 'x' });
-      const later = { Do: 'squash', merge_when_checks_succeed: true };
-      await until(async () => apiOfOther('POST', `${pulls}/6/merge`, later));
-      expect(await merge(6)).toStartWith(
-        `1 stack merge: ${stranger} told Forgejo to merge #6 once its checks pass`,
-      );
-      await api('DELETE', `${pulls}/6/merge`);
+      // Forgejo merges a PR it calls ready as soon as another status comes.
+      await requires('check / *', 'never');
       await post(6, 'success');
-      expect(await merge(6)).toStartWith('0 ');
+      await until(async () => apiOfOther('POST', `${pulls}/6/merge`, LATER));
+      if (fake === undefined) await Bun.sleep(1000);
+      await requires('check / *');
+      const merged = await merge(6);
+      expect(merged).toStartWith('0 ');
+      expect(merged).toContain(
+        'cancelled the merge of #6 that was scheduled on Forgejo',
+      );
     },
     SLOW,
   );
@@ -523,10 +539,44 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       await apiOfOther('PATCH', `${pulls}/7`, { state: 'open' });
       await until(async () => server.runJob(repo, 'success'));
       expect(await merge(7)).toStartWith(red);
+      // Nor one against a base they set for a while.
+      const before = await headOf(7);
+      await apiOfOther('PATCH', `${pulls}/7`, { base: 'own' });
+      await git(['commit', '-q', '--allow-empty', '-m', 'fix: f'], dir);
+      await git(['push', '-q', 'origin', 'feat/f'], dir);
+      while ((await headOf(7)) === before) await Bun.sleep(100);
+      await runJobOn(dir);
+      await apiOfOther('PATCH', `${pulls}/7`, { base: 'main' });
+      expect(await merge(7)).toContain(
+        'is not the newest one for this pull request and its current base',
+      );
       await api('PATCH', `${pulls}/7`, { state: 'closed' });
       await api('PATCH', `${pulls}/7`, { state: 'open' });
       await until(async () => server.runJob(repo, 'success'));
       expect(await merge(7)).toStartWith('0 ');
+    },
+    SLOW,
+  );
+
+  test(
+    'the checks of a restacked PR run for its new base, also when the merge leaves the branch below',
+    async () => {
+      const keep = { default_delete_branch_after_merge: false };
+      await api('PATCH', `repos/${repo}`, keep);
+      await git(['fetch', '-q', 'origin']);
+      await open('g', 'main');
+      await open('h', 'feat/g');
+      for (const number of ['9', '10']) await verb(['ready', number]);
+      await until(async () => server.runJob(repo, 'success'));
+      await until(async () => apiOfOther('POST', `${pulls}/10/merge`, LATER));
+      const first = await merge(9);
+      expect(first).toContain('stack merge: restacked #10 (feat/h)');
+      expect(first).toContain('cancelled the merge of #10');
+      await runJobOn(worktree('h'));
+      expect(await merge(10)).toStartWith('0 ');
+      expect(await git(['ls-remote', 'origin', 'refs/heads/feat/g'])).not.toBe(
+        '',
+      );
     },
     SLOW,
   );

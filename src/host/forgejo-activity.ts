@@ -1,17 +1,13 @@
 /**
  * What Forgejo records of a repo besides its pull requests: who pushed a
- * commit, whether a merge is scheduled, which jobs its Actions ran. None of it
- * can be written over the API, so it tells what a name on a commit, or a
- * status anyone may post, does not.
+ * commit, which jobs its Actions ran. None of it can be written over the API,
+ * so it tells what a name on a commit, or a status anyone may post, does not.
  */
 import { isRecord } from '../check/shared.ts';
 import { HostError } from './code-host.ts';
 import type { User } from './code-host.ts';
 import { everyPage, userOf } from './forgejo-api.ts';
 import type { Server } from './forgejo-api.ts';
-
-const SCHEDULED = 'pull_scheduled_merge';
-const CANCELLED = 'pull_cancel_scheduled_merge';
 
 /**
  * Those who made `head` the head of `branch`, by the newest pushes that did;
@@ -41,25 +37,6 @@ export async function pushersOf(
 function headIn(content: unknown): unknown {
   const head = recordIn(content).HeadCommit;
   return isRecord(head) ? head.Sha1 : undefined;
-}
-
-/** Who told Forgejo to merge PR `number` by itself once its checks pass; undefined when nobody did. */
-export async function scheduledBy(
-  server: Server,
-  number: number,
-): Promise<User | undefined> {
-  const path = `repos/${server.repo}/issues/${number}/timeline`;
-  const entries = await everyPage(server, path, {
-    // Forgejo cuts the page first and then leaves out the comments on lines
-    // of code and what the token may not see; an empty page is `null`.
-    entries: (body) => (body === undefined ? body : (body ?? [])),
-    gaps: true,
-    noHoles: true,
-  });
-  const last = entries
-    .filter(({ type }) => type === SCHEDULED || type === CANCELLED)
-    .toSorted((a, b) => Number(b.id) - Number(a.id))[0];
-  return last?.type === SCHEDULED ? userOf(path, last.user) : undefined;
 }
 
 /** The runs of Forgejo Actions on `sha`, for whichever branch or pull request. */

@@ -26,8 +26,9 @@
  *   4. the branch may now differ from the squash only in the PR's own files
  *      (its diff against the PR below): `-s ours` would silently drop
  *      anything else, so the run stops before a push;
- *   5. `origin/main` is merged in, the branch pushed with a plain `git push`
- *      (never forced), and the PR retargeted to `main` if GitHub has not.
+ *   5. `origin/main` is merged in, the PR retargeted to `main` if the host has
+ *      not, and only then the branch pushed with a plain `git push` (never
+ *      forced), so that the checks of the push run for the base it merges into.
  *
  * At the end `handoff --stack` runs for the next bottom PR. `--dry-run`
  * prints the plan and changes nothing. The first problem stops the run and
@@ -350,6 +351,7 @@ class MergeRun {
       throw new StackStop(
         `#${number} got another head, ${now.headRefOid.slice(0, 12)}, during its check; run again`,
       );
+    await this.cancelScheduled(number);
     const answer = await orStop(
       this.host.mergePullRequest(number, head, this.mergeTimeoutMs),
       ({ command, detail }) =>
@@ -452,9 +454,10 @@ class MergeRun {
       (
         await git(['config', `branch.${branch}.remote`], dir, env)
       ).stdout.trim() || 'origin';
-    await this.gitOk(dir, ['push', remote, branch]);
     if ((await this.mustView(view.number)).baseRefName !== MAIN) {
-      const wrongBase = `#${view.number} is pushed, but its base is not ${MAIN}`;
+      const wrongBase = `the base of #${view.number} cannot be set to ${MAIN}; nothing is pushed, the merges are local in ${dir}`;
+      // On main a scheduled merge would land there: it goes first.
+      await this.cancelScheduled(view.number);
       await orStop(
         this.host.editPullRequest(view.number, { base: MAIN }),
         () => wrongBase,
@@ -462,6 +465,8 @@ class MergeRun {
       if ((await this.mustView(view.number)).baseRefName !== MAIN)
         throw new StackStop(wrongBase);
     }
+    await this.cancelScheduled(view.number);
+    await this.gitOk(dir, ['push', remote, branch]);
     this.restacked.push(view.number);
     this.io.log(
       `stack merge: restacked #${view.number} (${branch}) in ${dir} onto the squash of #${below.number}`,
@@ -612,6 +617,23 @@ class MergeRun {
     if (final && !MERGE_READY.has(view.mergeStateStatus))
       throw new StackStop(
         `#${view.number} is ${view.mergeStateStatus || 'in an unknown state'}, not clean: a check is red or pending, or the branch is behind; run again once it is clean`,
+      );
+  }
+
+  /**
+   * Ends a merge of `number` that somebody scheduled on Forgejo: it survives
+   * a push, and Forgejo would merge without any of the checks here.
+   */
+  private async cancelScheduled(number: number): Promise<void> {
+    if (this.host.name !== 'Forgejo') return;
+    const cancelled = await orStop(
+      this.host.cancelScheduledMerge(number),
+      (error) =>
+        `cannot tell that no merge of #${number} is scheduled, or cancel it; Forgejo would merge it by itself:\n${error.message}`,
+    );
+    if (cancelled)
+      this.io.log(
+        `stack merge: cancelled the merge of #${number} that was scheduled on Forgejo for when its checks pass`,
       );
   }
 

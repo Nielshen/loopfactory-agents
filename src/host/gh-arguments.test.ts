@@ -498,7 +498,7 @@ describe('a failing gh call', () => {
         '1 stack merge: gh pr merge 1 failed (required checks or reviews may be pending; run again once they pass):\nboom\nStopped at: merge #1',
       );
       expect(await errors('pr edit*', mergeOn)).toStartWith(
-        '1 stack merge: #2 is pushed, but its base is not main\nStopped at: restack #2',
+        '1 stack merge: the base of #2 cannot be set to main; nothing is pushed, the merges are local in ',
       );
     },
     SLOW,

@@ -11,8 +11,7 @@
  * (docs/specs/forgejo.md): only in a private repo, only for an author who is a
  * member of it and, when `trustedAccounts` names anyone, is listed there too.
  * The same holds for who pushed the head, which the repository's activity says
- * (`GET /repos/{owner}/{repo}/activities/feeds`), and nobody may have told
- * Forgejo to merge the PR by itself.
+ * (`GET /repos/{owner}/{repo}/activities/feeds`).
  */
 import { isRecord } from '../check/shared.ts';
 import { HostError } from '../host/code-host.ts';
@@ -46,16 +45,6 @@ export function trustOn(
 function forgejoTrust(host: ForgejoHost, polls: Polls): Trust {
   const landing = async (): Promise<Landing> =>
     read('who may land work', host.landing);
-  // Forgejo would merge it by itself, without any of the checks here.
-  const refuseScheduled = async (number: number): Promise<void> => {
-    const user = await read(`the timeline of #${number}`, async () =>
-      host.scheduledBy(number),
-    );
-    if (user !== undefined)
-      throw new StackStop(
-        `${user.login} told Forgejo to merge #${number} once its checks pass, and a push does not end that; cancel it on the page of #${number} (or with DELETE repos/{owner}/{repo}/pulls/${number}/merge), then run again`,
-      );
-  };
   return {
     prepare: async () => {
       if (!(await landing()).isPrivate)
@@ -72,7 +61,6 @@ function forgejoTrust(host: ForgejoHost, polls: Polls): Trust {
         throw new StackStop(
           `#${number} is by ${author.login} (user ID ${author.id}), who ${why}; stack merge never merges it. The owner reviews it and merges it himself.`,
         );
-      await refuseScheduled(number);
     },
     refusePusher: async (push) => {
       const { number, branch, head } = push;
@@ -91,7 +79,6 @@ function forgejoTrust(host: ForgejoHost, polls: Polls): Trust {
             `${login} (user ID ${id}) pushed ${head.slice(0, 12)}, the head of #${number}, and ${why}; stack merge never merges it. A deploy key pushes in the name of the repo's owner.`,
           );
       }
-      await refuseScheduled(number);
     },
   };
 }
@@ -235,9 +222,9 @@ interface Polls {
 export interface Trust {
   /** Reads who is trusted; before it nobody is. */
   readonly prepare: () => Promise<void>;
-  /** Stops unless PR `number` is by someone whose work may land, on Forgejo also when its merge is scheduled. */
+  /** Stops unless PR `number` is by someone whose work may land. */
   readonly refuseAuthor: (number: number) => Promise<void>;
-  /** Stops unless such a person pushed the head, on Forgejo also when the PR's merge is scheduled. */
+  /** Stops unless such a person pushed the head. */
   readonly refusePusher: (push: Push) => Promise<void>;
 }
 

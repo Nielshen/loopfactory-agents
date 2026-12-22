@@ -2,8 +2,8 @@
  * Test helper: the Forgejo servers a test runs against, the fake always and,
  * when `LOOPFACTORY_FORGEJO_TEST_URL` and `LOOPFACTORY_FORGEJO_TEST_TOKEN`
  * name one to try it on, a real one too: then the fake cannot drift. The token
- * needs `write:repository`, `write:user`, `write:organization` and
- * `write:issue`, and so does the one of a second user,
+ * needs `write:repository`, `write:user` and `write:organization`, and so
+ * does the one of a second user,
  * `LOOPFACTORY_FORGEJO_TEST_OTHER_TOKEN`; each run makes repos of its own and
  * deletes them.
  */
