@@ -220,7 +220,7 @@ function isEmptyGrant(permissions: unknown): boolean {
   return isRecord(permissions) && Object.keys(permissions).length === 0;
 }
 
-function triggersOf(on: unknown): unknown[] {
+export function triggersOf(on: unknown): unknown[] {
   return typeof on === 'string'
     ? [on]
     : Array.isArray(on)
