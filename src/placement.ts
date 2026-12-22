@@ -239,7 +239,9 @@ function judge(app: NewApp, fact: RepoFacts): Row {
       result: 'excluded: data boundary',
     };
   const lacking = shapeDefinition(app.shape).toolchains.filter(
-    (toolchain) => !fact.toolchains.includes(toolchain),
+    (toolchain) =>
+      !fact.toolchains.includes(toolchain) &&
+      !(toolchain === 'rust-native' && fact.toolchains.includes('cargo')),
   );
   if (lacking.length > 0)
     return {

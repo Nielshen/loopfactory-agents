@@ -1,0 +1,81 @@
+# crates/domain: pure rules and types.
+# Clippy reads the nearest clippy.toml and merges nothing, so this file
+# repeats the root's settings and adds its crate's entries.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+avoid-breaking-exported-api = false
+doc-valid-idents = ["OpenAPI", ".."]
+# Caps: a function an agent can review in one read.
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 5
+excessive-nesting-threshold = 4
+type-complexity-threshold = 200
+# The architecture's rules (docs/guides/rust.md). The shape's entries stay;
+# a product may add its own after them, each with its reason.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "time is an input: take it from the Clock trait" },
+  { path = "std::time::Instant::now", reason = "time is an input: take it from the Clock trait" },
+  { path = "std::env::var", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::var_os", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::vars", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::args", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::args_os", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::thread::spawn", reason = "pure crate: no threads or blocking" },
+  { path = "std::thread::scope", reason = "pure crate: no threads or blocking" },
+  { path = "std::thread::Builder::spawn", reason = "pure crate: no threads or blocking" },
+  { path = "std::thread::sleep", reason = "pure crate: no threads or blocking" },
+  { path = "std::fs::canonicalize", reason = "pure crate: no I/O" },
+  { path = "std::fs::copy", reason = "pure crate: no I/O" },
+  { path = "std::fs::create_dir", reason = "pure crate: no I/O" },
+  { path = "std::fs::create_dir_all", reason = "pure crate: no I/O" },
+  { path = "std::fs::exists", reason = "pure crate: no I/O" },
+  { path = "std::fs::hard_link", reason = "pure crate: no I/O" },
+  { path = "std::fs::metadata", reason = "pure crate: no I/O" },
+  { path = "std::fs::read", reason = "pure crate: no I/O" },
+  { path = "std::fs::read_dir", reason = "pure crate: no I/O" },
+  { path = "std::fs::read_link", reason = "pure crate: no I/O" },
+  { path = "std::fs::read_to_string", reason = "pure crate: no I/O" },
+  { path = "std::fs::remove_dir", reason = "pure crate: no I/O" },
+  { path = "std::fs::remove_dir_all", reason = "pure crate: no I/O" },
+  { path = "std::fs::remove_file", reason = "pure crate: no I/O" },
+  { path = "std::fs::rename", reason = "pure crate: no I/O" },
+  { path = "std::fs::set_permissions", reason = "pure crate: no I/O" },
+  { path = "std::fs::symlink_metadata", reason = "pure crate: no I/O" },
+  { path = "std::fs::write", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::canonicalize", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::exists", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::is_dir", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::is_file", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::is_symlink", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::metadata", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::read_dir", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::read_link", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::symlink_metadata", reason = "pure crate: no I/O" },
+  { path = "std::path::Path::try_exists", reason = "pure crate: no I/O" },
+  { path = "std::process::exit", reason = "return from main instead of exiting abruptly" },
+]
+disallowed-types = [
+  { path = "std::process::Command", reason = "pure crate: no I/O or subprocesses" },
+  { path = "std::fs::File", reason = "pure crate: no I/O" },
+  { path = "std::fs::OpenOptions", reason = "pure crate: no I/O" },
+  { path = "std::fs::DirBuilder", reason = "pure crate: no I/O" },
+  { path = "std::net::TcpStream", reason = "pure crate: no I/O" },
+  { path = "std::net::TcpListener", reason = "pure crate: no I/O" },
+  { path = "std::net::UdpSocket", reason = "pure crate: no I/O" },
+  { path = "std::os::unix::net::UnixStream", reason = "pure crate: no I/O" },
+  { path = "std::os::unix::net::UnixListener", reason = "pure crate: no I/O" },
+  { path = "std::os::unix::net::UnixDatagram", reason = "pure crate: no I/O" },
+  { path = "std::collections::HashMap", reason = "use BTreeMap or BTreeSet: a stable order for golden fixtures" },
+  { path = "std::collections::HashSet", reason = "use BTreeMap or BTreeSet: a stable order for golden fixtures" },
+]
+disallowed-macros = [
+  { path = "std::print", reason = "one log function" },
+  { path = "std::println", reason = "one log function" },
+  { path = "std::eprint", reason = "one log function" },
+  { path = "std::eprintln", reason = "one log function" },
+  { path = "std::dbg", reason = "one log function" },
+]

@@ -1,0 +1,39 @@
+# crates/kit: the runtime traits, their fakes and errors.
+# Clippy reads the nearest clippy.toml and merges nothing, so this file
+# repeats the root's settings.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+avoid-breaking-exported-api = false
+doc-valid-idents = ["OpenAPI", ".."]
+# Caps: a function an agent can review in one read.
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 5
+excessive-nesting-threshold = 4
+type-complexity-threshold = 200
+# The architecture's rules (docs/guides/rust.md). The shape's entries stay;
+# a product may add its own after them, each with its reason.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "time is an input: take it from the Clock trait" },
+  { path = "std::time::Instant::now", reason = "time is an input: take it from the Clock trait" },
+  { path = "std::env::var", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::var_os", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::vars", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::args", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::env::args_os", reason = "config is parsed once, in the binary crate, and passed on" },
+  { path = "std::process::exit", reason = "return from main instead of exiting abruptly" },
+]
+disallowed-types = [
+  { path = "std::rc::Rc", reason = "service state is Send + Sync: use Arc and Mutex" },
+  { path = "std::cell::RefCell", reason = "service state is Send + Sync: use Arc and Mutex" },
+]
+disallowed-macros = [
+  { path = "std::print", reason = "one log function" },
+  { path = "std::println", reason = "one log function" },
+  { path = "std::eprint", reason = "one log function" },
+  { path = "std::eprintln", reason = "one log function" },
+  { path = "std::dbg", reason = "one log function" },
+]

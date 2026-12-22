@@ -1,30 +1,31 @@
 /**
- * The Rust toolchain (docs/guides/rust.md): Cargo with rustfmt,
- * clippy, cargo-nextest, cargo-deny, cargo-machete, wasm-tools,
- * cargo-llvm-cov and cargo-mutants, for the shape `rust-wasm`. Every cargo
- * call is `--locked`, and `--frozen` offline. Lints are warnings in
- * `Cargo.toml`; at the `error` level clippy and rustdoc run with
- * `-D warnings`, at `warn` they report and pass. At both levels clippy runs
- * with `-F` for `FORBIDDEN_LINTS` (rustc's and Clippy's deny-by-default
- * lints and the lints the shape denies), so rustc refuses any `allow`,
- * `warn` or `expect` of them (E0453), however it is spelled or built; the
- * `loosened` rule only lists the remaining loosenings with their reasons.
- * Clippy gets these flags as `CARGO_ENCODED_RUSTFLAGS`, not after `--`:
- * those arguments travel in `CLIPPY_ARGS`, which a build script can
- * replace (`cargo::rustc-env=CLIPPY_ARGS=`); the flags are part of
- * `stepKey`, as are rustdoc's `RUSTDOCFLAGS`. With `--target`, cargo does
- * not give these flags to host units (build scripts, proc macros), so the
- * wasm step does not forbid there; the host step, which always runs with
- * it, does, and build scripts are a closed set (`cargo-workspace.ts`).
- * The wasm step denies the Clippy lints of the set instead of forbidding
- * them: wit-bindgen's `generate!` writes `#[allow(clippy::all)]` into the
+ * The Rust toolchains (docs/guides/rust.md): Cargo with rustfmt, clippy,
+ * cargo-nextest, cargo-deny, cargo-machete, cargo-llvm-cov and
+ * cargo-mutants, for `rust-native` (native binaries) and
+ * `rust-wasm` (plus `wasm32-wasip2` and `wasm-tools`). Every cargo call is
+ * `--locked`, and `--frozen` offline. Lints are warnings in `Cargo.toml`;
+ * at the `error` level clippy and rustdoc run with `-D warnings`, at `warn`
+ * they report and pass. At both levels clippy runs with `-F` for
+ * `FORBIDDEN_LINTS` (rustc's and Clippy's deny-by-default lints and the
+ * lints the shape denies), so rustc refuses any `allow`, `warn` or `expect`
+ * of them (E0453), however it is spelled or built; the `loosened` rule only
+ * lists the remaining loosenings with their reasons. Clippy gets these
+ * flags as `CARGO_ENCODED_RUSTFLAGS`, not after `--`: those arguments
+ * travel in `CLIPPY_ARGS`, which a build script can replace
+ * (`cargo::rustc-env=CLIPPY_ARGS=`); the flags are part of `stepKey`, as
+ * are rustdoc's `RUSTDOCFLAGS`. With `--target`, cargo does not give these
+ * flags to host units (build scripts, proc macros), so the wasm step does
+ * not forbid there; the host step, which always runs with it, does, and
+ * build scripts are a closed set (`cargo-workspace.ts`). The wasm step
+ * denies the Clippy lints of the set instead of forbidding them:
+ * wit-bindgen's `generate!` writes `#[allow(clippy::all)]` into the
  * bindings, which no forbidden Clippy lint survives (E0453), and the
  * bindings compile for `wasm32` only (`host.rs`). The host step forbids
- * them for every other line; rustc's lints stay forbidden in both.
- * Every step that builds takes `--workspace`, so no member is left out,
- * and so does `cargo deny`: under a root package it would otherwise check
- * only that package's graph, and a member nothing depends on would pass
- * its bans, licences and sources unseen.
+ * them for every other line; rustc's lints stay forbidden in both. Every
+ * step that builds takes `--workspace`, so no member is left out, and so
+ * does `cargo deny`: under a root package it would otherwise check only
+ * that package's graph, and a member nothing depends on would pass its
+ * bans, licences and sources unseen.
  *
  * The steps that build share cargo's `target/` lock, so they run in one
  * lane; fmt, machete and deny run beside it. A project that embeds a Bun
@@ -48,7 +49,7 @@ import type {
   Toolchain,
 } from './toolchain.ts';
 
-/** The Rust release of `shapes/rust-wasm/project/rust-toolchain.toml`. */
+/** The Rust release of `shapes/rust-wasm/project/rust-toolchain.toml` and `shapes/rust-native/project/rust-toolchain.toml`. */
 export const RUST_CHANNEL = '1.100.1';
 /** The component target. */
 export const WASM_TARGET = 'wasm32-wasip2';
@@ -80,26 +81,34 @@ const MEMBER_CLIPPY = ['domain', 'api', 'kit'].map(
   (crate) => `crates/${crate}/clippy.toml`,
 );
 
-export const cargo: Toolchain = {
-  id: 'cargo',
+/** Project-relative globs that affect every Cargo project, native or wasm. */
+const COMMON_AFFECTS: readonly string[] = [
+  '**/*.rs',
+  '**/Cargo.toml',
+  'Cargo.lock',
+  'rust-toolchain.toml',
+  'rust-toolchain',
+  '**/rustfmt.toml',
+  '**/.rustfmt.toml',
+  '**/clippy.toml',
+  '**/.clippy.toml',
+  'deny.toml',
+  '.cargo/**',
+  '.config/nextest.toml',
+];
+
+/** Tools shared by native and wasm Cargo projects. */
+const COMMON_TOOLS: readonly PinnedTool[] = [
+  tool('cargo-nextest', '0.9.154', ['cargo', 'nextest', '--version']),
+  tool('cargo-deny', '0.22.3', ['cargo', 'deny', '--version']),
+  tool('cargo-machete', '0.10.1', ['cargo', 'machete', '--version']),
+  tool('cargo-llvm-cov', '0.9.4', ['cargo', 'llvm-cov', '--version']),
+  tool('cargo-mutants', '27.1.0', ['cargo', 'mutants', '--version']),
+];
+
+/** The Cargo fields shared between the wasm (`cargo`) and native (`rust-native`) toolchains. */
+const CARGO_SHARED: Omit<Toolchain, 'id' | 'affects' | 'tools' | 'steps'> = {
   markers: ['Cargo.toml'],
-  affects: [
-    '**/*.rs',
-    '**/Cargo.toml',
-    'Cargo.lock',
-    'rust-toolchain.toml',
-    'rust-toolchain',
-    '**/rustfmt.toml',
-    '**/.rustfmt.toml',
-    '**/clippy.toml',
-    '**/.clippy.toml',
-    'deny.toml',
-    '.cargo/**',
-    '.config/nextest.toml',
-    'wit/**',
-    // The component embeds the web build (`ProjectContext.web`).
-    'web/**',
-  ],
   configs: [
     'rust-toolchain.toml',
     'rustfmt.toml',
@@ -155,16 +164,7 @@ export const cargo: Toolchain = {
       return undefined;
     }
   },
-  tools: [
-    tool('cargo-nextest', '0.9.154', ['cargo', 'nextest', '--version']),
-    tool('cargo-deny', '0.22.3', ['cargo', 'deny', '--version']),
-    tool('cargo-machete', '0.10.1', ['cargo', 'machete', '--version']),
-    tool('wasm-tools', '1.264.0', ['wasm-tools', '--version']),
-    tool('cargo-llvm-cov', '0.9.4', ['cargo', 'llvm-cov', '--version']),
-    tool('cargo-mutants', '27.1.0', ['cargo', 'mutants', '--version']),
-  ],
   artifactRoot: DEFAULT_TARGET,
-  steps: cargoSteps,
   fixes: () => [
     {
       name: 'rustfmt',
@@ -176,38 +176,40 @@ export const cargo: Toolchain = {
   ],
 };
 
-/** Every gate's steps for one Cargo project. */
+export const cargo: Toolchain = {
+  ...CARGO_SHARED,
+  id: 'cargo',
+  affects: [
+    ...COMMON_AFFECTS,
+    'wit/**',
+    // The component embeds the web build (`ProjectContext.web`).
+    'web/**',
+  ],
+  tools: [
+    ...COMMON_TOOLS.slice(0, 3),
+    tool('wasm-tools', '1.264.0', ['wasm-tools', '--version']),
+    ...COMMON_TOOLS.slice(3),
+  ],
+  steps: cargoSteps,
+};
+
+/** Native Rust toolchain (`rust-native`): standard Cargo checks without wasm targets or `wasm-tools`. */
+export const rustNative: Toolchain = {
+  ...CARGO_SHARED,
+  id: 'rust-native',
+  affects: COMMON_AFFECTS,
+  tools: COMMON_TOOLS,
+  steps: rustNativeSteps,
+};
+
+/** Every gate's steps for one `rust-wasm` Cargo project. */
 export function cargoSteps(project: ProjectContext): Step[] {
   const lock = project.offline ? '--frozen' : '--locked';
   const strict = project.lint === 'error';
-  const lintFlags = (forbidClippy: boolean): Record<string, string> => ({
-    CARGO_ENCODED_RUSTFLAGS: [
-      ...FORBIDDEN_LINTS.flatMap((lint) => [
-        forbidClippy || !lint.startsWith('clippy::') ? '-F' : '-D',
-        lint,
-      ]),
-      ...(strict ? ['-D', 'warnings'] : []),
-    ].join(UNIT_SEPARATOR),
-  });
   return [
-    {
-      name: 'rustfmt',
-      gates: ['format'],
-      command: ['cargo', 'fmt', '--check'],
-      cacheable: true,
-      when: 'check',
-    },
+    rustfmtStep(),
     ...webBuild(project),
-    {
-      name: 'clippy',
-      gates: ['lint', 'build'],
-      command: ['cargo', 'clippy', lock, '--workspace', '--all-targets'],
-      env: lintFlags(true),
-      lane: TARGET_LANE,
-      cacheable: true,
-      when: 'check',
-      showOutput: !strict,
-    },
+    clippyHostStep(lock, strict),
     {
       name: `clippy:${WASM_TARGET}`,
       gates: ['lint', 'build'],
@@ -219,12 +221,83 @@ export function cargoSteps(project: ProjectContext): Step[] {
         '--target',
         WASM_TARGET,
       ],
-      env: lintFlags(false),
+      env: lintFlags(false, strict),
       lane: TARGET_LANE,
       cacheable: true,
       when: 'check',
       showOutput: !strict,
     },
+    ...sharedPostClippySteps(project, lock, strict),
+    ...project.artifacts.flatMap((artifact) =>
+      artifactSteps(artifact, builtPath(artifact.path, project.buildDir), lock),
+    ),
+    ...ciSteps(project, lock),
+  ];
+}
+
+/** Every gate's steps for one `rust-native` Cargo project (no wasm32 target, no wit/wasm-tools). */
+export function rustNativeSteps(project: ProjectContext): Step[] {
+  const lock = project.offline ? '--frozen' : '--locked';
+  const strict = project.lint === 'error';
+  return [
+    rustfmtStep(),
+    clippyHostStep(lock, strict),
+    ...sharedPostClippySteps(project, lock, strict),
+    ...project.artifacts.flatMap((artifact) =>
+      nativeArtifactSteps(
+        artifact,
+        builtPath(artifact.path, project.buildDir),
+        lock,
+      ),
+    ),
+    ...ciSteps(project, lock),
+  ];
+}
+
+function rustfmtStep(): Step {
+  return {
+    name: 'rustfmt',
+    gates: ['format'],
+    command: ['cargo', 'fmt', '--check'],
+    cacheable: true,
+    when: 'check',
+  };
+}
+
+function clippyHostStep(lock: string, strict: boolean): Step {
+  return {
+    name: 'clippy',
+    gates: ['lint', 'build'],
+    command: ['cargo', 'clippy', lock, '--workspace', '--all-targets'],
+    env: lintFlags(true, strict),
+    lane: TARGET_LANE,
+    cacheable: true,
+    when: 'check',
+    showOutput: !strict,
+  };
+}
+
+function lintFlags(
+  forbidClippy: boolean,
+  strict: boolean,
+): Record<string, string> {
+  return {
+    CARGO_ENCODED_RUSTFLAGS: [
+      ...FORBIDDEN_LINTS.flatMap((lint) => [
+        forbidClippy || !lint.startsWith('clippy::') ? '-F' : '-D',
+        lint,
+      ]),
+      ...(strict ? ['-D', 'warnings'] : []),
+    ].join(UNIT_SEPARATOR),
+  };
+}
+
+function sharedPostClippySteps(
+  project: ProjectContext,
+  lock: string,
+  strict: boolean,
+): Step[] {
+  return [
     ...testSteps(project, lock),
     {
       name: 'rustdoc',
@@ -261,10 +334,6 @@ export function cargoSteps(project: ProjectContext): Step[] {
       cacheable: false,
       when: 'check',
     },
-    ...project.artifacts.flatMap((artifact) =>
-      artifactSteps(artifact, builtPath(artifact.path, project.buildDir), lock),
-    ),
-    ...ciSteps(project, lock),
   ];
 }
 
@@ -369,6 +438,25 @@ function artifactSteps(
             stdoutEquals: snapshot,
           },
         ]),
+  ];
+}
+
+/** The native release binary: build within its budget, without wasm targets or `wasm-tools`. */
+function nativeArtifactSteps(
+  artifact: ArtifactBudget,
+  built: string,
+  lock: string,
+): Step[] {
+  return [
+    {
+      name: `binary:${artifact.path}`,
+      gates: ['artifact'],
+      command: ['cargo', 'build', lock, '--workspace', '--release'],
+      lane: TARGET_LANE,
+      cacheable: true,
+      when: 'check',
+      sizeBudget: { path: built, maxBytes: artifact.maxBytes },
+    },
   ];
 }
 

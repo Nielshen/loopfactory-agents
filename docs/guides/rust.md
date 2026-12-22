@@ -1,7 +1,7 @@
 ---
 type: guide
 title: Rust in a loopfactory product
-description: How Rust fills the quality contract, first for wasm32-wasip2 components on wasmCloud 2.14.0, with the reasons behind each config of the rust-wasm shape and how it runs offline from a mirror.
+description: How Rust fills the quality contract, for wasm32-wasip2 components on wasmCloud 2.14.0 and for native binaries, with the reasons behind each config of the rust-wasm shape, what differs in rust-native and how it runs offline from a mirror.
 ---
 
 # Rust in a loopfactory product
@@ -15,7 +15,8 @@ Versions were read from each project's releases on 2026-12-18.
 The first target is an app written in Rust and compiled to a `wasm32-wasip2` component for
 wasmCloud 2.14.0, as in the kit's `wasm-app` template: the routes on plain types, tested
 natively against in-memory fakes; one `host` module, compiled for `wasm32` only, the sole place
-that sees the WIT bindings.
+that sees the WIT bindings. The second is a service compiled to a native binary, the shape
+`rust-native`; what differs there is in [its own section](#the-shape-rust-native).
 
 ## How Rust fills the gates
 
@@ -348,6 +349,20 @@ the product's sparse mirror; the product names its index there.
 - **`no_std`** is not used: `wasm32-wasip2` has `std`, and the embedded frontend dominates the
   size. `wit-bindgen` with `async-spawn` builds under `no_std` with `alloc` if a budget ever
   needs it.
+
+## The shape rust-native
+
+[`shapes/rust-native/project/`](../../shapes/rust-native/project/) is a service compiled to a
+native binary. The gates, tools, lints, caps and the start at `'warn'` are those above. What differs:
+
+- **Steps** (`rustNativeSteps`): no `wasm32-wasip2` target and no `wasm-tools`. The `artifact` gate is
+  the release build with its size budget; `interfaceSnapshot` on such an artifact is a finding.
+- **Lists.** The binary crate may use threads, files and sockets. `crates/domain` and `crates/api` may
+  not: their `clippy.toml` bans the functions and types of `std::fs`, the file methods of `Path`,
+  sockets, subprocesses and threads. Config is read once in the binary crate and passed on.
+- **Bans.** `deny.toml` bans the WASI crates outright. The HTTP frame, with `hyper-util`, `tower-http`
+  and `reqwest`, may be a dependency of the binary crate only; the `wrappers` name the crates that
+  carry each one in the trees of `axum`, `tower-http` and `reqwest`.
 
 ## Red first and mutation in Rust
 

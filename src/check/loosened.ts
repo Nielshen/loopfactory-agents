@@ -49,7 +49,7 @@ async function toolchainLoosenings(
   ],
 ): Promise<{ notices: string[]; findings: Finding[] }> {
   const scans = projects.flatMap((project) =>
-    toolchainsAt(join(root, project.path)).flatMap((toolchain) =>
+    toolchainsAt(join(root, project.path), project.shape).flatMap((toolchain) =>
       toolchain.loosenings === undefined
         ? []
         : [{ project, scan: toolchain.loosenings }],

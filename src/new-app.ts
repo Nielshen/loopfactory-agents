@@ -704,7 +704,7 @@ async function toolchainFixes(
   copy: WrittenCopy & { deps: NewAppDeps; io: Io },
 ): Promise<ExecResult> {
   await fixToolchains(root, {
-    projects: [{ name: entry.name, path: entry.path, stages: {} }],
+    projects: [entry],
     lint: 'warn',
     env: copy.deps.env,
   });
