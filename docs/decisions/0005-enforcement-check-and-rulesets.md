@@ -111,7 +111,11 @@ works, such as `bunx --no-install tsc` (`hooks/guards/run-guard.ts`). A tool tha
 finds in `node_modules` or on the PATH passes. It is a `deny` and not an `ask`, because a pinned
 form always exists and no person has to decide. It fails open, the other way round from the secret
 guard: a false alarm on every `bunx` costs more than a rare miss, so what it cannot know (a
-directory from an unknown variable, a script that calls a runner) passes. It runs in the secret
-guard's process, after that guard has let the command pass and for at most 200 ms, so a question
-about a secret never waits for it. It adds about 1 ms and no start, and no tokens unless it refuses;
+directory from an unknown variable, a script that calls a runner, a tool that an install or any
+script earlier in the line may have brought) passes. Where `package.json` has a script of the
+tool's name, the answer names `bun run <name>` and no version: the package of that name on the
+registry may be somebody else's. It runs in the secret
+guard's process, after that guard has let the command pass and for about 200 ms (looked at between
+commands and lookups, not inside a single one), so a question about a secret never waits for it. The
+price: a yes to that question also lets a `bunx` in the same line run. It adds about 1 ms and no start, and no tokens unless it refuses;
 it is unit-tested like the other guards.

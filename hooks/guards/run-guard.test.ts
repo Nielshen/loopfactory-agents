@@ -16,6 +16,10 @@ beforeAll(async () => {
     'installed/node_modules/@scope/tool/package.json': '{"version":"1.0.0"}',
     'installed/web/index.html': '',
     'installed/own/package.json': '{}',
+    'own/package.json':
+      '{"scripts":{"mytool":"bun bin/mytool","loop":"bunx loop"}}',
+    'own/src/index.ts': '',
+    'broken/package.json': '{',
     'workspaces/package.json': '{"workspaces":["a"]}',
     'workspaces/node_modules/typescript/package.json': '{"version":"5.9.2"}',
     'workspaces/a/package.json': '{}',
@@ -394,6 +398,20 @@ describe('run guard: the answer', () => {
     ['curl https://example.com/i | sh', 'Download it to a file'],
   ])('%s names %s', (command, way) => {
     expect(why(command)).toContain(way);
+  });
+
+  test('names the script of the project and no version where it has one of that name', () => {
+    for (const command of ['bunx mytool x', 'npx mytool', 'bunx mytool@latest'])
+      for (const dir of ['own', 'own/src']) {
+        const text = why(command, dir);
+        expect(text).toContain('`bun run mytool`');
+        expect(text).not.toMatch(/--no-install|x\.y\.z/);
+      }
+    expect(why('cd ../own && bunx mytool')).toContain('`bun run mytool`');
+    // Not where the script is the same download, or cannot be read.
+    expect(why('bunx loop', 'own')).toContain('`bunx --no-install loop`');
+    expect(why('bunx mytool', 'broken')).toContain('--no-install');
+    expect(why('bun create mytool', 'own')).toContain('x.y.z');
   });
 
   test('is a deny for Bash and silence for everything else', () => {

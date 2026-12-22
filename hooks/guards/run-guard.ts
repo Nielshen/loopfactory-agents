@@ -187,8 +187,9 @@ function heldDownload(
     if (wanted === undefined || LOCAL.test(wanted) || wanted.includes('{'))
       continue;
     if (run.exact.test(wanted)) continue;
-    if (run.present(wanted, { ...state, dir: run.dir(dir, state) })) continue;
-    return run.answer(wanted, run.program ?? wanted);
+    const place = { ...state, dir: run.dir(dir, state) };
+    if (run.present(wanted, place)) continue;
+    return run.answer(wanted, run.program ?? wanted, place);
   }
   return undefined;
 }
@@ -405,10 +406,10 @@ function packageRun(
       const name = creates ? createdBy(wanted) : wanted;
       return isPresent(runner, name, isNamed ? program : undefined, place);
     },
-    answer: (wanted, tool) =>
+    answer: (wanted, tool, place) =>
       creates
         ? exactOnly(command, wanted)
-        : answerFor(runner, command, wanted, tool),
+        : answerFor(runner, command, wanted, tool, place),
   };
 }
 
@@ -548,11 +549,14 @@ function answerFor(
   command: string,
   wanted: string,
   tool: string,
+  place: Place,
 ): string {
   const name = wanted.replace(/(?<=.)(?:@|==|[<>~!]=?).*$/s, '');
   const option = runner === 'uv' ? '--with ' : '';
   const start = `\`${command} ${option}${wanted}\` would download a package without an exact version and run it.`;
   const bin = tool === wanted ? name : tool;
+  if (/^(?:bunx|npx|pnpx|yarn)$/.test(runner) && hasScript(bin, place))
+    return `${start} Run the project's own script: \`bun run ${bin}\`.`;
   const exact = `name the exact version: \`${command} ${name}@<x.y.z>\``;
   const own = `${start} Run the project's own copy`;
   const installed = `${own}: \`${command} --no-install ${bin}\` (first \`bun install --frozen-lockfile\`, or the project's own install command, where node_modules is missing). If the project does not have it, add it as a pinned dependency or ${exact}.`;
@@ -568,6 +572,24 @@ function answerFor(
     go: `${start} Instead, name the exact version: \`go run ${name}@v<x.y.z>\`, or leave it out to take the one in go.mod.`,
   } satisfies Record<Runner, string>;
   return answers[runner];
+}
+
+/** Whether the nearest package.json has a script of that name that is not such a download itself. */
+function hasScript(name: string, place: Place): boolean {
+  if (place.dir === undefined) return false;
+  for (const dir of upwards(place.dir, place)) {
+    const manifest = join(dir, 'package.json');
+    if (!existsSync(manifest)) continue;
+    try {
+      const found: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
+      const scripts = isRecord(found) ? found.scripts : undefined;
+      if (!isRecord(scripts) || !Object.hasOwn(scripts, name)) return false;
+      return !/\b(?:bunx|bun x|npx|pnpx|dlx)\b/.test(String(scripts[name]));
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** The answer for `npm create` and its like, which have no option against the download. */
@@ -695,7 +717,7 @@ interface Run {
   readonly exact: RegExp;
   readonly dir: (dir: string | undefined, state: State) => string | undefined;
   readonly present: (wanted: string, place: Place) => boolean;
-  readonly answer: (wanted: string, tool: string) => string;
+  readonly answer: (wanted: string, tool: string, place: Place) => string;
 }
 
 interface Place extends State {
