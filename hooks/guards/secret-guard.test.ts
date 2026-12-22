@@ -11,6 +11,10 @@ const bash = (command: string): Record<string, unknown> => ({
   cwd: '/repo',
 });
 
+/** The commands the guard lets run. */
+const passing = (commands: readonly string[]): string[] =>
+  commands.filter((command) => decide(bash(command)) === undefined);
+
 describe('secret guard: guard-blocks-dump', () => {
   test('every listed command is held with the broker way', () => {
     for (const command of [
@@ -117,6 +121,153 @@ describe('secret guard: guard-blocks-dump', () => {
     );
     expect(findDump("bash -c 'printenv'")).toBe('printenv');
     expect(findDump('env | grep TOKEN')).toBe('env');
+  });
+
+  test('quoting, comments and heredocs cannot hide a dump', () => {
+    expect(
+      passing([
+        String.raw`echo $'\''; cat .env`,
+        'echo hi # "\ncat .env',
+        "echo hi # '\ncat .env",
+        `echo "# it's"; cat .env; echo "'"`,
+        String.raw`echo \"; cat .env; echo \"`,
+        String.raw`echo "a\"b"; cat .env; echo "\""`,
+        'echo "$(echo ")")"; cat .env',
+        'echo "$(case x in x) cat .env;; esac)"',
+        'echo "${x:-"\'"}"\ncat .env\necho "\'"',
+        'echo " -m \'" ; cat .env ; echo "\'"',
+        'echo "<<EOF"\ncat .env\nEOF',
+        'echo $((1<<2))\ncat .env',
+        'cat <<<"x"\ncat .env',
+        "cat <<'A B'\nx\nA B\ncat .env",
+        'cat <<EOF\n$(cat .env)\nEOF',
+        'cat <<EOF\n`cat .env`\nEOF',
+        'cat \\\n.env',
+        'cat <> .env',
+        'cat >$(mktemp) .env',
+        'echo `echo "`; cat .env; echo `"`',
+      ]),
+    ).toEqual([]);
+  });
+
+  test('a command line handed to another program is read', () => {
+    expect(
+      passing([
+        `bash -c "echo \\"it's\\"; cat .env"`,
+        "bash -o pipefail -c 'cd app; printenv'",
+        "docker exec app sh -c 'cd /app; cat .env'",
+        'timeout 5 bash -lc "cd /; env"',
+        'eval "cd app; cat .env"',
+        'ssh -o "User x" host "cat .env"',
+        'watch "ls; cat .env"',
+        'echo "ls; cat .env" | bash',
+        'if [ -f .env ]; then cat .env; fi',
+        'env | { grep -q x; cat; }',
+        "jq -n 'env'",
+        "jq -n '$ENV.HOME'",
+        "bash <<'A'\nbash <<'B'\ncat .env\nB\nA",
+      ]),
+    ).toEqual([]);
+  });
+
+  test('an inline script that reads the environment is held', () => {
+    expect(
+      passing([
+        'bun -e "console.log(globalThis.process.env)"',
+        `bun -e "console.log(process['env'])"`,
+        'bun -e "[1].map(x=>process.env)"',
+        `node -e "console.log(require('process').env)"`,
+        'python3 -c "from os import environ; print(environ)"',
+        "perl -e 'print %ENV'",
+        "perl -E 'say %ENV'",
+        "ruby -e 'p ENV'",
+        'python3 - <<EOF\nimport os\nprint(os.environ)\nEOF',
+        "python3 <<'PY'\n# it's\nimport os\nprint(os.environ)\nPY",
+        "node <<'JS'\nconsole.log(process.env)\nJS",
+        "ruby - <<'RB'\np ENV\nRB",
+        "python3 - <<'PY'\nprint(open('.env').read())\nPY",
+      ]),
+    ).toEqual([]);
+  });
+
+  test('a command it cannot read to its end is held', () => {
+    for (const command of [
+      "echo it's",
+      'echo "$(ls"',
+      'cat <<EOF\nno end word',
+      `ls ${'a'.repeat(20_000)}`,
+    ])
+      expect(
+        decide(bash(command))?.hookSpecificOutput.permissionDecisionReason,
+        command.slice(0, 40),
+      ).toContain('could not read');
+  });
+
+  test('a long or hostile command is answered fast, with ask', () => {
+    const fill = (text: string, size: number): string =>
+      text.repeat(Math.ceil(size / text.length));
+    for (const command of [
+      `cat .env; echo ${fill('$(', 50_000)}`,
+      `cat .env; echo ${fill('`', 50_001)}`,
+      ...[
+        '$(',
+        '"$(',
+        '(',
+        ' <<a',
+        '<<a\n',
+        ' -m "',
+        ' -t ',
+        " a='x'",
+        ' -e',
+        ' -u x',
+        ' 1>',
+        ' .env.example',
+        "sh -c '",
+        'bash <<A\n',
+        'x;',
+      ].flatMap((text) =>
+        ['cat ', 'env ', 'git ', 'bun ', 'kubectl ', 'ssh ', 'sed '].map(
+          (program) => `${program}${fill(text, 15_900)}\ncat .env`,
+        ),
+      ),
+      `cat <<EOF\n EOF\n${fill('<<a', 400_000)}\nEOF\ncat .env`,
+      fill('cat x; ', 2_000_000),
+    ]) {
+      const start = performance.now();
+      const answer = decide(bash(command));
+      const name = `${command.slice(0, 40)} (${command.length})`;
+      expect(performance.now() - start, name).toBeLessThan(1000);
+      expect(answer?.hookSpecificOutput.permissionDecision, name).toBe('ask');
+    }
+  });
+
+  test('everyday commands pass', () => {
+    const commands = [
+      'grep -E "^(set|env|export)" README.md | head',
+      'rg "a|env|b" src',
+      "awk '{print $1}' README.md | sort | uniq -c",
+      "sed -n '1,5p' src/a.ts",
+      `git commit -m "fix: it's the \\"env\\" case (#12)"`,
+      `git commit -m "$(cat <<'EOF'\nfix: don't cat .env\n\nCo-Authored-By: A <a@example.invalid>\nEOF\n)"`,
+      `cat > notes.md <<'EOF'\n${"it's a line about cat .env\n".repeat(2000)}EOF`,
+      "cat > a.sh <<'EOF'\nprintenv\nEOF\nchmod +x a.sh",
+      'cat > a.txt <<EOF\nhome is $HOME, "quoted\nEOF',
+      "python3 -c \"print(sorted(set(['b', 'a'])))\"",
+      "python3 - <<'PY'\nprint(len(set('it is')))\nPY",
+      'bun test src/a.test.ts 2>&1 | tail -20',
+      'for f in *.ts; do echo "$f"; done',
+      'if [ -f a ]; then echo "yes"; else echo no; fi # done',
+      "find . -name '*.ts' -not -path './node_modules/*' -exec wc -l {} \\;",
+      `curl -s https://example.invalid | jq -r '.items[] | "\\(.name)"'`,
+      'echo $((1 << 4)); echo "${#list[@]} ${name:-none}"',
+      'env -u FOO A=\'x y\' B="z" bun test',
+      "jq -r '.env.NAME' a.json",
+      'gh pr view 7 --json title,body --jq ".title"',
+      'docker compose exec db sh -c "ls -la"',
+      'node -e "console.log(process.version)"',
+      'diff <(sort a.txt) <(sort b.txt)',
+    ];
+    expect(passing(commands)).toEqual(commands);
   });
 
   test('harmless look-alikes pass', () => {
@@ -228,10 +379,30 @@ describe('secret guard: guard-blocks-dump', () => {
       decide({ ...bash('cat .env'), hook_event_name: 'PostToolUse' }),
     ).toBeUndefined();
     expect(decide({ ...bash('cat .env'), tool_name: 'Edit' })).toBeUndefined();
-    expect(decide('nonsense')).toBeUndefined();
-    expect(
-      decide({ ...bash('x'), tool_input: { command: 3 } }),
-    ).toBeUndefined();
+  });
+
+  test('an event it cannot read is held', () => {
+    for (const event of [
+      'nonsense',
+      [1],
+      {},
+      { ...bash('x'), tool_input: { command: 3 } },
+      { ...bash('x'), tool_input: undefined },
+    ])
+      expect(
+        decide(event)?.hookSpecificOutput.permissionDecision,
+        JSON.stringify(event),
+      ).toBe('ask');
+  });
+
+  test('slow repo patterns end in ask before the hook times out', () => {
+    const slow = Array.from({ length: 20 }, () => String.raw`(a+)+$`);
+    const start = performance.now();
+    const answer = decide(bash(`echo ${'a'.repeat(60)}!`), slow);
+    expect(performance.now() - start).toBeLessThan(4500);
+    expect(answer?.hookSpecificOutput.permissionDecisionReason).toContain(
+      'could not read',
+    );
   });
 
   test("a repo's own patterns extend the list; an invalid one is skipped", () => {
@@ -259,7 +430,7 @@ describe('secret guard: repo config', () => {
     }
   });
 
-  test('the script asks with JSON, prints nothing otherwise, fails open', async () => {
+  test('the script asks with JSON, prints nothing otherwise, fails closed', async () => {
     const root = await testTempDir('secret-guard-');
     try {
       await writeFile(
@@ -286,8 +457,11 @@ describe('secret guard: repo config', () => {
         '"ask"',
       );
       expect(run(JSON.stringify(bash('cat README.md'))).out).toBe('');
-      for (const input of ['not json', '', '[1]'])
-        expect(run(input)).toEqual({ out: '', code: 0 });
+      for (const input of ['not json', '', '[1]']) {
+        const answer = run(input);
+        expect(answer.code).toBe(0);
+        expect(answer.out).toContain('"ask"');
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
