@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { handoff } from '../handoff.ts';
 import { listedStack } from '../handoff/stack-section.ts';
@@ -126,6 +126,55 @@ describe('a push that fails after the merge', () => {
   );
 });
 
+test.each([{ after: 0 }, { after: 2 }])(
+  'a check that a new body starts again is waited for: %o',
+  async ({ after }) => {
+    const gh = await pair(false);
+    await gh.update({ state: { recheck: { after, views: 3 } } });
+    expect(await merge(gh, '2')).toStartWith('0 ');
+    expect(await bases(gh)).toEqual(['MERGED main', 'MERGED main']);
+  },
+  SLOW,
+);
+
+test(
+  'a child behind many newer PRs is found, and a list that may be cut off stops',
+  async () => {
+    const gh = await pair(false);
+    await mergeWithoutPush(gh);
+    for (const number of [1, 2])
+      await gh.update({ number, pr: { body: BODY } });
+    const other = { title: 'x', body: BODY, headRefName: 'main' };
+    for (let count = 0; count < 31; count += 1)
+      await gh.addPr({ ...other, baseRefName: 'main' });
+    const full = join(gh.root, 'full.json');
+    const entry = {
+      number: 9,
+      state: 'OPEN',
+      baseRefName: 'main',
+      headRefOid: '',
+      isCrossRepository: false,
+    };
+    await writeFile(
+      full,
+      JSON.stringify(Array.from({ length: 1000 }, () => entry)),
+    );
+    const bin = join(gh.root, 'bin');
+    await rename(join(bin, 'gh'), join(bin, 'fake'));
+    await writeFile(
+      join(bin, 'gh'),
+      `#!/bin/sh\ncase "$FULL $*" in "1 pr list --base main"*) exec cat "${full}";; esac\nexec "${join(bin, 'fake')}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const cut = await merge({ ...gh, env: { ...gh.env, FULL: '1' } }, '1');
+    expect(cut).toStartWith(
+      '1 stack merge: gh pr list: --base main --state open gives 1000 PRs or more',
+    );
+    expect(await merge(gh, '1')).toContain('restacked #2 (feat/b)');
+  },
+  SLOW,
+);
+
 test(
   'nothing is merged when a list cannot be written',
   async () => {
@@ -152,6 +201,13 @@ test('the bases win over a list that says something else', async () => {
   const [first] = await written(pr(5), pr(9));
   expect(listedStack(first?.body ?? '')).toEqual([5, 9]);
   expect(await written(pr(5, first?.body), pr(9, first?.body))).toEqual([]);
+  // A body copied from another stack brings its list along, without itself.
+  const foreign = (await written(pr(20), pr(21)))[0]?.body;
+  const copied = await written(pr(5, foreign), pr(9, foreign));
+  expect(copied.map(({ body }) => listedStack(body))).toEqual([
+    [5, 9],
+    [5, 9],
+  ]);
   // #7 was between them once; #3 and #11 stay where they were.
   const old = (first?.body ?? '')
     .replace('1. **#5**', '1. #3\n2. **#5**')

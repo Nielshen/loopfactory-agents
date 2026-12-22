@@ -23,6 +23,8 @@ const JSON_NAMES: Partial<Record<Field, string>> = {
   checks: 'statusCheckRollup',
   checkCount: 'statusCheckRollup',
 };
+/** Far more than a branch has; `gh` lists 30 by default. */
+const MAX_LISTED = 1000;
 const STATES = new Set(['OPEN', 'MERGED', 'CLOSED']);
 /** The fields `gh` always answers with text when asked. */
 const TEXT_FIELDS: ReadonlySet<Field> = new Set<Field>([
@@ -134,11 +136,18 @@ async function listed<F extends Field>(
   filter: readonly string[],
   fields: readonly F[],
 ): Promise<Pick<PullRequest, F>[]> {
+  const limit = ['--limit', String(MAX_LISTED)];
+  const json = ['--json', jsonNames(fields)];
   const parsed: unknown = JSON.parse(
-    await runOk(gh, ['pr', 'list', ...filter, '--json', jsonNames(fields)]),
+    await runOk(gh, ['pr', 'list', ...filter, ...limit, ...json]),
   );
   if (!Array.isArray(parsed))
     throw new HostError('gh pr list', 'returned an invalid PR list');
+  if (parsed.length >= MAX_LISTED)
+    throw new HostError(
+      'gh pr list',
+      `${filter.join(' ')} gives ${MAX_LISTED} PRs or more; the list may be cut off`,
+    );
   return parsed.map((entry: unknown) => answered('gh pr list', entry, fields));
 }
 

@@ -327,18 +327,10 @@ class MergeRun {
    * finished; a red check or a merge state other than clean stops.
    */
   async merge(number: number, head: string): Promise<PrView> {
+    // First of all, since a workflow may run again when a body changes.
+    await this.link();
     await this.settled(number, (view) => view.headRefOid === head);
-    const ready = await this.settled(
-      number,
-      (view) =>
-        view.checks !== 'pending' && view.mergeStateStatus !== 'UNKNOWN',
-      CHECK_TRIES,
-      CHECK_POLL_MS,
-    ).catch(() => {
-      throw new StackStop(
-        `the checks of #${number} have not finished; run again once they have`,
-      );
-    });
+    const ready = await this.checked(number);
     this.mergeable(ready, true);
     await this.trust.refusePusher({
       number,
@@ -354,13 +346,9 @@ class MergeRun {
       commands: this.mergeCheck,
       log: (line) => this.io.log(line),
     });
-    await this.link();
-    // That check can take minutes, and the host merges into whatever base the
-    // PR has now, whatever its checks say: the PR is judged as it is now.
-    const now = await this.settled(
-      number,
-      (view) => view.mergeStateStatus !== 'UNKNOWN',
-    );
+    // That can take minutes, and the host merges into whatever base the PR has
+    // now, whatever its checks say: it is judged again, with finished checks.
+    const now = await this.checked(number);
     this.mergeable(now, true);
     if (now.headRefOid !== head)
       throw new StackStop(
@@ -624,10 +612,7 @@ class MergeRun {
       );
   }
 
-  /**
-   * Writes the stack lists a run again needs: once a PR is merged and the next
-   * one is on main, nothing else names the two together.
-   */
+  /** Writes the stack lists: with a PR merged and the next on main, nothing else names both. */
   private async link(): Promise<void> {
     // Read again: a body may have changed while the checks ran.
     const views: PrView[] = [];
@@ -659,6 +644,21 @@ class MergeRun {
       this.io.log(
         `stack merge: cancelled the merge of #${number} that was scheduled on Forgejo for when its checks pass`,
       );
+  }
+
+  /** `number` once its checks have finished. */
+  private async checked(number: number): Promise<PrView> {
+    return this.settled(
+      number,
+      (view) =>
+        view.checks !== 'pending' && view.mergeStateStatus !== 'UNKNOWN',
+      CHECK_TRIES,
+      CHECK_POLL_MS,
+    ).catch(() => {
+      throw new StackStop(
+        `the checks of #${number} have not finished; run again once they have`,
+      );
+    });
   }
 
   /** `number` once `ready` holds for it, polling a few times. */

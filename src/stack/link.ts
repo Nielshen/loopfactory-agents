@@ -14,6 +14,7 @@ import {
   issueOf,
   listedStack,
   mergeStackOrder,
+  ownStack,
   placeStack,
   renderStack,
 } from '../handoff/stack-section.ts';
@@ -43,7 +44,7 @@ export async function missingLinks(
   if (prs.length < 2) return [];
   const own = prs.map((pr) => pr.number);
   let order: readonly number[] = [];
-  for (const pr of prs) order = mergeStackOrder(order, listedStack(pr.body));
+  for (const pr of prs) order = mergeStackOrder(order, ownStack(pr));
   order = mergeStackOrder(order, own);
   const places = own.map((number) => order.indexOf(number));
   // What the bases say wins over a list, also over an entry between two PRs.

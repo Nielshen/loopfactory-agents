@@ -334,12 +334,12 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       await git(push, dir, envOfOther);
       while ((await headOf(1)) === before) await Bun.sleep(100);
       await post(1, 'success');
-      const refused = `1 stack merge: ${stranger} (user ID`;
-      expect(await merge('1')).toStartWith(refused);
+      const refused = `stack merge: ${stranger} (user ID`;
+      expect(await merge('1')).toContain(refused);
       expect(await merge('1')).toContain('the head of #1, and is no member');
       // The same commit pushed by a member, but to another branch.
       await git(['push', '-q', 'origin', 'HEAD:refs/heads/copy'], dir);
-      expect(await merge('1')).toStartWith(refused);
+      expect(await merge('1')).toStartWith(`1 ${refused}`);
       expect(await isMerged(1)).toBe(false);
       await git(['reset', '-q', '--hard', before], dir);
       await git(push, dir);
