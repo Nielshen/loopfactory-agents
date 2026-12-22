@@ -8,8 +8,8 @@
  * repository activity of its branch does (`GET /repos/{owner}/{repo}/activity`).
  */
 import { isRecord } from '../check/shared.ts';
-import { run as runGh } from '../handoff/gh.ts';
-import type { Gh } from '../handoff/gh.ts';
+import { runGh } from '../host/github.ts';
+import type { Gh } from '../host/github.ts';
 import { StackStop } from './merge-git.ts';
 
 /** The activities that put a commit at a branch's head. */

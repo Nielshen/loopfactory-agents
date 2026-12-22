@@ -3,6 +3,15 @@
  * which local branches go with them. The verb gathers the facts; nothing
  * here touches the system.
  */
+import type { Field, PullRequest } from '../host/code-host.ts';
+
+/** What `sweep` reads of a PR. */
+export const SWEPT = [
+  'number',
+  'headRefName',
+  'headRefOid',
+  'state',
+] as const satisfies readonly Field[];
 
 /** Ignored directories a removal may delete: build output and caches. */
 export const DISPOSABLE = [
@@ -100,7 +109,7 @@ export function unsafeIgnored(
  */
 export function judgeWorktree(
   worktree: Worktree,
-  prs: readonly PullRequest[],
+  prs: readonly SweptPullRequest[],
   inUse: boolean,
   options: SweepOptions,
 ): Verdict {
@@ -122,7 +131,7 @@ export function judgeWorktree(
  */
 export function mergedBranch(
   entry: WorktreeEntry,
-  prs: readonly PullRequest[],
+  prs: readonly SweptPullRequest[],
 ): string | undefined {
   if (
     entry.main ||
@@ -137,7 +146,7 @@ export function mergedBranch(
 
 function judgeClean(
   worktree: Worktree,
-  prs: readonly PullRequest[],
+  prs: readonly SweptPullRequest[],
   inUse: boolean,
   options: SweepOptions,
 ): Verdict {
@@ -169,9 +178,9 @@ function judgeClean(
 /** The newest PR (highest number) whose head is `branch`. */
 function newestPr(
   branch: string | undefined,
-  prs: readonly PullRequest[],
-): PullRequest | undefined {
-  let newest: PullRequest | undefined;
+  prs: readonly SweptPullRequest[],
+): SweptPullRequest | undefined {
+  let newest: SweptPullRequest | undefined;
   for (const pr of prs) {
     if (branch === undefined || pr.headRefName !== branch) continue;
     if (newest === undefined || pr.number > newest.number) newest = pr;
@@ -198,12 +207,7 @@ export interface WorktreeEntry {
   readonly main: boolean;
 }
 
-export interface PullRequest {
-  readonly number: number;
-  readonly headRefName: string;
-  readonly headRefOid: string;
-  readonly state: 'OPEN' | 'MERGED' | 'CLOSED';
-}
+export type SweptPullRequest = Pick<PullRequest, (typeof SWEPT)[number]>;
 
 export interface Verdict {
   readonly action: 'remove' | 'keep' | 'review';

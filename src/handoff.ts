@@ -44,13 +44,6 @@ import {
 } from './handoff/body-check.ts';
 import type { BodyRules } from './handoff/body-check.ts';
 import {
-  editBody,
-  openPullRequestsOnto,
-  pullRequest,
-  pullRequestsForCommit,
-} from './handoff/gh.ts';
-import type { Gh, PullRequest } from './handoff/gh.ts';
-import {
   BodyError,
   readSection,
   upsertSection,
@@ -64,6 +57,9 @@ import {
 } from './handoff/stack-section.ts';
 import { stackOf, stackOrder } from './handoff/stack-walk.ts';
 import { readHarnessConfig } from './harness-config.ts';
+import { DESCRIPTION, HostError } from './host/code-host.ts';
+import type { CodeHost, Description } from './host/code-host.ts';
+import { githubHost } from './host/github.ts';
 import { parsePlan, planPaths } from './plan.ts';
 import type { PlanTask } from './plan.ts';
 import { effectiveLint } from './toolchains/toolchain.ts';
@@ -107,10 +103,12 @@ export async function handoff(
   const context: Context = {
     io,
     cwd,
-    gh: {
+    env,
+    host: githubHost({
       cwd,
-      env: options.repo === undefined ? env : { ...env, GH_REPO: options.repo },
-    },
+      env,
+      repo: options.repo,
+    }),
     rules: agentRules(
       (await readHarnessConfig(await repoRoot(cwd, env))).prBody,
       env,
@@ -119,7 +117,8 @@ export async function handoff(
   try {
     return await runMode(options, context);
   } catch (error) {
-    if (!(error instanceof BodyError)) throw error;
+    if (!(error instanceof BodyError || error instanceof HostError))
+      throw error;
     io.error(`handoff: ${error.message}`);
     return 1;
   }
@@ -198,7 +197,7 @@ async function showPlan(
   options: HandoffOptions,
   context: Context,
 ): Promise<number> {
-  const root = await repoRoot(context.cwd, context.gh.env);
+  const root = await repoRoot(context.cwd, context.env);
   const fromBranch = branchPlan(await currentBranch(context));
   const slug = options.slug ?? fromBranch?.slug;
   const paths = slug === undefined ? undefined : planPaths(slug, root);
@@ -265,14 +264,14 @@ async function write(
     { before: ATTRIBUTION },
   );
   const problems = [
-    ...refusal(pr, pr.body, after, await closesIssues(pr, context.gh)),
+    ...refusal(pr, pr.body, after, await closesIssues(pr, context.host)),
     ...(context.rules.lessons === 'warn'
       ? []
       : lessonProblems(after).map((problem) => `PR #${pr.number}: ${problem}`)),
   ];
   if (problems.length > 0) throw new Refusal(problems.join('\n'));
   warn(pr, after, context);
-  await editBody(pr.number, after, context.gh);
+  await context.host.editPullRequest(pr.number, { body: after });
   context.io.log(`handoff: updated PR #${pr.number}`);
   return 0;
 }
@@ -310,11 +309,11 @@ async function writeStack(
     throw new Refusal(
       `PR #${start.number} is ${start.state}; only open PRs form a stack`,
     );
-  const open = await stackOf(start, context.gh, (line) =>
+  const open = await stackOf(start, context.host, (line) =>
     context.io.error(line),
   );
   const stack = stackOrder(open);
-  const root = await repoRoot(context.cwd, context.gh.env);
+  const root = await repoRoot(context.cwd, context.env);
   const edits: Edit[] = [];
   const top = open.at(-1)?.number;
   const issue = open
@@ -340,7 +339,7 @@ async function writeStack(
   if (problems.length > 0) throw new Refusal(problems.join('\n'));
   for (const { pr, after } of edits) {
     warn(pr, after, context);
-    await editBody(pr.number, after, context.gh);
+    await context.host.editPullRequest(pr.number, { body: after });
     context.io.log(`handoff: stack updated in PR #${pr.number}`);
   }
   if (edits.length === 0)
@@ -357,7 +356,7 @@ async function check(
   const problems = pullRequestBodyProblems(
     pr.body,
     context.rules,
-    await closesIssues(pr, context.gh),
+    await closesIssues(pr, context.host),
   );
   if (problems.length > 0)
     throw new Refusal(
@@ -368,9 +367,10 @@ async function check(
 }
 
 /** Whether `pr` may close issues: no open PR is stacked on its branch. */
-async function closesIssues(pr: PullRequest, gh: Gh): Promise<boolean> {
+async function closesIssues(pr: Description, host: CodeHost): Promise<boolean> {
   if (pr.headRefName === '') return true;
-  return (await openPullRequestsOnto(pr.headRefName, gh)).length === 0;
+  const above = await host.pullRequestsOnto(pr.headRefName, DESCRIPTION);
+  return above.length === 0;
 }
 
 async function showLine(ref: LineRef, context: Context): Promise<number> {
@@ -386,7 +386,7 @@ async function showLine(ref: LineRef, context: Context): Promise<number> {
       '--',
       ref.path,
     ],
-    { cwd: context.cwd, env: context.gh.env },
+    { cwd: context.cwd, env: context.env },
   );
   if (blame.code !== 0) {
     if (/no such path .* in HEAD/.test(blame.stderr)) {
@@ -407,13 +407,13 @@ async function showLine(ref: LineRef, context: Context): Promise<number> {
       .find((line) => line.startsWith('summary '))
       ?.slice('summary '.length) ?? '';
   context.io.log(`Commit ${sha.slice(0, 7)} ${subject}`);
-  let numbers = await pullRequestsForCommit(sha, context.gh);
+  let numbers = await context.host.pullRequestsForCommit(sha);
   const fromSubject = /\(#(\d+)\)\s*$/.exec(subject)?.[1];
   if (numbers.length === 0 && fromSubject !== undefined)
     numbers = [Number(fromSubject)];
-  const prs: PullRequest[] = [];
+  const prs: Description[] = [];
   for (const number of numbers) {
-    const pr = await pullRequest(String(number), context.gh);
+    const pr = await context.host.pullRequest(number, DESCRIPTION);
     if (pr) prs.push(pr);
   }
   if (prs.length === 0)
@@ -431,13 +431,13 @@ async function showLine(ref: LineRef, context: Context): Promise<number> {
 }
 
 /** The handoff of a PR as printed: its line, then the handoff text. */
-function renderHandoff(pr: PullRequest): string {
+function renderHandoff(pr: Description): string {
   return [prLine(pr), '', handoffContent(sectionOf(pr)) ?? EMPTY].join('\n');
 }
 
 /** What a write of `after` over `before` would break, one line each. */
 function refusal(
-  pr: PullRequest,
+  pr: Description,
   before: string,
   after: string,
   closes: boolean,
@@ -448,7 +448,7 @@ function refusal(
   ].map((problem) => `PR #${pr.number}: ${problem}`);
 }
 
-function warn(pr: PullRequest, body: string, context: Context): void {
+function warn(pr: Description, body: string, context: Context): void {
   for (const warning of bodyWarnings(body, context.rules))
     context.io.error(`handoff: warning: PR #${pr.number}: ${warning}`);
 }
@@ -456,14 +456,17 @@ function warn(pr: PullRequest, body: string, context: Context): void {
 async function prOf(
   ref: number | undefined,
   context: Context,
-): Promise<PullRequest> {
+): Promise<Description> {
   if (ref !== undefined) {
-    const pr = await pullRequest(String(ref), context.gh);
+    const pr = await context.host.pullRequest(ref, DESCRIPTION);
     if (!pr) throw new Refusal(`no PR #${ref}`);
     return pr;
   }
   const branch = await currentBranch(context);
-  const pr = branch === '' ? undefined : await pullRequest(branch, context.gh);
+  const pr =
+    branch === ''
+      ? undefined
+      : await context.host.pullRequest(branch, DESCRIPTION);
   if (!pr)
     throw new Refusal(
       `no PR for ${branch === '' ? 'a detached HEAD' : branch}; open a draft PR first (loopfactory stack open)`,
@@ -471,7 +474,7 @@ async function prOf(
   return pr;
 }
 
-function sectionOf(pr: PullRequest): string | undefined {
+function sectionOf(pr: Description): string | undefined {
   try {
     return readSection(pr.body, SECTION);
   } catch (error) {
@@ -508,7 +511,7 @@ export function branchPlan(
 async function currentBranch(context: Context): Promise<string> {
   const result = await exec(['git', 'branch', '--show-current'], {
     cwd: context.cwd,
-    env: context.gh.env,
+    env: context.env,
   });
   return result.code === 0 ? result.stdout.trim() : '';
 }
@@ -521,7 +524,7 @@ async function repoRoot(cwd: string, env: Env): Promise<string> {
   return result.code === 0 ? result.stdout.trim() : cwd;
 }
 
-function prLine(pr: PullRequest): string {
+function prLine(pr: Description): string {
   return `PR #${pr.number} ${pr.title} (${pr.state}) ${pr.url}`;
 }
 
@@ -550,12 +553,13 @@ interface LineRef {
 interface Context {
   readonly io: Io;
   readonly cwd: string;
-  readonly gh: Gh;
+  readonly env: Env;
+  readonly host: CodeHost;
   readonly rules: BodyRules;
 }
 
 interface Edit {
-  readonly pr: PullRequest;
+  readonly pr: Description;
   readonly before: string;
   readonly after: string;
   readonly closes: boolean;

@@ -51,6 +51,7 @@ import {
   runChangedTools,
   toolchainProjects,
 } from './affected.ts';
+import { checkBase } from './check/base.ts';
 import {
   BASELINE_FILE,
   checkBaseline,
@@ -393,6 +394,7 @@ async function runRules(
     safely('branch', async () =>
       checkBranch(await branchName(root, env), await pinnedBranch(root, env)),
     ),
+    safely('base', async () => checkBase(root, env)),
     safely('pr-title', async () => checkPrTitle(await title)),
     safely('pr-body', async () => checkPrBody(root, config.prBody, env)),
     safely('caused-by', async () => checkCausedBy(await title, root, env)),
