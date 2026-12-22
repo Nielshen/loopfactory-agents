@@ -9,7 +9,7 @@
  * locally. A missing or other version is a finding, never a silent pass, and
  * so is a scan that failed or whose report cannot be read.
  */
-import { access, constants, readFile } from 'node:fs/promises';
+import { access, constants, lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isSkippedByName, withCopies } from './scan-copies.ts';
@@ -74,7 +74,9 @@ async function leaksIn(scanner: Scanner): Promise<Finding[]> {
     for (const file of files) {
       const path = join(scanner.root, file);
       try {
-        if (isSkippedByName(file)) await copies.add(file, await readFile(path));
+        // The scanner does not follow a link, which can lead out of the repo.
+        if (isSkippedByName(file) && !(await lstat(path)).isSymbolicLink())
+          await copies.add(file, await readFile(path));
         else await access(path, constants.R_OK);
       } catch {
         unread.push({

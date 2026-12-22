@@ -179,6 +179,13 @@ describe('files that hide from the scan', () => {
       expect((await checkSecrets(root, mode)).findings).toEqual([]);
   });
 
+  test('a link with such a name does not lead the scan out of the repo', async () => {
+    const outside = await repoWith('key.txt', `const t = '${FAKE_TOKEN}';\n`);
+    const root = await repoWith('clean.ts', 'x\n');
+    await symlink(join(outside, 'key.txt'), join(root, 'link.gz'));
+    expect((await checkSecrets(root, 'files')).findings).toEqual([]);
+  });
+
   test('two staged names that differ only in case are both scanned', async () => {
     const root = await repoWith('blob', `const t = '${FAKE_TOKEN}';\n`);
     const { stdout } = await exec(['git', 'hash-object', '-w', 'blob'], {

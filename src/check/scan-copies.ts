@@ -43,8 +43,9 @@ export async function withCopies<T>(
   try {
     return await use(new Copies(dir));
   } finally {
-    for (const off of handlers) off();
+    // The handlers go last: a signal during the removal would leave copies.
     remove();
+    for (const off of handlers) off();
   }
 }
 
