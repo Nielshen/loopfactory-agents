@@ -40,13 +40,16 @@
  * no model. It fails closed: a hook that crashes or times out lets the
  * command run, so an error, a line it cannot read to its end, commands of
  * more than `MAX_COMMAND` characters (heredoc text does not count) and an
- * unreadable event are answered with `ask`; so is a line that slow repo
- * patterns keep busy for `MAX_MS` (the engine bounds one match itself).
+ * unreadable event are answered with `ask`. The regex engine reports a
+ * match it gave up on as no match, so a match over `MAX_MATCH_MS` asks too;
+ * a repo's patterns run on a thread that `MAX_MS` bounds, since a match may
+ * also never end.
  *
  * Cost: one Bun start (about 8 ms) per `Bash`, `Read` or `Grep` call, no
  * tokens unless it asks.
  */
 import { join } from 'node:path';
+import { jqReads } from './jq-reads.ts';
 import { readShell, unquote } from './shell-lines.ts';
 import type { Stage } from './shell-lines.ts';
 
@@ -55,7 +58,12 @@ const MAX_COMMAND = 16 * 1024;
 /** The same for the whole text, heredoc bodies included. */
 const MAX_TEXT = 1024 * 1024;
 /** Well below the hook entry's timeout, which would let the command run. */
-const MAX_MS = 1000;
+const MAX_MS = 1500;
+/**
+ * The engine gives a match up after about 250 ms and more, measured with Bun
+ * 1.4.5; the default patterns need under 10 ms on the longest command.
+ */
+const MAX_MATCH_MS = 100;
 /** The longest dump the answer quotes. */
 const MAX_SHOWN = 200;
 
@@ -76,9 +84,6 @@ const DEFAULT_COMMANDS: readonly string[] = [
   String.raw`^sed\s(?!(?:.*\s)?(?:-[a-z]*i|--in-place))(?=.*${SECRET_FILE})`,
   String.raw`^(?:env|printenv)(?:\s+${ENV_OPT})*$`,
   String.raw`^(?:set|export(?:\s+-p)?|declare\s+-[a-z]*[px][a-z]*)$`,
-  // The first operand of jq is its filter, where `.env` is a field and `env` the environment.
-  String.raw`^jq\s+(?:-\S+\s+)*(?:'[^']*'|"[^"]*"|[^\s'"-]\S*)\s.*${SECRET_FILE}`,
-  String.raw`^jq\s(?:.*[^\w.])?env\b`,
   String.raw`^printenv\s+(?:.*\s)?${SECRET_NAME}`,
   String.raw`^(?:echo|printf)\b[\s\S]*\$\{?${SECRET_NAME}`,
   String.raw`^(?:bun|node|deno|python\d*(?:\.\d+)?|ruby|perl|php)${INLINE_SCRIPT}(?:${SECRET_FILE}|${INLINE_ENV})`,
@@ -124,6 +129,8 @@ const INERT =
   /^(?:cd|ls|echo|printf|grep|egrep|rg|jq|cat|head|tail|wc|sort|uniq)$/;
 /** Quoting that shells read differently, or that `readShell` reads only roughly. */
 const AMBIGUOUS = /[`#]|\$['"{]|<<|\bcase\b/;
+/** One quoted string and nothing else, with no expansion in it. */
+const PLAIN_QUOTED = /^(?:'[^']*'|"(?:\\[\s\S]|[^"\\$`])*")$/;
 const MESSAGE_FLAG = /^(?:-m|--message|--body|--title|--notes)$/;
 /** `-t` and `-b` are the title and body only for git and gh. */
 const SHORT_FLAG = /^-[tb]$/;
@@ -140,6 +147,8 @@ const LOOSE_MESSAGE = new RegExp(
 );
 /** An output redirection and its target (including fd duplications like `2>&1`): a write prints nothing. */
 const REDIRECT = /(?:\d|&)?>>?\s*(?:&(?:\d+|-)|'[^']*'|"[^"]*"|[^\s;&|<>]+)/g;
+/** A redirection of stdout: `>`, `1>`, `&>`, `1<&2`, and not `2>` or `2>>`. */
+const MOVES_STDOUT = /(?:^|[^\d>])(?:0*1)?>|(?:^|\D)0*1<[>&]/;
 const FILE_TOOLS: Readonly<Record<string, readonly string[]>> = {
   Read: ['file_path'],
   Grep: ['path', 'glob'],
@@ -148,6 +157,8 @@ const FILE_TOOLS: Readonly<Record<string, readonly string[]>> = {
 if (import.meta.main) {
   const answer = await answerTo(await Bun.stdin.text()).catch(unread);
   if (answer !== undefined) console.log(JSON.stringify(answer));
+  // A worker that is still busy would keep the process alive.
+  process.exit(0);
 }
 
 async function answerTo(text: string): Promise<Ask | undefined> {
@@ -155,7 +166,34 @@ async function answerTo(text: string): Promise<Ask | undefined> {
   const root =
     process.env.CLAUDE_PROJECT_DIR ??
     (isRecord(event) && typeof event.cwd === 'string' ? event.cwd : '');
-  return decide(event, root === '' ? [] : await repoCommands(root));
+  const answer = decide(event);
+  if (answer !== undefined || root === '') return answer;
+  const extra = await repoCommands(root);
+  return extra.length === 0 ? undefined : decideInTime(event, extra);
+}
+
+/** `decide` on a thread of its own: an `ask` when it takes too long. */
+async function decideInTime(
+  event: unknown,
+  extra: readonly string[],
+): Promise<Ask | undefined> {
+  const worker = new Worker(new URL('secret-guard-worker.ts', import.meta.url));
+  const answer = new Promise<Ask | undefined>((resolve, reject) => {
+    worker.addEventListener(
+      'message',
+      (message: MessageEvent<Ask | undefined>) => {
+        resolve(message.data);
+      },
+    );
+    worker.addEventListener('error', () => {
+      reject(new Error("the repo's patterns failed"));
+    });
+  });
+  const late = Bun.sleep(MAX_MS).then(() => {
+    throw new Error(`the repo's patterns took longer than ${MAX_MS} ms`);
+  });
+  worker.postMessage({ event, extra }, []);
+  return Promise.race([answer, late]);
 }
 
 function parsed(text: string): unknown {
@@ -241,18 +279,20 @@ export function findDump(
   const queue: Line[] = [{ text: line }];
   let complete = true;
   let budget = 4 * MAX_COMMAND;
-  const deadline = performance.now() + MAX_MS;
   const matches = (text: string): boolean =>
     text !== '' &&
     compiled.some((pattern) => {
-      if (performance.now() > deadline)
-        throw new Error(`its patterns took longer than ${MAX_MS} ms`);
-      return pattern.test(text);
+      const start = performance.now();
+      if (pattern.test(text)) return true;
+      if (performance.now() - start > MAX_MATCH_MS)
+        throw new Error('a pattern took too long to match');
+      return false;
     });
   for (const item of queue) {
-    if (seen.has(item.text)) continue;
-    seen.add(item.text);
     const heredoc = item.heredoc === true;
+    const key = `${heredoc ? 'heredoc' : 'line'} ${item.text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const read = readShell(item.text, { limit: MAX_COMMAND, heredoc });
     const stages = read.pipelines.map((pipeline) => pipeline.map(strictStage));
     const loose =
@@ -279,8 +319,9 @@ function dumpOf(
   matches: (text: string) => boolean,
 ): string | undefined {
   return pipeline.find(
-    ({ text, scripts }, index) =>
-      [text, ...scripts].some(matches) && pipeline[index + 1]?.counts !== true,
+    ({ text, scripts, reads, redirected }, index) =>
+      (reads || [text, ...scripts].some(matches)) &&
+      (redirected || pipeline[index + 1]?.counts !== true),
   )?.text;
 }
 
@@ -315,18 +356,39 @@ function strictStage(stage: Stage): Command {
       throw new Error(`its script is longer than ${MAX_COMMAND} characters`);
     scripts.push(`${name} -e ${body}`);
   }
-  return { text, counts: counts(stage.words.join(' ')), scripts, lines };
+  return {
+    text,
+    reads: name === 'jq' && jqReadsSecret(stage.words),
+    counts: counts(stage.words.join(' ')),
+    redirected: stage.redirected,
+    scripts,
+    lines,
+  };
 }
 
-/** The quoted value of a message flag is text; a substitution in it is a command of its own. */
+/** Whether a `jq` call, whatever stands before the program, reads a secret. */
+function jqReadsSecret(words: readonly string[]): boolean {
+  const start = words.findIndex((word) => basename(word) === 'jq');
+  const { environment, files } = jqReads(words.slice(start + 1).map(unquote));
+  const secret = new RegExp(`^(?:.*/)?${SECRET_FILE}`, 's');
+  return environment || files.some((file) => secret.test(file));
+}
+
+/** A message argument that is one plain quoted string is text, unless the program prints it. */
 function withoutMessages(words: readonly string[], name: string): string[] {
+  if (INERT.test(name)) return [...words];
   const short = name === 'git' || name === 'gh';
   const isFlag = (word: string): boolean =>
     MESSAGE_FLAG.test(word) || (short && SHORT_FLAG.test(word));
   return words.map((word, index) => {
-    if (/^['"]/.test(word)) return isFlag(words[index - 1] ?? '') ? "''" : word;
-    const value = /^(-[\w-]+)=['"]/.exec(word);
-    return value !== null && isFlag(value[1] ?? '') ? `${value[1]}=''` : word;
+    if (PLAIN_QUOTED.test(word))
+      return isFlag(words[index - 1] ?? '') ? "''" : word;
+    const flag = /^-[\w-]+(?==)/.exec(word)?.[0];
+    return flag !== undefined &&
+      isFlag(flag) &&
+      PLAIN_QUOTED.test(word.slice(flag.length + 1))
+      ? `${flag}=''`
+      : word;
   });
 }
 
@@ -366,7 +428,9 @@ function loosePipelines(line: string): Command[][] {
           const inner = LOOSE_INNER.exec(stage)?.[2];
           return {
             text: stage,
+            reads: false,
             counts: counts(part),
+            redirected: MOVES_STDOUT.test(part),
             scripts: [],
             lines: inner === undefined ? [] : [{ text: inner, loose: true }],
           };
@@ -499,7 +563,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** One simple command, with what it runs besides itself. */
 interface Command {
   readonly text: string;
+  /** Reads a secret by its arguments, whatever the patterns say. */
+  readonly reads: boolean;
   readonly counts: boolean;
+  /** Its stdout does not reach the next command, so a counter there hides nothing. */
+  readonly redirected: boolean;
   readonly scripts: readonly string[];
   readonly lines: Line[];
 }

@@ -34,7 +34,7 @@ export function readShell(
     endWord(frame);
     frame.redirect = false;
     frame.pipeline.push(frame.stage);
-    frame.stage = { words: [], heredocs: [] };
+    frame.stage = { words: [], heredocs: [], redirected: false };
   };
   const endPipeline = (): void => {
     endStage();
@@ -130,11 +130,14 @@ export function readShell(
         if (next === char) index += 1;
       }
     } else if (char === '>') {
-      if (/^\d+$/.test(frame.word)) frame.word = '';
+      // `>`, `1>` and `&>` move stdout; a pipe behind it gets nothing.
+      if (takeDescriptor(frame) !== 'other') frame.stage.redirected = true;
       endWord(frame);
       while (/[>|&]/.test(text[index] ?? '')) index += 1;
       frame.redirect = text[index] !== '(';
     } else if (char === '<') {
+      // `1<&2` and `1<>file` move stdout too.
+      if (takeDescriptor(frame) === 'stdout') frame.stage.redirected = true;
       endWord(frame);
       if (next === '<' && text[index + 1] === '<') {
         frame.stage.words.push('<<<');
@@ -150,7 +153,8 @@ export function readShell(
       }
     } else {
       frame.word += char;
-      if (char === '$') dollar = start;
+      // `$$` is the process id, so the quote after it is a plain one.
+      if (char === '$') dollar = dollar === start - 1 ? -1 : start;
     }
     if (counted) length += index - start;
     if (length > options.limit)
@@ -169,12 +173,20 @@ function newFrame(close: Frame['close'], quote: Frame['quote']): Frame {
     quote,
     word: '',
     redirect: false,
-    stage: { words: [], heredocs: [] },
+    stage: { words: [], heredocs: [], redirected: false },
     pipeline: [],
     pending: [],
     parens: 0,
     arithmetic: 0,
   };
+}
+
+/** Takes the number before a redirection, which is no word of the command. */
+function takeDescriptor(frame: Frame): 'none' | 'stdout' | 'other' {
+  if (!/^\d+$/.test(frame.word)) return 'none';
+  const descriptor = Number(frame.word);
+  frame.word = '';
+  return descriptor === 1 ? 'stdout' : 'other';
 }
 
 /** Ends the word; the target of an output redirection is dropped, a write prints nothing. */
@@ -288,5 +300,7 @@ interface Pending {
 /** One simple command: its words as written, without output redirections. */
 export interface Stage {
   readonly words: string[];
+  /** Its stdout goes somewhere else than to the next command. */
+  redirected: boolean;
   readonly heredocs: { readonly body: string; readonly expands: boolean }[];
 }

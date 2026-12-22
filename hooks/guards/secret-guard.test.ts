@@ -150,6 +150,72 @@ describe('secret guard: guard-blocks-dump', () => {
     ).toEqual([]);
   });
 
+  test('a dump that is sent past the counter is held', () => {
+    expect(
+      passing([
+        'cat .env >&2 | wc -l',
+        'cat .env 1>&2 | wc -l',
+        'cat .env 1<&2 | wc -l',
+        'cat id_rsa >&2 | grep -q x',
+        'op read a >&2 | grep -c x',
+        'kubectl get secret x -o yaml >&2 | wc -l',
+        'cat .env > /dev/stderr | wc -l',
+        'cat .env &>/dev/tty | wc -l',
+        'cat .env 3>&1 >&2 | wc -l',
+        'cat .env 1<>/dev/stderr | wc -l',
+        'bash -c "cat .env >&2 | wc -l"',
+      ]),
+    ).toEqual([]);
+  });
+
+  test('a message flag hides only a plain quoted text', () => {
+    expect(
+      passing([
+        'echo --title "Deploy key: "$DEPLOY_KEY',
+        'echo -m "x"$GITHUB_TOKEN',
+        'echo -m "$API_TOKEN $(echo x)"',
+        'echo -m "$API_TOKEN"',
+        "cat --body ''.env",
+        "cat -m 'x' .env",
+      ]),
+    ).toEqual([]);
+  });
+
+  test('the same text as a heredoc and as a command line is read twice', () => {
+    expect(
+      passing([
+        "cat <<EOF\ncat .env\nEOF\nsh -c $'cat .env\\n'",
+        "echo $$'\\'; cat .env; echo '",
+      ]),
+    ).toEqual([]);
+  });
+
+  test('jq is held for a secret file or the whole environment only', () => {
+    expect(
+      passing([
+        'jq . .env',
+        'jq . < credentials.json',
+        "jq -n --rawfile f .env '$f'",
+        'jq -n env',
+        "jq -n '[.a, env]'",
+        "jq -n '{x: env}'",
+        "jq -n 'env | keys'",
+        `jq -n '"\\(env.HOME)"'`,
+        "jq --arg a b '$ENV' x.json",
+      ]),
+    ).toEqual([]);
+    const allowed = [
+      'jq . env.json',
+      "jq '.x' config/env.json",
+      "jq '.spec.containers[0] | {name, env}' pod.json",
+      `jq '.[] | select(.name=="env")' a.json`,
+      "jq --arg env dev '.[$env]' a.json",
+      "jq '.env.NAME, .a.env' a.json",
+      "jq '{env: .a}' a.json",
+    ];
+    expect(passing(allowed)).toEqual(allowed);
+  });
+
   test('a command line handed to another program is read', () => {
     expect(
       passing([
@@ -304,6 +370,8 @@ describe('secret guard: guard-blocks-dump', () => {
       'printenv -0 HOME',
       'env -0 | wc -l',
       'cat .env 2>&1 | wc -l',
+      'cat .env 2>/dev/null | wc -l',
+      'cat .env 2>>log | wc -l',
       'env 2>&1 | wc -l',
       'bun -e "console.log(1 + 2)"',
       'bun -e "console.log(\'staging env\')"',
@@ -395,14 +463,12 @@ describe('secret guard: guard-blocks-dump', () => {
       ).toBe('ask');
   });
 
-  test('slow repo patterns end in ask before the hook times out', () => {
-    const slow = Array.from({ length: 20 }, () => String.raw`(a+)+$`);
-    const start = performance.now();
-    const answer = decide(bash(`echo ${'a'.repeat(60)}!`), slow);
-    expect(performance.now() - start).toBeLessThan(4500);
-    expect(answer?.hookSpecificOutput.permissionDecisionReason).toContain(
-      'could not read',
-    );
+  test('a repo pattern whose match gives up is held', () => {
+    const line = `echo ${'a'.repeat(60)}!`;
+    expect(
+      decide(bash(line), [String.raw`(a+)+$`])?.hookSpecificOutput
+        .permissionDecisionReason,
+    ).toContain('could not read');
   });
 
   test("a repo's own patterns extend the list; an invalid one is skipped", () => {
@@ -416,6 +482,27 @@ describe('secret guard: guard-blocks-dump', () => {
 });
 
 describe('secret guard: repo config', () => {
+  test('a repo pattern that never ends is answered before the hook times out', async () => {
+    const root = await testTempDir('secret-guard-');
+    await writeFile(
+      join(root, 'harness.config.ts'),
+      "export default { secretGuard: { commands: ['a*a*a*a*b'] } };\n",
+    );
+    const start = performance.now();
+    const result = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, 'secret-guard.ts')],
+      {
+        stdin: new TextEncoder().encode(
+          JSON.stringify(bash(`echo ${'a'.repeat(3000)}`)),
+        ),
+        env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+      },
+    );
+    expect(performance.now() - start).toBeLessThan(4000);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain('"ask"');
+  });
+
   test('secretGuard.commands is read without running the file', async () => {
     const root = await testTempDir('secret-guard-');
     try {
