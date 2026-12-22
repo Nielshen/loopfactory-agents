@@ -22,10 +22,11 @@ import {
   pullRequestBodyProblems,
 } from '../handoff/body-check.ts';
 import type { BodyRules } from '../handoff/body-check.ts';
-import { openPullRequestsOnto } from '../handoff/gh.ts';
 import { ciHost } from '../host/ci.ts';
+import { DESCRIPTION } from '../host/code-host.ts';
+import { githubHost } from '../host/github.ts';
 import { effectiveLint } from '../toolchains/toolchain.ts';
-import { exec, isRecord, passed } from './shared.ts';
+import { isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
 
 const RULE = 'pr-body';
@@ -42,7 +43,10 @@ export async function checkPrBody(
   let closes = true;
   if (found.head !== undefined) {
     try {
-      const above = await openPullRequestsOnto(found.head, { cwd: root, env });
+      const above = await githubHost({ cwd: root, env }).pullRequestsOnto(
+        found.head,
+        DESCRIPTION,
+      );
       closes = above.length === 0;
     } catch {
       notices.push(
@@ -71,19 +75,11 @@ export async function prBody(
   if (file !== undefined && file !== '')
     return { body: await readFile(file, 'utf8'), head: undefined };
   if (ciHost(env) !== undefined) return eventBody(env.GITHUB_EVENT_PATH);
-  const viewed = await exec(
-    ['gh', 'pr', 'view', '--json', 'body,headRefName,state'],
-    { cwd: root, env },
-  );
-  if (viewed.code !== 0) return undefined;
-  const parsed: unknown = JSON.parse(viewed.stdout);
-  if (!isRecord(parsed) || typeof parsed.body !== 'string') return undefined;
-  if (parsed.state !== 'OPEN') return undefined;
-  return {
-    body: parsed.body,
-    head:
-      typeof parsed.headRefName === 'string' ? parsed.headRefName : undefined,
-  };
+  const viewed = await githubHost({ cwd: root, env })
+    .pullRequest(undefined, ['body', 'headRefName', 'state'])
+    .catch(() => undefined);
+  if (viewed?.state !== 'OPEN') return undefined;
+  return { body: viewed.body, head: viewed.headRefName };
 }
 
 async function eventBody(

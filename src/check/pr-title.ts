@@ -5,7 +5,8 @@
  */
 import { readFile } from 'node:fs/promises';
 import { ciHost } from '../host/ci.ts';
-import { exec, isRecord, passed } from './shared.ts';
+import { githubHost } from '../host/github.ts';
+import { isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
 
 const RULE = 'pr-title';
@@ -52,14 +53,7 @@ async function fullTitle(source: TitleSource): Promise<string | undefined> {
   if (fromEnv !== undefined && fromEnv !== '') return fromEnv;
   if (ciHost(source.env) !== undefined)
     return eventTitle(source.env.GITHUB_EVENT_PATH);
-  const viewed = await exec(
-    ['gh', 'pr', 'view', '--json', 'title', '--jq', '.title'],
-    {
-      cwd: source.root,
-    },
-  );
-  const title = viewed.stdout.trim();
-  return viewed.code === 0 && title !== '' ? title : undefined;
+  return githubHost({ cwd: source.root, env: source.env }).currentTitle();
 }
 
 async function eventTitle(

@@ -20,10 +20,13 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Io } from './check.ts';
-import { exec, isRecord } from './check/shared.ts';
+import { exec } from './check/shared.ts';
 import { readHarnessConfig } from './harness-config.ts';
+import { HostError } from './host/code-host.ts';
+import { githubHost } from './host/github.ts';
 import {
   DISPOSABLE,
+  SWEPT,
   inUseWorktrees,
   judgeWorktree,
   mergedBranch,
@@ -32,7 +35,7 @@ import {
   unsafeIgnored,
 } from './sweep/judge.ts';
 import type {
-  PullRequest,
+  SweptPullRequest,
   Verdict,
   Worktree,
   WorktreeEntry,
@@ -198,36 +201,22 @@ export async function inspect(
 }
 
 /**
- * The PRs of each branch (any state) through `gh`, asked branch by branch so
- * no PR falls past a list limit; the reason as a string when `gh` fails.
+ * The PRs of each branch (any state), asked branch by branch so
+ * no PR falls past a list limit; the reason as a string when the host fails.
  */
 async function pullRequests(
   branches: readonly string[],
   root: string,
   env: Env,
-): Promise<PullRequest[] | string> {
-  const prs: PullRequest[] = [];
-  for (const branch of new Set(branches)) {
-    const listed = await exec(
-      [
-        'gh',
-        'pr',
-        'list',
-        '--head',
-        branch,
-        '--state',
-        'all',
-        '--json',
-        'number,headRefName,headRefOid,state',
-      ],
-      { cwd: root, env },
-    );
-    if (listed.code !== 0)
-      return listed.stderr.trim() || `gh exited ${listed.code}`;
-    const parsed: unknown = JSON.parse(listed.stdout);
-    if (!Array.isArray(parsed) || !parsed.every(isPullRequest))
-      return 'gh returned an unexpected PR list';
-    prs.push(...parsed);
+): Promise<SweptPullRequest[] | string> {
+  const host = githubHost({ cwd: root, env });
+  const prs: SweptPullRequest[] = [];
+  try {
+    for (const branch of new Set(branches))
+      prs.push(...(await host.pullRequestsOf(branch, SWEPT)));
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    return error.detail;
   }
   return prs;
 }
@@ -248,7 +237,7 @@ export async function processCwds(env: Env): Promise<string[]> {
  */
 async function deleteBranch(
   entry: WorktreeEntry,
-  prs: readonly PullRequest[],
+  prs: readonly SweptPullRequest[],
   root: string,
   env: Env,
   io: Io,
@@ -268,18 +257,6 @@ async function deleteBranch(
   }
   io.error(`sweep: kept branch ${branch}: ${deleted.stderr.trim()}`);
   return false;
-}
-
-function isPullRequest(value: unknown): value is PullRequest {
-  return (
-    isRecord(value) &&
-    typeof value.number === 'number' &&
-    typeof value.headRefName === 'string' &&
-    typeof value.headRefOid === 'string' &&
-    (value.state === 'OPEN' ||
-      value.state === 'MERGED' ||
-      value.state === 'CLOSED')
-  );
 }
 
 async function mtime(path: string): Promise<number> {

@@ -35,14 +35,15 @@
  * Exit codes: 0 done; 1 stopped; 2 usage error.
  */
 import type { Io } from './check.ts';
-import { TIMED_OUT, isRecord } from './check/shared.ts';
 import { handoff } from './handoff.ts';
 import { pullRequestBodyProblems } from './handoff/body-check.ts';
-import { NO_PR, run as runGh } from './handoff/gh.ts';
-import type { Gh } from './handoff/gh.ts';
 import { listedStack } from './handoff/stack-section.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import type { HarnessConfig } from './harness-config.ts';
+import { HostError } from './host/code-host.ts';
+import type { CodeHost, Field, PullRequest } from './host/code-host.ts';
+import { githubHost } from './host/github.ts';
+import type { Gh } from './host/github.ts';
 import { DEFAULT_MERGE_CHECK, checkMergeResult } from './stack/merge-check.ts';
 import {
   StackStop,
@@ -51,8 +52,6 @@ import {
   mergeInto,
   worktreeOf,
 } from './stack/merge-git.ts';
-import { parseView } from './stack/pr-view.ts';
-import type { PrView } from './stack/pr-view.ts';
 import {
   refuseForeignAuthor,
   refuseForeignPusher,
@@ -72,8 +71,21 @@ const MERGE_TIMEOUT_MS = 120_000;
 /** How long a pushed PR's checks may take: 90 polls of 20 s, 30 minutes. */
 const CHECK_TRIES = 90;
 const CHECK_POLL_MS = 20_000;
-const VIEW_FIELDS =
-  'number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,mergeCommit,body,statusCheckRollup';
+const VIEW_FIELDS = [
+  'number',
+  'state',
+  'isDraft',
+  'isCrossRepository',
+  'baseRefName',
+  'headRefName',
+  'headRefOid',
+  'mergeable',
+  'mergeStateStatus',
+  'mergeCommit',
+  'body',
+  'checks',
+  'checkCount',
+] as const satisfies readonly Field[];
 /** The merge states in which GitHub merges without a red or pending check. */
 const MERGE_READY = new Set(['CLEAN', 'HAS_HOOKS']);
 
@@ -196,6 +208,7 @@ class MergeRun {
   private readonly restacked: number[] = [];
   private trusted: ReadonlySet<number> = new Set();
   private readonly gh: Gh;
+  private readonly host: CodeHost;
   private readonly config: HarnessConfig;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly io: Io;
@@ -211,6 +224,7 @@ class MergeRun {
     mergeCheck: readonly (readonly string[])[],
   ) {
     this.gh = gh;
+    this.host = githubHost(gh);
     this.config = config;
     this.sleep = sleep;
     this.io = io;
@@ -300,17 +314,13 @@ class MergeRun {
       commands: this.mergeCheck,
       log: (line) => this.io.log(line),
     });
-    const merged = await runGh(
-      this.gh,
-      ['pr', 'merge', String(number), '--squash', '--match-head-commit', head],
-      this.mergeTimeoutMs,
+    const answer = await orStop(
+      this.host.mergePullRequest(number, head, this.mergeTimeoutMs),
+      ({ command, detail }) =>
+        `${command} failed (required checks or reviews may be pending; run again once they pass):\n${detail}`,
     );
     // A merge whose answer does not come back may still have happened: read the state.
-    const timedOut = merged.code === TIMED_OUT;
-    if (merged.code !== 0 && !timedOut)
-      throw new StackStop(
-        `gh pr merge ${number} failed (required checks or reviews may be pending; run again once they pass):\n${merged.stderr.trim()}`,
-      );
+    const timedOut = answer === 'timed out';
     const view = await this.settled(
       number,
       (found) => found.mergeCommit !== undefined,
@@ -408,20 +418,13 @@ class MergeRun {
       ).stdout.trim() || 'origin';
     await this.gitOk(dir, ['push', remote, branch]);
     if ((await this.mustView(view.number)).baseRefName !== MAIN) {
-      const edited = await runGh(this.gh, [
-        'pr',
-        'edit',
-        String(view.number),
-        '--base',
-        MAIN,
-      ]);
-      if (
-        edited.code !== 0 ||
-        (await this.mustView(view.number)).baseRefName !== MAIN
-      )
-        throw new StackStop(
-          `#${view.number} is pushed, but its base is not ${MAIN}`,
-        );
+      const wrongBase = `#${view.number} is pushed, but its base is not ${MAIN}`;
+      await orStop(
+        this.host.editPullRequest(view.number, { base: MAIN }),
+        () => wrongBase,
+      );
+      if ((await this.mustView(view.number)).baseRefName !== MAIN)
+        throw new StackStop(wrongBase);
     }
     this.restacked.push(view.number);
     this.io.log(
@@ -488,31 +491,15 @@ class MergeRun {
 
   /** The open PR stacked on `view`, if any. */
   private async above(view: PrView): Promise<PrView | undefined> {
-    const listed = await runGh(this.gh, [
-      'pr',
-      'list',
-      '--base',
-      view.headRefName,
-      '--state',
-      'open',
-      '--json',
-      'number',
-    ]);
-    if (listed.code !== 0)
-      throw new StackStop(`gh pr list: ${listed.stderr.trim()}`);
-    const parsed: unknown = JSON.parse(listed.stdout);
-    const children = Array.isArray(parsed)
-      ? parsed.flatMap((entry: unknown) =>
-          isRecord(entry) && typeof entry.number === 'number'
-            ? [entry.number]
-            : [],
-        )
-      : [];
+    const children = await orStop(
+      this.host.pullRequestsOnto(view.headRefName, ['number']),
+      (error) => error.message,
+    );
     if (children.length > 1)
       throw new StackStop(
-        `${view.headRefName} has several open PRs on top (${children.map((number) => `#${number}`).join(', ')}); a stack is one line`,
+        `${view.headRefName} has several open PRs on top (${children.map((child) => `#${child.number}`).join(', ')}); a stack is one line`,
       );
-    let number = children[0];
+    let number = children[0]?.number;
     if (number === undefined && view.state === 'MERGED') {
       // A merged PR's child is retargeted to main: its stack list names it.
       const stack = listedStack(view.body);
@@ -672,16 +659,10 @@ class MergeRun {
   }
 
   private async view(ref: string | number): Promise<PrView | undefined> {
-    const result = await runGh(this.gh, [
-      'pr',
-      'view',
-      String(ref),
-      '--json',
-      VIEW_FIELDS,
-    ]);
-    if (result.code === 0) return parseView(result.stdout);
-    if (NO_PR.test(result.stderr)) return undefined;
-    throw new StackStop(`gh pr view ${ref} failed:\n${result.stderr.trim()}`);
+    return orStop(
+      this.host.pullRequest(ref, VIEW_FIELDS),
+      ({ command, detail }) => `${command} failed:\n${detail}`,
+    );
   }
 
   private async gitOk(dir: string, args: readonly string[]): Promise<string> {
@@ -703,6 +684,19 @@ function guarded(view: PrView): PrView {
   if (view.headRefName === MAIN || view.headRefName === '')
     throw new StackStop(`#${view.number} has no feature head branch`);
   return view;
+}
+
+/** What `call` answers; a failure of the host stops the run with the words of `say`. */
+async function orStop<T>(
+  call: Promise<T>,
+  say: (error: HostError) => string,
+): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    throw new StackStop(say(error));
+  }
 }
 
 function lines(text: string): string[] {
@@ -744,3 +738,6 @@ interface RestackStep {
   readonly below: number;
   readonly worktree: string;
 }
+
+/** What a run reads of each PR. */
+type PrView = Pick<PullRequest, (typeof VIEW_FIELDS)[number]>;

@@ -59,12 +59,24 @@ event file has the shape the tests build from Forgejo's source, and that taking 
 starts a run (event type `edited`, which the workflow must name). Until step 5, `stubs` still asks a
 product for GitHub's CI stub.
 
+## Step 2: the seam (built)
+
+`CodeHost` (`src/host/code-host.ts`) is what the verbs know of the server; `src/host/github.ts`
+implements it with `gh`. Its users are `handoff`, `stack`, `sweep` and the rules `pr-body` and
+`pr-title`. `src/host/gh-arguments.test.ts` pins the exact arguments of every `gh` call they make
+and the words of a failure; it was written and green before the calls moved.
+
+- There is one `PullRequest` type. A caller names the fields it reads and gets only those, so the
+  GitHub side asks for no more than before; another host may fetch everything. `currentTitle` and
+  `openUrlOf` exist beside it only because their `gh` calls use `--jq`. The fields keep
+  GitHub's names and words (`headRefOid`, `OPEN`, `CLEAN`), which the messages of the verbs print;
+  another host translates into them.
+- `HostError` holds the failed command and the server's answer; each verb words its own message.
+- Who may be merged for (`src/stack/trust.ts`) still asks GitHub directly. Step 4 decides what takes
+  its place on Forgejo.
+
 ## Next steps
 
-2. **The seam, with GitHub behind it and no change in behaviour.** One interface `CodeHost` in
-   `src/host/` and one `PullRequest` type for `handoff`, `stack`, `sweep` and the rules `pr-body`
-   and `pr-title`. *Proof:* the existing tests, and a test written before the move that pins the
-   exact arguments of every `gh` call.
 3. **Bodies on Forgejo.** The resolver, the token, and the reading and body-writing calls over REST
    with `fetch`. *Host:* in CI as in step 1, with `FORGEJO_API_URL`; locally the host of `origin`:
    `github.com` is GitHub, any other host is Forgejo only when `FORGEJO_URL` names the same host,

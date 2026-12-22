@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { checksOf, parsePullRequest } from './host/pull-request.ts';
 import { parseRestackArgs, restack } from './restack.ts';
 import { parseMergeArgs, stackMerge } from './stack-merge.ts';
 import { stack } from './stack.ts';
 import { fakeGithub } from './stack/fake-github.ts';
 import type { FakeGithub } from './stack/fake-github.ts';
 import { coAuthor, parseWorktrees } from './stack/merge-git.ts';
-import { checksOf, parseView } from './stack/pr-view.ts';
 import { pusherIn } from './stack/trust.ts';
 
 const SPEC =
@@ -117,16 +117,14 @@ describe('arguments and helpers', () => {
       repo: undefined,
     });
     expect(parseMergeArgs([])).toBeUndefined();
-    const view = parseView(
-      JSON.stringify({
-        number: 3,
-        state: 'MERGED',
-        mergeCommit: { oid: 'abc' },
-        statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
-      }),
-    );
-    expect(view.mergeCommit).toBe('abc');
-    expect(view.checkCount).toBe(1);
+    const view = parsePullRequest({
+      number: 3,
+      state: 'MERGED',
+      mergeCommit: { oid: 'abc' },
+      statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    });
+    expect(view?.mergeCommit).toBe('abc');
+    expect(view?.checkCount).toBe(1);
     const push = (after: string, id: number, type = 'push') => ({
       activity_type: type,
       after,
@@ -143,7 +141,7 @@ describe('arguments and helpers', () => {
     ).toBeUndefined();
     expect(pusherIn([push('b', 1)], 'a')).toBeUndefined();
     expect(pusherIn('oops', 'a')).toBeUndefined();
-    expect(view.checks).toBe('success');
+    expect(view?.checks).toBe('success');
     expect(checksOf([])).toBe('success');
     expect(checksOf([{ status: 'IN_PROGRESS', conclusion: '' }])).toBe(
       'pending',

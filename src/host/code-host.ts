@@ -1,0 +1,111 @@
+/**
+ * What the verbs know of the server that holds the pull requests
+ * (docs/specs/forgejo.md). `github.ts` implements it with `gh`.
+ */
+
+export interface CodeHost {
+  /**
+   * The PR of a number, the newest of a head branch, or without `ref` the one
+   * of the checked-out branch; undefined when there is none.
+   */
+  readonly pullRequest: <F extends Field>(
+    ref: number | string | undefined,
+    fields: readonly F[],
+  ) => Promise<Pick<PullRequest, F> | undefined>;
+  /** The title of the checked-out branch's PR; undefined when it cannot be read. */
+  readonly currentTitle: () => Promise<string | undefined>;
+  /** The URL of the open PR whose head is `branch`; undefined when there is none. */
+  readonly openUrlOf: (branch: string) => Promise<string | undefined>;
+  /** The PRs whose head is `branch`, in any state. */
+  readonly pullRequestsOf: <F extends Field>(
+    branch: string,
+    fields: readonly F[],
+  ) => Promise<Pick<PullRequest, F>[]>;
+  /** The open PRs whose base is `branch`: those stacked on it. */
+  readonly pullRequestsOnto: <F extends Field>(
+    branch: string,
+    fields: readonly F[],
+  ) => Promise<Pick<PullRequest, F>[]>;
+  /** The PRs the host knows for a commit; empty for a local-only commit. */
+  readonly pullRequestsForCommit: (sha: string) => Promise<number[]>;
+  /** Opens a draft PR and returns its URL. */
+  readonly openDraft: (draft: Draft) => Promise<string>;
+  readonly editPullRequest: (
+    number: number,
+    change: { readonly body: string } | { readonly base: string },
+  ) => Promise<void>;
+  /**
+   * Squash-merges PR `number` if its head is still `head`; throws when the
+   * host refuses. After `timed out` it may have merged all the same.
+   */
+  readonly mergePullRequest: (
+    number: number,
+    head: string,
+    timeoutMs: number,
+  ) => Promise<'accepted' | 'timed out'>;
+  readonly deleteBranch: (branch: string) => Promise<void>;
+  readonly defaultBranch: () => Promise<string>;
+}
+
+/** A call the host refused, or answered with nonsense. */
+export class HostError extends Error {
+  /** The call as the user could repeat it, such as `gh pr view 3`. */
+  readonly command: string;
+  /** What the host said. */
+  readonly detail: string;
+
+  constructor(command: string, detail: string) {
+    super(`${command}: ${detail}`);
+    this.command = command;
+    this.detail = detail;
+  }
+}
+
+/** What the verbs around the description of a PR read of it. */
+export const DESCRIPTION = [
+  'number',
+  'url',
+  'state',
+  'body',
+  'title',
+  'baseRefName',
+  'headRefName',
+] as const satisfies readonly Field[];
+
+export type Description = Pick<PullRequest, (typeof DESCRIPTION)[number]>;
+
+/** A field a caller asks for; it can read no other. */
+export type Field = keyof PullRequest;
+
+/** A pull request, in GitHub's words. */
+export interface PullRequest {
+  readonly number: number;
+  readonly url: string;
+  /** `OPEN`, `MERGED` or `CLOSED`. */
+  readonly state: string;
+  readonly title: string;
+  readonly body: string;
+  readonly isDraft: boolean;
+  /** The head branch lives in a fork. */
+  readonly isCrossRepository: boolean;
+  readonly baseRefName: string;
+  readonly headRefName: string;
+  readonly headRefOid: string;
+  readonly mergeable: string;
+  /** CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, UNKNOWN… */
+  readonly mergeStateStatus: string;
+  /** The squash commit of a merged PR. */
+  readonly mergeCommit: string | undefined;
+  readonly checks: Checks;
+  /** How many checks and statuses the head has. */
+  readonly checkCount: number;
+}
+
+export type Checks = 'success' | 'pending' | 'failure';
+
+export interface Draft {
+  readonly head: string;
+  readonly base: string;
+  readonly title: string;
+  readonly body: string;
+}
