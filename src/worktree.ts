@@ -116,6 +116,21 @@ export async function mainCheckout(
   return dirname(common.stdout.trim());
 }
 
+/** `origin/<base>` when the remote branch is known, else `<base>`. */
+export async function startOf(
+  base: string,
+  cwd: string,
+  env: Env,
+): Promise<string> {
+  if (base === DEFAULT_BASE) return defaultStart(cwd, env);
+  const remote = await git(
+    ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`],
+    cwd,
+    env,
+  );
+  return remote.code === 0 ? `origin/${base}` : base;
+}
+
 /** `origin/main` when the remote branch is known, else `main`. */
 export async function defaultStart(cwd: string, env: Env): Promise<string> {
   const remote = `origin/${DEFAULT_BASE}`;

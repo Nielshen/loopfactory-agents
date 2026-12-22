@@ -6,8 +6,15 @@
  * is refused: the owner merges a foreign PR himself, after approving it in
  * `trust-gate`. GitHub does not say who pushed a commit on the PR; the
  * repository activity of its branch does (`GET /repos/{owner}/{repo}/activity`).
+ *
+ * On Forgejo the organisation that owns the repo is the boundary
+ * (docs/specs/forgejo.md): only in a private repo, only for an author who is a
+ * member of it and, when `trustedAccounts` names anyone, is listed there too.
+ * Forgejo does not say who pushed a commit.
  */
 import { isRecord } from '../check/shared.ts';
+import { HostError } from '../host/code-host.ts';
+import type { ForgejoHost, Host, Landing, User } from '../host/code-host.ts';
 import { runGh } from '../host/github.ts';
 import type { Gh } from '../host/github.ts';
 import { StackStop } from './merge-git.ts';
@@ -15,8 +22,67 @@ import { StackStop } from './merge-git.ts';
 /** The activities that put a commit at a branch's head. */
 const PUSHES = new Set(['push', 'force_push', 'branch_creation']);
 
+/** Who may land work on `host`; `extra` are the `trustedAccounts`. */
+export function trustOn(
+  host: Host,
+  gh: Gh,
+  extra: readonly number[],
+  polls: Polls,
+): Trust {
+  if (host.name === 'Forgejo') return forgejoTrust(host, extra);
+  let trusted: ReadonlySet<number> = new Set();
+  return {
+    prepare: async () => {
+      trusted = await trustedIds(gh, extra);
+    },
+    refuseAuthor: async (number) => refuseForeignAuthor(gh, number, trusted),
+    refusePusher: async (push) =>
+      refuseForeignPusher({ gh, trusted, ...push, ...polls }),
+  };
+}
+
+function forgejoTrust(host: ForgejoHost, extra: readonly number[]): Trust {
+  let members: ReadonlySet<number> = new Set();
+  const refuseAuthor = async (number: number): Promise<void> => {
+    const author = await read(`the author of #${number}`, async () =>
+      host.authorOf(number),
+    );
+    const lacks = members.has(author.id)
+      ? extra.length === 0 || extra.includes(author.id)
+        ? undefined
+        : 'is not in trustedAccounts of harness.config.ts, which takes Forgejo user IDs here'
+      : 'is no member of the organisation that owns the repo';
+    if (lacks !== undefined)
+      throw new StackStop(
+        `#${number} is by ${author.login} (user ID ${author.id}), who ${lacks}; stack merge never merges it. The owner reviews it and merges it himself.`,
+      );
+  };
+  return {
+    prepare: async () => {
+      const landing: Landing = await read('who may land work', host.landing);
+      if (!landing.isPrivate)
+        throw new StackStop(
+          'the repo is public; on Forgejo stack merge lands work only in a private one',
+        );
+      members = landing.members;
+    },
+    refuseAuthor,
+    // Nothing says who pushed: the author is asked once more instead.
+    refusePusher: async ({ number }) => refuseAuthor(number),
+  };
+}
+
+async function read<T>(what: string, ask: () => Promise<T>): Promise<T> {
+  try {
+    return await ask();
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    throw new StackStop(`cannot read ${what} from Forgejo:\n${error.message}`);
+  }
+}
+
 /** The repo owner's user ID and `extra`; `gh` fills in the repo. */
-export async function trustedIds(
+async function trustedIds(
   gh: Gh,
   extra: readonly number[],
 ): Promise<ReadonlySet<number>> {
@@ -28,7 +94,7 @@ export async function trustedIds(
 }
 
 /** Refuses PR `number` unless its author is trusted. */
-export async function refuseForeignAuthor(
+async function refuseForeignAuthor(
   gh: Gh,
   number: number,
   trusted: ReadonlySet<number>,
@@ -49,16 +115,10 @@ export async function refuseForeignAuthor(
  * Refuses unless a trusted user pushed `head` to `branch`. The activity can
  * lag a fresh push, so it is read up to `tries` times.
  */
-export async function refuseForeignPusher(options: {
-  readonly gh: Gh;
-  readonly number: number;
-  readonly branch: string;
-  readonly head: string;
-  readonly trusted: ReadonlySet<number>;
-  readonly sleep: (ms: number) => Promise<void>;
-  readonly tries: number;
-  readonly pollMs: number;
-}): Promise<void> {
+async function refuseForeignPusher(
+  options: Push &
+    Polls & { readonly gh: Gh; readonly trusted: ReadonlySet<number> },
+): Promise<void> {
   const { gh, number, branch, head, trusted } = options;
   const ref = encodeURIComponent(`refs/heads/${branch}`);
   let pusher: User | undefined;
@@ -125,7 +185,24 @@ function userOf(value: unknown): User | undefined {
   };
 }
 
-export interface User {
-  readonly id: number;
-  readonly login: string;
+/** How often a push that is not shown yet is looked for again. */
+interface Polls {
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly tries: number;
+  readonly pollMs: number;
+}
+
+export interface Trust {
+  /** Reads who is trusted; before it nobody is. */
+  readonly prepare: () => Promise<void>;
+  /** Stops unless PR `number` is by someone whose work may land. */
+  readonly refuseAuthor: (number: number) => Promise<void>;
+  /** Stops unless such a person pushed the head, as far as the host says who did. */
+  readonly refusePusher: (push: Push) => Promise<void>;
+}
+
+interface Push {
+  readonly number: number;
+  readonly branch: string;
+  readonly head: string;
 }

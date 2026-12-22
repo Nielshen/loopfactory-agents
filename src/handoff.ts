@@ -5,6 +5,7 @@
  *
  *   loopfactory handoff [--pr <n>]              print the PR's handoff
  *   loopfactory handoff --write <file|-> [--pr <n>]   replace it
+ *   loopfactory handoff --body [<file|->] [--pr <n>]  print the whole body, or replace it
  *   loopfactory handoff --plan [--task <T#>] [--slug <slug>]
  *   loopfactory handoff --stack [--pr <n>]      write the stack section
  *   loopfactory handoff --check [--pr <n>]      check the body, write nothing
@@ -27,7 +28,8 @@
  * the first. `--check` runs the PR-body rules of `check` on the PR.
  * `--init` writes the skeleton of a new description (the `prBody.headings`
  * sections, then the handoff markers around `Friction: none`) to a file that does not exist yet, or
- * to stdout, for `gh pr create --body-file`, which skips the PR template.
+ * to stdout, for `loopfactory stack open --body`. `--body` with a file replaces
+ * the whole description and refuses what `--write` refuses.
  * `--line` blames a line and prints the handoff of the PR that brought it.
  *
  * Exit codes: 0 done; 1 refused, or a problem found; 2 usage error.
@@ -69,6 +71,7 @@ import type { Env } from './worktree.ts';
 const USAGE = [
   'usage: loopfactory handoff [--pr <n>] [--repo <owner/name>]',
   '       loopfactory handoff --write <file|-> | --stack | --check [--pr <n>] [--repo <owner/name>]',
+  '       loopfactory handoff --body [<file|->] [--pr <n>] [--repo <owner/name>]',
   '       loopfactory handoff --init <file|->',
   '       loopfactory handoff --plan [--task <T#>] [--slug <slug>]',
   '       loopfactory handoff --line <path>:<n> [--repo <owner/name>]',
@@ -81,6 +84,7 @@ const EMPTY = 'No handoff section yet.';
 const MODES = [
   'show',
   'write',
+  'body',
   'init',
   'plan',
   'stack',
@@ -145,12 +149,16 @@ export function parseHandoffArgs(
       modes.push(arg.slice(2));
       continue;
     }
+    if (arg === '--body' && (value === undefined || value.startsWith('--'))) {
+      modes.push('body');
+      continue;
+    }
     if (value === undefined || value === '') return undefined;
     if (arg === '--pr' && /^[1-9]\d*$/.test(value)) options.pr = Number(value);
     else if (arg === '--repo' && /^[\w.-]+\/[\w.-]+$/.test(value))
       options.repo = value;
     else if (
-      (arg === '--write' || arg === '--init') &&
+      (arg === '--write' || arg === '--init' || arg === '--body') &&
       (value === '-' || !value.startsWith('-'))
     ) {
       modes.push(arg.slice(2));
@@ -188,6 +196,7 @@ async function runMode(
     return showLine(options.line, context);
   if (options.mode === 'write' && options.source !== undefined)
     return write(options.source, options.pr, context);
+  if (options.mode === 'body') return wholeBody(options, context);
   if (options.mode === 'init' && options.source !== undefined)
     return init(options.source, context);
   if (options.mode === 'stack') return writeStack(options.pr, context);
@@ -252,21 +261,57 @@ async function write(
   ref: number | undefined,
   context: Context,
 ): Promise<number> {
-  const raw =
-    source === '-' ? await Bun.stdin.text() : await readFile(source, 'utf8');
-  const content = handoffContent(raw);
+  const content = handoffContent(await textOf(source));
   if (content === undefined) throw new Refusal('the handoff text is empty');
-  const pr = await prOf(ref, context);
-  if (ref === undefined && pr.state !== 'OPEN')
-    throw new Refusal(
-      `PR #${pr.number} is ${pr.state}; pass --pr ${pr.number} to write to it`,
-    );
+  const pr = await writablePr(ref, context);
   const after = upsertSection(
     pr.body,
     SECTION,
     wrapSection(SECTION, `${HEADING}\n\n${content}`),
     { before: ATTRIBUTION },
   );
+  await replaceBody(pr, after, context);
+  return 0;
+}
+
+/** Prints the whole description, or replaces it with the text of `source`. */
+async function wholeBody(
+  { source, pr: ref }: HandoffOptions,
+  context: Context,
+): Promise<number> {
+  if (source === undefined) {
+    context.io.log((await prOf(ref, context)).body);
+    return 0;
+  }
+  const after = await textOf(source);
+  if (after.trim() === '') throw new Refusal('the body is empty');
+  await replaceBody(await writablePr(ref, context), after, context);
+  return 0;
+}
+
+async function textOf(source: string): Promise<string> {
+  return source === '-' ? Bun.stdin.text() : readFile(source, 'utf8');
+}
+
+/** The PR to write to: without a number only an open one. */
+async function writablePr(
+  ref: number | undefined,
+  context: Context,
+): Promise<Description> {
+  const pr = await prOf(ref, context);
+  if (ref === undefined && pr.state !== 'OPEN')
+    throw new Refusal(
+      `PR #${pr.number} is ${pr.state}; pass --pr ${pr.number} to write to it`,
+    );
+  return pr;
+}
+
+/** Writes `after` as the body of `pr`, unless that would break something. */
+async function replaceBody(
+  pr: Description,
+  after: string,
+  context: Context,
+): Promise<void> {
   const problems = [
     ...refusal(pr, pr.body, after, await closesIssues(pr, context.host)),
     ...(context.rules.lessons === 'warn'
@@ -277,7 +322,6 @@ async function write(
   warn(pr, after, context);
   await context.host.editPullRequest(pr.number, { body: after });
   context.io.log(`handoff: updated PR #${pr.number}`);
-  return 0;
 }
 
 /** The skeleton of a new description, to a new file or to stdout. */
@@ -295,7 +339,7 @@ async function init(target: string, context: Context): Promise<number> {
     throw error;
   }
   context.io.log(
-    `handoff: wrote ${target}; fill it, then gh pr create --body-file ${target}`,
+    `handoff: wrote ${target}; fill it, then loopfactory stack open --title <title> --body ${target}`,
   );
   return 0;
 }

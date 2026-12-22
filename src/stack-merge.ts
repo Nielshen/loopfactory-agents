@@ -8,7 +8,8 @@
  * Before anything changes it walks down from <pr> to the PR whose base is
  * `main` and refuses unless every PR on the way is open, no draft, from a
  * branch of this repo, by the repo owner or a `trustedAccounts` user ID
- * (docs/plan/security.md, section 14.1), passes the PR-body rules
+ * (docs/plan/security.md, section 14.1; on Forgejo by a member of the owning
+ * organisation, `src/stack/trust.ts`), passes the PR-body rules
  * (`handoff --check`), and every branch it will restack is checked out in a
  * clean worktree not pinned to another branch. Then, per PR from the bottom:
  * wait until its checks have finished (up to 30 minutes after a push),
@@ -41,9 +42,9 @@ import { listedStack } from './handoff/stack-section.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import type { HarnessConfig } from './harness-config.ts';
 import { HostError } from './host/code-host.ts';
-import type { CodeHost, Field, PullRequest } from './host/code-host.ts';
-import { githubHost } from './host/github.ts';
+import type { Field, Host, PullRequest } from './host/code-host.ts';
 import type { Gh } from './host/github.ts';
+import { resolveHost } from './host/resolve.ts';
 import { DEFAULT_MERGE_CHECK, checkMergeResult } from './stack/merge-check.ts';
 import {
   StackStop,
@@ -52,11 +53,9 @@ import {
   mergeInto,
   worktreeOf,
 } from './stack/merge-git.ts';
-import {
-  refuseForeignAuthor,
-  refuseForeignPusher,
-  trustedIds,
-} from './stack/trust.ts';
+import { loginHint } from './stack/push.ts';
+import { trustOn } from './stack/trust.ts';
+import type { Trust } from './stack/trust.ts';
 import { git, mainCheckout } from './worktree.ts';
 import type { Env } from './worktree.ts';
 
@@ -108,10 +107,21 @@ export async function stackMerge(
     io.error(`stack merge: ${cwd} is not in a git repo`);
     return 1;
   }
+  const { repo } = options;
+  const sleep = deps.sleep ?? ((ms) => Bun.sleep(ms));
+  let host: Host;
+  try {
+    host = await resolveHost({ cwd: root, env, repo, sleep });
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    io.error(`stack merge: ${error.message}`);
+    return 1;
+  }
   const state = new MergeRun(
     { cwd: root, env: ghEnv },
+    host,
     await readHarnessConfig(root),
-    deps.sleep ?? ((ms) => Bun.sleep(ms)),
+    sleep,
     io,
     deps.mergeTimeoutMs ?? MERGE_TIMEOUT_MS,
     deps.mergeCheck ?? DEFAULT_MERGE_CHECK,
@@ -206,9 +216,9 @@ function describe(step: Step): string {
 class MergeRun {
   private readonly merged: number[] = [];
   private readonly restacked: number[] = [];
-  private trusted: ReadonlySet<number> = new Set();
   private readonly gh: Gh;
-  private readonly host: CodeHost;
+  private readonly host: Host;
+  private readonly trust: Trust;
   private readonly config: HarnessConfig;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly io: Io;
@@ -217,6 +227,7 @@ class MergeRun {
 
   constructor(
     gh: Gh,
+    host: Host,
     config: HarnessConfig,
     sleep: (ms: number) => Promise<void>,
     io: Io,
@@ -224,7 +235,12 @@ class MergeRun {
     mergeCheck: readonly (readonly string[])[],
   ) {
     this.gh = gh;
-    this.host = githubHost(gh);
+    this.host = host;
+    this.trust = trustOn(host, gh, config.trustedAccounts, {
+      sleep,
+      tries: POLL_TRIES,
+      pollMs: POLL_MS,
+    });
     this.config = config;
     this.sleep = sleep;
     this.io = io;
@@ -236,10 +252,8 @@ class MergeRun {
   async plan(target: number): Promise<Plan> {
     await this.gitOk(this.gh.cwd, ['fetch', '--quiet', 'origin']);
     const { below, chain, next } = await this.walk(target);
-    if (chain.length > 0 || next !== undefined)
-      this.trusted = await trustedIds(this.gh, this.config.trustedAccounts);
-    for (const view of chain)
-      await refuseForeignAuthor(this.gh, view.number, this.trusted);
+    if (chain.length > 0 || next !== undefined) await this.trust.prepare();
+    for (const view of chain) await this.trust.refuseAuthor(view.number);
     const first = chain[0] ?? next;
     // The merged PR below the first open one still has to be taken in.
     const pending =
@@ -274,7 +288,11 @@ class MergeRun {
       await this.refuseUnpushed(worktree, view, from);
       // Restack pushes this head on and the merge check may run it: its
       // pusher must be trusted too, not only the pusher of the restack.
-      await this.refusePusher(view.number, view.headRefName, view.headRefOid);
+      await this.trust.refusePusher({
+        number: view.number,
+        branch: view.headRefName,
+        head: view.headRefOid,
+      });
       steps.push({ kind: 'restack', pr: view, below: from.number, worktree });
     };
     if (pending) await restack(first, below);
@@ -304,7 +322,11 @@ class MergeRun {
       );
     });
     this.mergeable(ready, true);
-    await this.refusePusher(number, ready.headRefName, head);
+    await this.trust.refusePusher({
+      number,
+      branch: ready.headRefName,
+      head,
+    });
     // Only now, with author and pusher trusted, may the PR's code run.
     await checkMergeResult({
       root: this.gh.cwd,
@@ -327,7 +349,7 @@ class MergeRun {
     ).catch((error: unknown) => {
       if (!timedOut) throw error;
       throw new StackStop(
-        `gh pr merge ${number} timed out after ${this.mergeTimeoutMs / 1000} s and GitHub does not show #${number} merged; check it on GitHub, then run again`,
+        `${this.host.name === 'GitHub' ? `gh pr merge ${number}` : `the merge of #${number}`} timed out after ${this.mergeTimeoutMs / 1000} s and ${this.host.name} does not show #${number} merged; check it on ${this.host.name}, then run again`,
       );
     });
     if (view.state !== 'MERGED' || view.mergeCommit === undefined)
@@ -360,7 +382,7 @@ class MergeRun {
       ).code !== 0
     )
       throw new StackStop(
-        `${branch} in ${dir} lacks the head of #${view.number} on GitHub (${view.headRefOid}); pull it first`,
+        `${branch} in ${dir} lacks the head of #${view.number} on ${this.host.name} (${view.headRefOid}); pull it first`,
       );
     await this.refuseUnpushed(dir, view, below);
     const identity = await mergeIdentity(this.config.agent, dir, env);
@@ -567,7 +589,7 @@ class MergeRun {
       );
     if (view.mergeStateStatus === 'BLOCKED')
       throw new StackStop(
-        `GitHub blocks merging #${view.number} for now: required checks are pending or failing, or a review is missing. Run again once they pass.`,
+        `${this.host.name} blocks merging #${view.number} for now: required checks are pending or failing, or a review is missing. Run again once they pass.`,
       );
     if (final && view.checkCount === 0)
       throw new StackStop(
@@ -577,24 +599,6 @@ class MergeRun {
       throw new StackStop(
         `#${view.number} is ${view.mergeStateStatus || 'in an unknown state'}, not clean: a check is red or pending, or the branch is behind; run again once it is clean`,
       );
-  }
-
-  /** Refuses `head` of PR `number` unless a trusted account pushed it. */
-  private async refusePusher(
-    number: number,
-    branch: string,
-    head: string,
-  ): Promise<void> {
-    await refuseForeignPusher({
-      gh: this.gh,
-      number,
-      branch,
-      head,
-      trusted: this.trusted,
-      sleep: this.sleep,
-      tries: POLL_TRIES,
-      pollMs: POLL_MS,
-    });
   }
 
   /** `number` once `ready` holds for it, polling a few times. */
@@ -611,7 +615,7 @@ class MergeRun {
     }
     if (!ready(view))
       throw new StackStop(
-        `GitHub does not show #${number} as expected yet; run again`,
+        `${this.host.name} does not show #${number} as expected yet; run again`,
       );
     return view;
   }
@@ -651,7 +655,7 @@ class MergeRun {
     if (unpushed !== '')
       throw new StackStop(
         [
-          `${view.headRefName} in ${dir} has commits that are not on GitHub:`,
+          `${view.headRefName} in ${dir} has commits that are not on ${this.host.name}:`,
           ...lines(unpushed).map((line) => `  ${line}`),
           'Push them for review first (or drop them), then run again.',
         ].join('\n'),
@@ -669,7 +673,7 @@ class MergeRun {
     const result = await git(args, dir, this.gh.env);
     if (result.code !== 0)
       throw new StackStop(
-        `git ${args.join(' ')} failed in ${dir}:\n${result.stderr.trim()}`,
+        `git ${args.join(' ')} failed in ${dir}:\n${result.stderr.trim()}${loginHint(this.host.name, result.stderr)}`,
       );
     return result.stdout.trim();
   }

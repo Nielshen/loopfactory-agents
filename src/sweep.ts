@@ -23,7 +23,7 @@ import type { Io } from './check.ts';
 import { exec } from './check/shared.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import { HostError } from './host/code-host.ts';
-import { githubHost } from './host/github.ts';
+import { resolveHost } from './host/resolve.ts';
 import {
   DISPOSABLE,
   SWEPT,
@@ -209,14 +209,14 @@ async function pullRequests(
   root: string,
   env: Env,
 ): Promise<SweptPullRequest[] | string> {
-  const host = githubHost({ cwd: root, env });
   const prs: SweptPullRequest[] = [];
   try {
+    const host = await resolveHost({ cwd: root, env });
     for (const branch of new Set(branches))
       prs.push(...(await host.pullRequestsOf(branch, SWEPT)));
   } catch (error) {
     if (!(error instanceof HostError)) throw error;
-    return error.detail;
+    return error.isOfGh ? error.detail : error.message;
   }
   return prs;
 }

@@ -1,33 +1,61 @@
 /**
- * Forgejo 15 behind `DescriptionHost`, over its REST API (`forgejo-api.ts`).
- * What its answers look like is pinned by `forgejo-contract.test.ts`, which
- * runs against a fake and, when asked, against a real server.
+ * Forgejo 15 behind `CodeHost`, over its REST API (`forgejo-api.ts`). What its
+ * answers look like is pinned by `forgejo-contract.test.ts` and
+ * `forgejo-stack.test.ts`, which run against a fake and, when asked, against a
+ * real server.
  */
 import { exec, isRecord } from '../check/shared.ts';
 import { HostError } from './code-host.ts';
-import type { Description, DescriptionHost } from './code-host.ts';
-import { everyPage, ok, request } from './forgejo-api.ts';
+import type {
+  Field,
+  ForgejoHost,
+  Landing,
+  PullRequest,
+  User,
+} from './code-host.ts';
+import { NoAnswer, everyPage, ok, request } from './forgejo-api.ts';
 import type { Server } from './forgejo-api.ts';
+import { checksOf } from './forgejo-checks.ts';
 
 /** What Forgejo answers when no pull request belongs to a commit; a repo it does not show reads otherwise. */
 const NO_PR = 'pull request does not exist';
+/** Forgejo's draft: a title that starts so, in any letter case (its default setting). */
+const DRAFT = /^\s*(?:WIP:|\[WIP\])\s*/i;
+/** The fields that take more requests than the PR's own. */
+const JUDGED: ReadonlySet<Field> = new Set<Field>([
+  'checks',
+  'checkCount',
+  'mergeable',
+  'mergeStateStatus',
+]);
+/** Forgejo works out in the background whether a PR merges, and says no until then. */
+const MERGEABLE_TRIES = 10;
+const MERGEABLE_POLL_MS = 1000;
 
-export function forgejoHost(server: Server): DescriptionHost {
-  const pulls = `repos/${server.repo}/pulls`;
-  // The API filters a list by state only, so the open ones are read once until a write.
-  let known: Promise<Description[]> | undefined;
-  const open = async (): Promise<Description[]> => {
-    known ??= listed(server, 'open');
+export function forgejoHost(server: Server): ForgejoHost {
+  const repo = `repos/${server.repo}`;
+  const pulls = `${repo}/pulls`;
+  // The API filters a list by state only, so each is read once until a write.
+  const lists = new Map<string, Promise<PullRequest[]>>();
+  const list = async (state: 'closed' | 'open'): Promise<PullRequest[]> => {
+    const known = lists.get(state) ?? listed(server, state);
+    lists.set(state, known);
     return known;
   };
-  const pullRequest = async (
+  const write = async (
+    ...[method, path, body, timeoutMs]: Write
+  ): Promise<unknown> => {
+    lists.clear();
+    return ok(await request(server, method, path, body, timeoutMs)).body;
+  };
+  const find = async (
     ref: number | string | undefined,
     only?: 'open',
-  ): Promise<Description | undefined> => {
+  ): Promise<PullRequest | undefined> => {
     if (typeof ref === 'number') return byNumber(server, ref);
     const branch = ref ?? (await checkedOut(server));
     if (branch === '') return undefined;
-    const [taken, ...others] = ofBranch(await open(), branch);
+    const [taken, ...others] = ofBranch(await list('open'), branch);
     if (others.length > 0)
       server.warn?.(
         `${branch} has several open PRs; taking #${taken?.number ?? 0}, not ${others.map((pr) => `#${pr.number}`).join(', ')}`,
@@ -36,38 +64,110 @@ export function forgejoHost(server: Server): DescriptionHost {
     return ofBranch(await listed(server, 'closed', branch), branch)[0];
   };
   return {
-    pullRequest: async (ref, _fields, only) => pullRequest(ref, only),
-    currentTitle: async () => (await pullRequest(undefined, 'open'))?.title,
+    name: 'Forgejo',
+    pullRequest: async (ref, fields, only) => {
+      const pr = await find(ref, only);
+      return pr !== undefined && fields.some((field) => JUDGED.has(field))
+        ? judged(server, pr.number)
+        : pr;
+    },
+    currentTitle: async () => (await find(undefined, 'open'))?.title,
+    openUrlOf: async (branch) => (await find(branch, 'open'))?.url,
+    pullRequestsOf: async (branch) => [
+      ...ofBranch(await list('open'), branch),
+      ...ofBranch(await list('closed'), branch),
+    ],
     pullRequestsOnto: async (branch) =>
-      (await open()).filter((pr) => pr.baseRefName === branch),
+      (await list('open')).filter((pr) => pr.baseRefName === branch),
     pullRequestsForCommit: async (sha) => {
-      const path = `repos/${server.repo}/commits/${sha}/pull`;
+      const path = `${repo}/commits/${sha}/pull`;
       const answer = await request(server, 'GET', path);
       if (answer.status === 404 && answer.message.includes(NO_PR)) return [];
       return [described(path, ok(answer).body).number];
     },
-    editPullRequest: async (number, change) => {
-      known = undefined;
-      ok(await request(server, 'PATCH', `${pulls}/${number}`, change));
+    openDraft: async ({ head, base, title, body }) => {
+      const draft = { head, base, title: `WIP: ${title}`, body };
+      return described(pulls, await write('POST', pulls, draft)).url;
     },
+    markReady: async (number) => {
+      const { state, title } = await mustRead(server, number);
+      const path = `${pulls}/${number}`;
+      if (state !== 'OPEN') throw new HostError(path, `it is ${state}`);
+      await write('PATCH', path, { title: title.replace(DRAFT, '') });
+    },
+    editPullRequest: async (number, change) => {
+      await write('PATCH', `${pulls}/${number}`, change);
+    },
+    mergePullRequest: async (number, head, timeoutMs) => {
+      const { deletesBranch } = await repoSettings(server);
+      const merge = {
+        Do: 'squash',
+        head_commit_id: head,
+        delete_branch_after_merge: deletesBranch,
+      };
+      try {
+        await write('POST', `${pulls}/${number}/merge`, merge, timeoutMs);
+      } catch (error) {
+        if (error instanceof NoAnswer) return 'timed out';
+        // It deletes the branch after the merge: a refusal may be of that alone.
+        const now = await byNumber(server, number).catch(() => undefined);
+        if (now?.state !== 'MERGED' || now.headRefOid !== head) throw error;
+      }
+      return 'accepted';
+    },
+    deleteBranch: async (branch) => {
+      await write('DELETE', `${repo}/branches/${encodeURIComponent(branch)}`);
+    },
+    defaultBranch: async () => (await repoSettings(server)).defaultBranch,
     discussion: async (pr) => Promise.resolve(pr.url),
+    landing: async () => landing(server),
+    authorOf: async (number) => {
+      const path = `${pulls}/${number}`;
+      const { body } = ok(await request(server, 'GET', path));
+      return userOf(path, isRecord(body) ? body.user : undefined);
+    },
   };
 }
 
 /** The PRs whose head is `branch`, the newest first. */
 function ofBranch(
-  prs: readonly Description[],
+  prs: readonly PullRequest[],
   branch: string,
-): readonly Description[] {
+): readonly PullRequest[] {
   return prs
     .filter((pr) => pr.headRefName === branch)
     .toSorted((a, b) => b.number - a.number);
 }
 
+/** PR `number` with its checks, once the server knows whether it merges. */
+async function judged(server: Server, number: number): Promise<PullRequest> {
+  const { sleep = Bun.sleep } = server;
+  let pr = await mustRead(server, number);
+  const unsure = (): boolean =>
+    pr.state === 'OPEN' && !pr.isDraft && pr.mergeable !== 'MERGEABLE';
+  for (let tries = 1; unsure() && tries < MERGEABLE_TRIES; tries += 1) {
+    await sleep(MERGEABLE_POLL_MS);
+    pr = await mustRead(server, number);
+  }
+  // Its base may even be gone, and with it what that requires.
+  if (pr.state !== 'OPEN' || unsure())
+    return { ...pr, checks: 'failure', mergeStateStatus: 'DIRTY' };
+  const found = await checksOf(server, pr.headRefOid, pr.baseRefName);
+  const clean = found.checks === 'success' && !pr.isDraft;
+  return { ...pr, ...found, mergeStateStatus: clean ? 'CLEAN' : 'BLOCKED' };
+}
+
+async function mustRead(server: Server, number: number): Promise<PullRequest> {
+  const pr = await byNumber(server, number);
+  if (pr !== undefined) return pr;
+  const path = `repos/${server.repo}/pulls/${number}`;
+  throw new HostError(`GET ${path}`, 'there is no such PR');
+}
+
 async function byNumber(
   server: Server,
   number: number,
-): Promise<Description | undefined> {
+): Promise<PullRequest | undefined> {
   const repo = `repos/${server.repo}`;
   const path = `${repo}/pulls/${number}`;
   const answer = await request(server, 'GET', path);
@@ -86,53 +186,116 @@ async function listed(
   server: Server,
   state: 'closed' | 'open',
   branch?: string,
-): Promise<Description[]> {
+): Promise<PullRequest[]> {
   const path = `repos/${server.repo}/pulls`;
+  const own = (entry: Record<string, unknown>): PullRequest[] => {
+    const pr = described(path, entry);
+    return pr.isCrossRepository ? [] : [pr];
+  };
   const entries = await everyPage(server, path, {
     query: `state=${state}&`,
     ...(branch === undefined
       ? {}
-      : {
-          until: (entry) =>
-            !fromFork(entry) && described(path, entry).headRefName === branch,
-        }),
+      : { until: (entry) => own(entry)[0]?.headRefName === branch }),
   });
-  return entries
-    .filter((entry) => !fromFork(entry))
-    .map((entry) => described(path, entry));
+  return entries.flatMap(own);
 }
 
-function fromFork(entry: Record<string, unknown>): boolean {
-  const { head, base } = entry;
-  return isRecord(head) && isRecord(base) && head.repo_id !== base.repo_id;
-}
-
-/** Forgejo's pull request in the words of the seam. */
-function described(path: string, value: unknown): Description {
+/** Forgejo's pull request in the words of the seam; its checks are read apart. */
+function described(path: string, value: unknown): PullRequest {
   const pr = isRecord(value) ? value : {};
+  const head = isRecord(pr.head) ? pr.head : {};
+  const base = isRecord(pr.base) ? pr.base : {};
+  const invalid = (field: string): HostError =>
+    new HostError(`GET ${path}`, `returned an invalid PR (${field})`);
   const text = (field: string, found: unknown): string => {
     if (typeof found === 'string') return found;
-    throw new HostError(`GET ${path}`, `returned an invalid PR (${field})`);
+    throw invalid(field);
   };
-  if (typeof pr.number !== 'number')
-    throw new HostError(`GET ${path}`, 'returned an invalid PR (number)');
-  const branch = (side: unknown): unknown =>
-    // `ref` turns into `refs/pull/<n>/head` when the branch is deleted.
-    isRecord(side) ? side.label : undefined;
-  const state = text('state', pr.state).toUpperCase();
+  const { number, merged, draft } = pr;
+  if (typeof number !== 'number') throw invalid('number');
+  if (typeof merged !== 'boolean') throw invalid('merged');
+  if (typeof draft !== 'boolean') throw invalid('draft');
+  const squash = text('merge_commit_sha', pr.merge_commit_sha ?? '');
   return {
-    number: pr.number,
+    number,
     url: text('html_url', pr.html_url),
-    state: pr.merged === true ? 'MERGED' : state,
+    state: merged ? 'MERGED' : text('state', pr.state).toUpperCase(),
     title: text('title', pr.title),
     body: text('body', pr.body),
-    baseRefName: text('base', branch(pr.base)),
-    headRefName: text('head', branch(pr.head)),
+    isDraft: draft,
+    // `flow` marks a PR pushed without a branch (AGit), which anyone who reads the repo can do.
+    isCrossRepository:
+      typeof head.repo_id !== 'number' ||
+      head.repo_id !== base.repo_id ||
+      (pr.flow ?? 0) !== 0,
+    // `ref` turns into `refs/pull/<n>/head` when the branch is deleted.
+    baseRefName: text('base', base.label),
+    headRefName: text('head', head.label),
+    headRefOid: text('head.sha', head.sha),
+    mergeable: pr.mergeable === true ? 'MERGEABLE' : 'CONFLICTING',
+    mergeStateStatus: 'UNKNOWN',
+    mergeCommit: merged && squash !== '' ? squash : undefined,
+    checks: 'pending',
+    checkCount: 0,
   };
+}
+
+/** Whose work may land: the members of the organisation that owns the repo, or its owner alone. */
+async function landing(server: Server): Promise<Landing> {
+  const { isPrivate, owner } = await repoSettings(server);
+  const org = `orgs/${encodeURIComponent(owner.login)}`;
+  const answer = await request(server, 'GET', org);
+  if (answer.status === 404) return { isPrivate, members: new Set([owner.id]) };
+  ok(answer);
+  const path = `${org}/members`;
+  const members = await everyPage(server, path);
+  return {
+    isPrivate,
+    members: new Set(members.map((member) => userOf(path, member).id)),
+  };
+}
+
+async function repoSettings(server: Server): Promise<RepoSettings> {
+  const path = `repos/${server.repo}`;
+  const { body } = ok(await request(server, 'GET', path));
+  if (!isRecord(body) || typeof body.default_branch !== 'string')
+    throw new HostError(`GET ${path}`, 'returned an invalid repo');
+  return {
+    defaultBranch: body.default_branch,
+    deletesBranch: body.default_delete_branch_after_merge === true,
+    isPrivate: body.private === true,
+    owner: userOf(path, body.owner),
+  };
+}
+
+function userOf(path: string, value: unknown): User {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'number' ||
+    typeof value.login !== 'string'
+  )
+    throw new HostError(`GET ${path}`, 'returned an invalid user');
+  return { id: value.id, login: value.login };
 }
 
 /** The branch of the checkout; empty on a detached HEAD. */
 async function checkedOut({ cwd, env }: Server): Promise<string> {
   const result = await exec(['git', 'branch', '--show-current'], { cwd, env });
   return result.code === 0 ? result.stdout.trim() : '';
+}
+
+type Write = [
+  method: 'DELETE' | 'PATCH' | 'POST',
+  path: string,
+  body?: unknown,
+  timeoutMs?: number,
+];
+
+interface RepoSettings {
+  readonly defaultBranch: string;
+  /** The repo's setting that a merge deletes the head branch. */
+  readonly deletesBranch: boolean;
+  readonly isPrivate: boolean;
+  readonly owner: User;
 }

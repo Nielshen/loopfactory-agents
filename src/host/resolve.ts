@@ -8,7 +8,7 @@
 import { exec } from '../check/shared.ts';
 import { ciHost } from './ci.ts';
 import { HostError } from './code-host.ts';
-import type { DescriptionHost } from './code-host.ts';
+import type { DescriptionHost, ForgejoHost, Host } from './code-host.ts';
 import { forgejoHost } from './forgejo.ts';
 import { githubHost } from './github.ts';
 
@@ -19,8 +19,8 @@ const SCP = /^(?:[^/@]+@)?([^/:]+):(?!\/\/)(.+)$/;
 
 /** The host of `where`, looked for at the first call: a verb that asks nothing needs none. */
 export function codeHost(where: Where): DescriptionHost {
-  let found: Promise<DescriptionHost> | undefined;
-  const host = async (): Promise<DescriptionHost> => {
+  let found: Promise<Host> | undefined;
+  const host = async (): Promise<Host> => {
     found ??= resolveHost(where);
     return found;
   };
@@ -38,7 +38,8 @@ export function codeHost(where: Where): DescriptionHost {
   };
 }
 
-async function resolveHost(where: Where): Promise<DescriptionHost> {
+/** The host of `where`; throws `HostError` when it is not clear. */
+export async function resolveHost(where: Where): Promise<Host> {
   const { cwd, env } = where;
   const ci = ciHost(env);
   if (ci === 'github') return githubHost(where);
@@ -72,7 +73,7 @@ async function resolveHost(where: Where): Promise<DescriptionHost> {
 
 /** Forgejo at `api`, if that is the server of `origin`: the token goes nowhere else. */
 function forgejoAt(
-  { cwd, env, warn }: Where,
+  { cwd, env, warn, sleep }: Where,
   at: {
     origin: Origin | undefined;
     api: string;
@@ -80,7 +81,7 @@ function forgejoAt(
     name: string;
     repo: string | undefined;
   },
-): DescriptionHost {
+): ForgejoHost {
   const { origin, api, name, repo } = at;
   const server = parsed(api, name);
   const host = origin?.web === true ? server.host : server.hostname;
@@ -91,7 +92,7 @@ function forgejoAt(
     );
   if (repo === undefined || !/^[\w.-]+\/[\w.-]+$/.test(repo))
     throw new HostError('the server of origin', 'origin names no owner/repo');
-  return forgejoHost({ cwd, env, api, repo, warn });
+  return forgejoHost({ cwd, env, api, repo, warn, sleep });
 }
 
 function parsed(url: string, name: string): URL {
@@ -161,6 +162,8 @@ interface Where {
   readonly repo?: string | undefined;
   /** Hears what a caller should know of the choice of a PR. */
   readonly warn?: ((line: string) => void) | undefined;
+  /** Waits between two looks at a server; replaced in tests. */
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;

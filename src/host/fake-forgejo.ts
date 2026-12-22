@@ -1,20 +1,30 @@
 /**
  * Test helper: a Forgejo server in this process with one user, answering the
- * few calls the client and `forgejo-contract.test.ts` make, in the shapes
- * version 15.0.13 answers. The contract test keeps it honest: the same cases
- * run against a real server when asked.
+ * calls the client and the tests make, in the shapes version 15.0.13 answers.
+ * `forgejo-contract.test.ts` and `forgejo-stack.test.ts` keep it honest: the
+ * same cases run against a real server when asked. Its repos are bare ones
+ * below `root`; git reaches them through `gitWith`, not over http.
  */
-import { createHash } from 'node:crypto';
 import { isRecord } from '../check/shared.ts';
+import { testTempDirSync } from '../machine/test-temp.ts';
+import { bareRepo } from './fake-forgejo-git.ts';
+import type { BareRepo } from './fake-forgejo-git.ts';
 
 const NOT_FOUND = "The target couldn't be found.";
+const ME: Account = { id: 1, login: 'octo' };
+const OTHER: Account = { id: 77, login: 'mallory' };
+/** JSON's word for nothing, which this code base does not write. */
+const NOTHING: unknown = JSON.parse('null');
 
 /** Starts the fake; `pageCap` is the most entries it puts on a page, whatever is asked for. */
 export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
+  const root = testTempDirSync('fake-forgejo-');
   const repos = new Map<string, Repo>();
+  const orgs = new Map<string, Account>();
   /** Old names of renamed repos. */
   const moved = new Map<string, string>();
   const requests: string[] = [];
+  let ids = 100;
   const server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
@@ -43,12 +53,48 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     query: URLSearchParams,
     body: Record<string, unknown>,
   ): Response {
-    if (path === 'user') return Response.json({ login: 'octo' });
-    if (path === 'user/repos') {
-      const repo = { id: repos.size + 1, branches: new Set(['main']) };
-      repos.set(`octo/${String(body.name)}`, { ...repo, pulls: [] });
-      return Response.json({}, { status: 201 });
+    if (path === 'user') return Response.json(ME);
+    if (path === 'user/repos') return newRepo(ME, body);
+    if (path === 'orgs') {
+      const org = { id: (ids += 1), login: String(body.username) };
+      orgs.set(org.login, org);
+      return Response.json(org, { status: 201 });
     }
+    const [kind, owner = '', rest = ''] = path.split('/');
+    if (kind === 'orgs') {
+      const org = orgs.get(owner);
+      if (org === undefined) return failed(404, NOT_FOUND);
+      if (rest === 'repos') return newRepo(org, body);
+      return rest === 'members'
+        ? page([ME], query, (member) => member)
+        : Response.json(org);
+    }
+    return ofRepos(method, path, query, body);
+  }
+
+  function newRepo(owner: Account, body: Record<string, unknown>): Response {
+    const name = `${owner.login}/${String(body.name)}`;
+    const git = bareRepo(root, name);
+    const repo: Repo = {
+      id: (ids += 1),
+      owner,
+      git,
+      isPrivate: body.private === true,
+      deletesBranch: false,
+      pulls: [],
+      statuses: [],
+      required: new Map(),
+    };
+    repos.set(name, repo);
+    return Response.json(settings(name, repo), { status: 201 });
+  }
+
+  function ofRepos(
+    method: string,
+    path: string,
+    query: URLSearchParams,
+    body: Record<string, unknown>,
+  ): Response {
     const [, name = '', rest = ''] =
       /^repos\/([^/]+\/[^/]+)\/?(.*)$/.exec(path) ?? [];
     const target = moved.get(name);
@@ -60,7 +106,9 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     const repo = repos.get(name);
     if (repo === undefined) return failed(404, NOT_FOUND);
     if (rest === '') return ofRepo(method, name, repo, body);
-    return inRepo({ method, name, repo, rest, query, body });
+    const branches = repo.git.branches();
+    for (const pull of repo.pulls) follow(repo, pull, branches);
+    return inRepo({ method, name, repo, branches, rest, query, body });
   }
 
   function ofRepo(
@@ -71,125 +119,310 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
   ): Response {
     if (method === 'DELETE') {
       repos.delete(name);
-      return new Response(undefined, { status: 204 });
+      return empty(204);
     }
-    if (method === 'PATCH') {
-      const next = `octo/${String(body.name)}`;
+    if (typeof body.private === 'boolean') repo.isPrivate = body.private;
+    if (typeof body.default_delete_branch_after_merge === 'boolean')
+      repo.deletesBranch = body.default_delete_branch_after_merge;
+    if (typeof body.name === 'string') {
+      const next = `${repo.owner.login}/${body.name}`;
       repos.delete(name);
       repos.set(next, repo);
       moved.set(name, next);
     }
-    return Response.json({ full_name: name });
+    return Response.json(settings(name, repo));
   }
 
   function inRepo(call: Call): Response {
-    const { method, name, repo, rest, query, body } = call;
-    const shown = (pull: Pull): unknown => shape(pull, repo, `${url}/${name}`);
-    const [kind = '', key = '', action = ''] = rest.split('/');
+    const { name, repo, branches, rest, body } = call;
+    const [kind = '', key = '', action = ''] = rest
+      .split('/')
+      .map(decodeURIComponent);
     if (kind === 'contents') {
-      repo.branches.add(String(body.new_branch));
-      const sha = commitOf(String(body.new_branch));
+      const from = branches.get(String(body.branch)) ?? '';
+      const sha = repo.git.addFile(String(body.new_branch), from, key);
       return Response.json({ commit: { sha } }, { status: 201 });
     }
-    if (kind === 'branches') {
-      repo.branches.delete(decodeURIComponent(key));
-      return new Response(undefined, { status: 204 });
+    if (kind === 'branches') return ofBranch(call, key);
+    if (kind === 'branch_protections') {
+      const required = body.status_check_contexts;
+      repo.required.set(
+        String(body.rule_name),
+        Array.isArray(required) ? required.map(String) : [],
+      );
+      return Response.json(body, { status: 201 });
     }
+    if (kind === 'statuses') {
+      const status = String(body.state);
+      const context = String(body.context);
+      repo.statuses.unshift({ id: (ids += 1), sha: key, context, status });
+      return Response.json({ context, status }, { status: 201 });
+    }
+    if (kind === 'commits' && action === 'status') return ofCommit(call, key);
     if (kind === 'commits') {
       const pull = repo.pulls.find((entry) => entry.squash === key);
       return pull === undefined
         ? failed(404, 'pull request does not exist [id: 0, issue_id: 0]')
-        : Response.json(shown(pull));
+        : Response.json(shape(pull, repo, branches, `${url}/${name}`));
     }
+    return ofPulls(call, key, action);
+  }
+
+  function ofBranch(call: Call, branch: string): Response {
+    const { method, repo, branches } = call;
+    if (method === 'DELETE') {
+      if (!branches.has(branch)) return failed(500, 'object does not exist');
+      repo.git.deleteBranch(branch);
+      return empty(204);
+    }
+    if (!branches.has(branch)) return failed(404, NOT_FOUND);
+    const required = repo.required.get(branch);
+    return Response.json({
+      name: branch,
+      protected: required !== undefined,
+      enable_status_check: required !== undefined,
+      status_check_contexts: required ?? [],
+    });
+  }
+
+  function ofCommit({ repo, query }: Call, sha: string): Response {
+    const all = latest(repo, sha);
+    if (all.length === 0)
+      return Response.json({ state: '', total_count: 0, statuses: NOTHING });
+    const { entries, headers } = cut(all, query);
+    return Response.json(
+      { state: '', total_count: entries.length, statuses: entries },
+      { headers },
+    );
+  }
+
+  function ofPulls(call: Call, key: string, action: string): Response {
+    const { method, name, repo, branches, query, body } = call;
+    const shown = (pull: Pull): unknown =>
+      shape(pull, repo, branches, `${url}/${name}`);
     if (key === '' && method === 'POST') {
-      const pull: Pull = {
-        number: repo.pulls.length + 1,
-        state: 'open',
-        head: String(body.head),
-        base: String(body.base),
-        title: String(body.title),
-        body: String(body.body),
-      };
-      repo.pulls.push(pull);
+      const { head, base, title, body: text } = body;
+      const sha = branches.get(String(head));
+      if (sha === undefined || !branches.has(String(base)))
+        return failed(404, NOT_FOUND);
+      const same = repo.pulls.some(
+        (pull) =>
+          pull.state === 'open' && pull.head === head && pull.base === base,
+      );
+      if (same)
+        return failed(409, 'pull request already exists for these targets');
+      const pull = newPull(repo, {
+        head: String(head),
+        base: String(base),
+        title: String(title),
+        body: String(text),
+      });
+      follow(repo, pull, branches);
       return Response.json(shown(pull), { status: 201 });
     }
-    if (key === '') return page(repo.pulls, query, shown);
+    if (key === '') {
+      const state = query.get('state');
+      const pulls = repo.pulls
+        .filter((pull) => state === 'all' || pull.state === state)
+        .toReversed();
+      // What Forgejo lists for a PR it cannot load.
+      return page(pulls, query, (pull) =>
+        pull.title === 'broken' ? undefined : shown(pull),
+      );
+    }
     const pull = repo.pulls[Number(key) - 1];
     if (pull === undefined) return failed(404, NOT_FOUND);
-    if (action === 'merge') {
-      pull.state = 'closed';
-      pull.squash = commitOf(`squash ${name} ${key}`);
-      return new Response('', { status: 200 });
-    }
+    if (action === 'merge') return merge(call, pull);
     if (method === 'PATCH') {
-      Object.assign(pull, body);
+      const { title, body: text, base, state } = body;
+      if (typeof title === 'string') pull.title = title;
+      if (typeof text === 'string') pull.body = text;
+      if (typeof base === 'string') pull.base = base;
+      if (state === 'closed') pull.state = state;
       return Response.json(shown(pull), { status: 201 });
     }
     return Response.json(shown(pull));
   }
 
-  function page(
-    pulls: readonly Pull[],
+  function page<T>(
+    all: readonly T[],
     query: URLSearchParams,
-    shown: (pull: Pull) => unknown,
+    shown: (entry: T) => unknown,
   ): Response {
-    const state = query.get('state');
-    const all = pulls
-      .filter((pull) => state === 'all' || pull.state === state)
-      .toReversed();
+    const { entries, headers } = cut(all, query);
+    return Response.json(entries.map(shown), { headers });
+  }
+
+  function cut<T>(
+    all: readonly T[],
+    query: URLSearchParams,
+  ): { entries: readonly T[]; headers: Record<string, string> } {
     const size = Math.min(Number(query.get('limit') ?? 30), pageCap);
     const from = (Number(query.get('page') ?? 1) - 1) * size;
-    const entries = all
-      .slice(from, from + size)
-      // What Forgejo lists for a PR it cannot load.
-      .map((pull) => (pull.title === 'broken' ? undefined : shown(pull)));
-    return Response.json(entries, {
+    return {
+      entries: all.slice(from, from + size),
       headers: { 'x-total-count': String(all.length) },
-    });
+    };
   }
 
   return {
     url,
     requests,
     stop: async () => server.stop(true),
-    /** A PR from a fork, which the API of one user cannot make. */
-    addForkPull: (name, head, base) => {
-      repos.get(name)?.pulls.push({
-        number: (repos.get(name)?.pulls.length ?? 0) + 1,
-        state: 'open',
-        head,
-        base,
-        title: 'feat: from a fork',
-        body: '',
-        fork: true,
-      });
+    addPull: (name, pull) => {
+      const repo = repos.get(name);
+      if (repo === undefined) throw new Error(`fake forgejo: no repo ${name}`);
+      newPull(repo, pull);
+    },
+    setAuthor: (name, number, foreign) => {
+      const pull = repos.get(name)?.pulls[number - 1];
+      if (pull !== undefined) pull.author = foreign ? OTHER : ME;
+    },
+    gitWith: () => {
+      const git = Bun.which('git') ?? 'git';
+      const here = `-c "url.${root}/.insteadOf=${url}/"`;
+      // `git remote get-url` must still name the server.
+      return `[ "$1" = remote ] && exec "${git}" "$@"\nexec "${git}" ${here} "$@"`;
     },
   };
 }
 
-function shape(pull: Pull, repo: Repo, address: string): unknown {
-  const { number, state, title, body, head, base, squash } = pull;
+/** Squash-merges as Forgejo does: what is required first, then the head, then the branch. */
+function merge({ repo, branches, body }: Call, pull: Pull): Response {
+  if (pull.state === 'closed') return failed(405, '');
+  if (isDraft(pull)) return failed(405, 'work in progress');
+  const base = branches.get(pull.base);
+  const tree = treeOf(pull, repo, branches);
+  if (base === undefined || tree === undefined)
+    return failed(405, 'Please try again later');
+  const statuses = latest(repo, pull.sha);
+  const required = repo.required.get(pull.base) ?? [];
+  const passed = required.every((pattern) => {
+    const found = statuses.filter(({ context }) =>
+      pattern.endsWith('*')
+        ? context.startsWith(pattern.slice(0, -1))
+        : context === pattern,
+    );
+    return (
+      found.length > 0 && found.every(({ status }) => status === 'success')
+    );
+  });
+  if (!passed)
+    return failed(
+      405,
+      'not allowed to merge [reason: Not all required status checks successful]',
+    );
+  if (body.head_commit_id !== pull.sha)
+    return failed(409, `head out of date [expected_head: ${pull.sha}]`);
+  const title = `${pull.title} (#${pull.number})`;
+  pull.squash = repo.git.squash(pull.base, base, tree, title);
+  pull.state = 'closed';
+  if (body.delete_branch_after_merge === true) {
+    for (const other of repo.pulls)
+      if (other.state === 'open' && other.base === pull.head)
+        other.base = pull.base;
+    repo.git.deleteBranch(pull.head);
+  }
+  return empty(200);
+}
+
+/** The newest status of every context of `sha`. */
+function latest(repo: Repo, sha: string): readonly Status[] {
+  const seen = new Set<string>();
+  return repo.statuses.filter((status) => {
+    if (status.sha !== sha || seen.has(status.context)) return false;
+    seen.add(status.context);
+    return true;
+  });
+}
+
+function newPull(
+  repo: Repo,
+  pull: Pick<Pull, 'head' | 'base'> & Partial<Pull>,
+): Pull {
+  const made: Pull = {
+    state: 'open',
+    title: 'x',
+    body: '',
+    sha: '0'.repeat(40),
+    author: ME,
+    ...pull,
+    number: repo.pulls.length + 1,
+  };
+  repo.pulls.push(made);
+  return made;
+}
+
+/** An open PR's head is its branch's commit, and `refs/pull/<n>/head` names it. */
+function follow(
+  repo: Repo,
+  pull: Pull,
+  branches: ReadonlyMap<string, string>,
+): void {
+  const sha = branches.get(pull.head);
+  if (pull.state === 'closed' || sha === undefined || sha === pull.sha) return;
+  pull.sha = sha;
+  repo.git.showPull(pull.number, sha);
+}
+
+function settings(name: string, repo: Repo): unknown {
   return {
+    full_name: name,
+    owner: repo.owner,
+    private: repo.isPrivate,
+    default_branch: 'main',
+    default_delete_branch_after_merge: repo.deletesBranch,
+  };
+}
+
+function shape(
+  pull: Pull,
+  repo: Repo,
+  branches: ReadonlyMap<string, string>,
+  address: string,
+): unknown {
+  const { number, state, title, body, head, base, sha, squash, author } = pull;
+  return {
+    id: number,
     number,
     state,
     title,
     body,
-    draft: /^(?:WIP:|\[WIP\])/i.test(title),
+    user: author,
+    flow: 0,
+    draft: isDraft(pull),
+    mergeable:
+      state === 'open' &&
+      !isDraft(pull) &&
+      treeOf(pull, repo, branches) !== undefined,
     merged: squash !== undefined,
-    ...(squash === undefined ? {} : { merge_commit_sha: squash }),
+    merge_commit_sha: squash ?? NOTHING,
     html_url: `${address}/pulls/${number}`,
     base: { label: base, ref: base, repo_id: repo.id },
     head: {
       label: head,
-      ref: repo.branches.has(head) ? head : `refs/pull/${number}/head`,
-      sha: commitOf(head),
+      ref: branches.has(head) ? head : `refs/pull/${number}/head`,
+      sha,
       repo_id: pull.fork === true ? 99 : repo.id,
     },
   };
 }
 
-function commitOf(text: string): string {
-  return createHash('sha1').update(text).digest('hex');
+function treeOf(
+  pull: Pull,
+  repo: Repo,
+  branches: ReadonlyMap<string, string>,
+): string | undefined {
+  const base = branches.get(pull.base);
+  return base === undefined ? undefined : repo.git.mergedTree(base, pull.sha);
+}
+
+function isDraft(pull: Pull): boolean {
+  return /^(?:WIP:|\[WIP\])/i.test(pull.title);
+}
+
+function empty(status: number): Response {
+  return new Response(undefined, { status });
 }
 
 function failed(status: number, message: string): Response {
@@ -201,13 +434,23 @@ export interface FakeForgejo {
   /** Every request as `<method> <path below the API>`. */
   readonly requests: readonly string[];
   readonly stop: () => Promise<void>;
-  readonly addForkPull: (repo: string, head: string, base: string) => void;
+  /** A PR as the API would not make it: from a fork, closed, or of a branch that is not there. */
+  readonly addPull: (
+    repo: string,
+    pull: Pick<Pull, 'head' | 'base'> &
+      Partial<Pick<Pull, 'title' | 'state' | 'fork'>>,
+  ) => void;
+  /** Says that someone outside the organisation opened a PR, or the user did. */
+  readonly setAuthor: (repo: string, number: number, foreign: boolean) => void;
+  /** The body of a shell script `git` that fetches from and pushes to these repos. */
+  readonly gitWith: () => string;
 }
 
 interface Call {
   readonly method: string;
   readonly name: string;
   readonly repo: Repo;
+  readonly branches: ReadonlyMap<string, string>;
   /** The path below the repo. */
   readonly rest: string;
   readonly query: URLSearchParams;
@@ -216,18 +459,40 @@ interface Call {
 
 interface Repo {
   readonly id: number;
-  readonly branches: Set<string>;
+  readonly owner: Account;
+  readonly git: BareRepo;
+  isPrivate: boolean;
+  deletesBranch: boolean;
   readonly pulls: Pull[];
+  /** The newest first. */
+  readonly statuses: Status[];
+  /** The checks that the protection of a branch requires. */
+  readonly required: Map<string, readonly string[]>;
 }
 
 interface Pull {
   readonly number: number;
   state: 'open' | 'closed';
   readonly head: string;
-  readonly base: string;
-  readonly title: string;
-  readonly body: string;
+  base: string;
+  title: string;
+  body: string;
+  /** The last commit of its branch. */
+  sha: string;
+  author: Account;
   readonly fork?: boolean;
   /** The commit of a merged PR. */
   squash?: string;
+}
+
+interface Status {
+  readonly id: number;
+  readonly sha: string;
+  readonly context: string;
+  readonly status: string;
+}
+
+interface Account {
+  readonly id: number;
+  readonly login: string;
 }

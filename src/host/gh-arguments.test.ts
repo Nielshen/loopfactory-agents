@@ -244,6 +244,57 @@ describe('the gh calls of stack and sweep', () => {
   );
 
   test(
+    'open without a plan makes the same calls for the checked-out branch, ready one',
+    async () => {
+      const repo = await tempRepo('lf-gh-arguments-');
+      await repo.git(['switch', '--quiet', '-c', 'feat/a']);
+      const file = join(repo.root, 'body.md');
+      await writeFile(file, 'the body\n');
+      const run = async (...args: string[]): Promise<string> => {
+        const said: string[] = [];
+        const say = (line: string): number => said.push(line);
+        const io = { log: say, error: say };
+        const code = await stack(args, io, repo.repo, repo.env);
+        return `${code} ${said.join('\n')}`;
+      };
+      const named = ['open', '--title', 'feat: a', '--body', file];
+      expect(await run(...named)).toBe(
+        '1 stack open: feat/a has no commit that origin/main lacks',
+      );
+      expect(await repo.git(['ls-remote', 'origin', 'feat/a'])).toBe('');
+      await repo.git(['commit', '--quiet', '--allow-empty', '-m', 'x']);
+      expect(await run(...named, '--repo', 'octo/app')).toBe(
+        '0 stack open: feat/a → https://github.com/example/app/pull/1 (draft, base main)',
+      );
+      expect(await run('ready', '#1', '--repo', 'octo/app')).toBe(
+        '0 stack ready: #1 is ready for review',
+      );
+      const list =
+        'pr list --head feat/a --state open --json url --jq ".[0].url // \\"\\""';
+      expect(lines(await repo.ghCalls())).toEqual([
+        list,
+        `${list} --repo octo/app`,
+        'pr create --draft --base main --head feat/a --title "feat: a" --body "the body\\n" --repo octo/app',
+        'pr ready 1',
+      ]);
+      expect(await run('open', '--title', 'a', '--body', file)).toContain(
+        'is not a Conventional Commit header',
+      );
+      await writeFile(file, ' \n');
+      expect(await run(...named)).toContain('the body is empty');
+      for (const wrong of [
+        ['open', '--title', 'feat: a'],
+        [...named, '--base'],
+        [...named, '--draft', 'x'],
+        ['ready'],
+        ['ready', '1', '2'],
+      ])
+        expect(await run(...wrong)).toStartWith('2 ');
+    },
+    SLOW,
+  );
+
+  test(
     'delete-branch asks for the default branch, the stacked PRs and the own base',
     async () => {
       const onto = (base: string): string =>
