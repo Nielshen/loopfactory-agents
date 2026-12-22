@@ -348,8 +348,8 @@ export async function readWorkflowPin(
   root: string,
 ): Promise<WorkflowPin | undefined> {
   const text = await readText(join(root, WORKFLOW));
-  const match = text === undefined ? null : WORKFLOW_PIN.exec(text);
-  if (match === null) return undefined;
+  const match = text === undefined ? undefined : WORKFLOW_PIN.exec(text);
+  if (match === null || match === undefined) return undefined;
   const [, repo = '', sha = '', tag] = match;
   return { repo, sha, tag };
 }

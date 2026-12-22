@@ -27,17 +27,20 @@ export function forgejoPins(text: string): ForgejoPins {
     if (!isRecord(value)) continue;
     const { uses, steps } = value;
     if (Array.isArray(steps) && steps.some(runsCheck)) checks = true;
-    if (uses === undefined || isLocal(uses)) continue;
-    const call = typeof uses === 'string' ? CALL.exec(uses) : null;
-    if (typeof uses !== 'string' || call === null) {
+    if (uses === undefined) continue;
+    const name = typeof uses === 'string' ? uses : JSON.stringify(uses);
+    // A workflow of the same repo holds no pin of its own here.
+    if (name.startsWith('./')) continue;
+    const call = CALL.exec(name);
+    if (call === null) {
       problems.push(
-        `job ${job}: the workflow it calls cannot be read (${String(uses)}); write <owner>/<repo>/.github/workflows/check.yml@<sha>`,
+        `job ${job}: the workflow it calls cannot be read (${name}); write <owner>/<repo>/.github/workflows/check.yml@<sha>`,
       );
       continue;
     }
     const [, repo = '', file = '', sha = ''] = call;
     if (CHECK_FILE.test(file))
-      calls.push({ job, pin: { repo, sha, tag: tagAfter(text, uses) } });
+      calls.push({ job, pin: { repo, sha, tag: tagAfter(text, name) } });
   }
   if (!checks && calls.length === 0 && problems.length === 0)
     problems.push(
@@ -66,11 +69,6 @@ function runsCheck(step: unknown): boolean {
       .split('\n')
       .some((line) => /(?:^|\s)check\b/.test(line.replace(/(?:^|\s)#.*/, '')))
   );
-}
-
-/** A workflow of the same repo holds no pin of its own here. */
-function isLocal(uses: unknown): boolean {
-  return typeof uses === 'string' && uses.startsWith('./');
 }
 
 /** The tag in the comment after a call, which the parsed YAML no longer has. */
