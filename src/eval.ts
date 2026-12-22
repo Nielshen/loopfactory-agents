@@ -34,7 +34,7 @@ import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Io } from './check.ts';
-import { baseCommit, exec } from './check/shared.ts';
+import { baseCommit, exec, gitPaths } from './check/shared.ts';
 import { readCase } from './eval/case.ts';
 import type { EvalCase } from './eval/case.ts';
 import { DEFAULT_MODEL, promptfooConfig } from './eval/config.ts';
@@ -210,17 +210,23 @@ async function changedTargets(
   const prefixes = [
     ...new Set([...layoutPaths(head), ...layoutPaths(before), HOOKS_DIR]),
   ];
-  const diff = await exec(
-    ['git', 'diff', '--name-only', '--no-renames', base, '--', ...prefixes],
-    { cwd: root },
-  );
-  const untracked = await exec(
-    ['git', 'ls-files', '--others', '--exclude-standard', '--', ...prefixes],
-    { cwd: root },
-  );
-  const paths = `${diff.stdout}\n${untracked.stdout}`
-    .split('\n')
-    .filter((path) => path !== '');
+  const paths = [
+    ...(await gitPaths(root, [
+      'diff',
+      '--name-only',
+      '--no-renames',
+      base,
+      '--',
+      ...prefixes,
+    ])),
+    ...(await gitPaths(root, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--',
+      ...prefixes,
+    ])),
+  ];
   const targets = paths
     .filter((path) => isPromptText(path, head) || isPromptText(path, before))
     .map((path) => targetOf(path, head) ?? targetOf(path, before));

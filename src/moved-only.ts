@@ -15,7 +15,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Io } from './check.ts';
-import { exec } from './check/shared.ts';
+import { exec, gitPaths } from './check/shared.ts';
 import { compareMoved, firstLine } from './items.ts';
 
 const USAGE = 'usage: loopfactory moved-only [--base <branch>] [--strict]';
@@ -112,24 +112,23 @@ async function changedFiles(
   root: string,
   commit: string,
 ): Promise<{ status: string; file: string }[]> {
-  const diff = await exec(
-    ['git', 'diff', '--name-status', '--no-renames', '-z', commit],
-    { cwd: root },
-  );
-  if (diff.code !== 0)
-    throw new Error(`git diff failed: ${diff.stderr.trim()}`);
-  const fields = diff.stdout.split('\0').filter((field) => field !== '');
+  const fields = await gitPaths(root, [
+    'diff',
+    '--name-status',
+    '--no-renames',
+    commit,
+  ]);
   const changes: { status: string; file: string }[] = [];
   for (let index = 0; index + 1 < fields.length; index += 2)
     changes.push({
       status: (fields[index] ?? '').charAt(0),
       file: fields[index + 1] ?? '',
     });
-  const untracked = await exec(
-    ['git', 'ls-files', '--others', '--exclude-standard', '-z'],
-    { cwd: root },
-  );
-  for (const file of untracked.stdout.split('\0'))
-    if (file !== '') changes.push({ status: 'A', file });
+  const untracked = await gitPaths(root, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+  ]);
+  for (const file of untracked) changes.push({ status: 'A', file });
   return changes.toSorted((a, b) => a.file.localeCompare(b.file));
 }

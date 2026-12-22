@@ -69,7 +69,14 @@ import {
   notNarrowing,
 } from './narrowing.ts';
 import { prBody } from './pr-body.ts';
-import { baseCommit, exec, gitOutput, isRecord, repoFiles } from './shared.ts';
+import {
+  baseCommit,
+  exec,
+  gitFile,
+  gitPaths,
+  isRecord,
+  repoFiles,
+} from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'prompt-tdd';
@@ -254,7 +261,7 @@ async function changedSharedEvalCode(
   base: string,
 ): Promise<string | undefined> {
   const dirs = [EVALS_LIB, CASES_DIR];
-  const diff = await gitOutput(root, [
+  const diff = await gitPaths(root, [
     'diff',
     '--name-only',
     '--no-renames',
@@ -262,18 +269,16 @@ async function changedSharedEvalCode(
     '--',
     ...dirs,
   ]);
-  const untracked = await gitOutput(root, [
+  const untracked = await gitPaths(root, [
     'ls-files',
     '--others',
     '--exclude-standard',
     '--',
     ...dirs,
   ]);
-  return `${diff}\n${untracked}`
-    .split('\n')
-    .find(
-      (path) => path.startsWith(`${EVALS_LIB}/`) || SHARED_CASE_FILE.test(path),
-    );
+  return [...diff, ...untracked].find(
+    (path) => path.startsWith(`${EVALS_LIB}/`) || SHARED_CASE_FILE.test(path),
+  );
 }
 
 async function deletionProblem(
@@ -413,23 +418,24 @@ async function tagsAtBase(
   base: string,
   name: string,
 ): Promise<readonly string[]> {
-  const renamed = await exec(
-    ['git', 'diff', '--name-status', '-M', base, '--', CASES_DIR],
-    { cwd: root },
-  );
+  const renamed = await gitPaths(root, [
+    'diff',
+    '--name-status',
+    '-M',
+    '--diff-filter=R',
+    base,
+    '--',
+    CASES_DIR,
+  ]);
+  const own = /^evals\/cases\/([^/]+)\//;
   let before = name;
-  for (const line of renamed.stdout.split('\n')) {
-    const [status = '', from = '', to = ''] = line.split('\t');
-    const own = /^evals\/cases\/([^/]+)\//;
-    if (status.startsWith('R') && own.exec(to)?.[1] === name)
-      before = own.exec(from)?.[1] ?? name;
-  }
-  const shown = await exec(
-    ['git', 'show', `${base}:${CASES_DIR}/${before}/case.yaml`],
-    { cwd: root },
-  );
-  if (shown.code !== 0) return [];
-  const parsed: unknown = Bun.YAML.parse(shown.stdout);
+  // Three fields each: the status, the old and the new path.
+  for (let index = 0; index < renamed.length; index += 3)
+    if (own.exec(renamed[index + 2] ?? '')?.[1] === name)
+      before = own.exec(renamed[index + 1] ?? '')?.[1] ?? name;
+  const shown = await gitFile(root, base, `${CASES_DIR}/${before}/case.yaml`);
+  if (shown === undefined) return [];
+  const parsed: unknown = Bun.YAML.parse(shown);
   const tags = isRecord(parsed) ? parsed.tags : undefined;
   return Array.isArray(tags) ? tags.map(String) : [];
 }
@@ -458,7 +464,7 @@ async function changedPromptFiles(
   layouts: readonly PluginLayout[],
 ): Promise<string[]> {
   const prefixes = [...new Set([...layouts.flatMap(layoutPaths), HOOKS_DIR])];
-  const diff = await gitOutput(root, [
+  const diff = await gitPaths(root, [
     'diff',
     '--name-only',
     '--no-renames',
@@ -466,7 +472,7 @@ async function changedPromptFiles(
     '--',
     ...prefixes,
   ]);
-  const untracked = await gitOutput(root, [
+  const untracked = await gitPaths(root, [
     'ls-files',
     '--others',
     '--exclude-standard',
@@ -474,7 +480,7 @@ async function changedPromptFiles(
     ...prefixes,
   ]);
   const changed: string[] = [];
-  for (const path of diff.split('\n').filter((line) => line !== '')) {
+  for (const path of diff) {
     const substantive = await exec(
       [
         'git',
@@ -490,8 +496,7 @@ async function changedPromptFiles(
     );
     if (substantive.code !== 0) changed.push(path);
   }
-  const added = untracked.split('\n').filter((line) => line !== '');
-  return [...new Set([...changed, ...added])]
+  return [...new Set([...changed, ...untracked])]
     .filter(
       (path) =>
         (isHookFile(path) && !isGuardFile(path)) ||
@@ -505,7 +510,7 @@ async function changedCaseNames(
   root: string,
   base: string,
 ): Promise<Set<string>> {
-  const diff = await gitOutput(root, [
+  const diff = await gitPaths(root, [
     'diff',
     '--name-only',
     '--no-renames',
@@ -513,15 +518,14 @@ async function changedCaseNames(
     '--',
     CASES_DIR,
   ]);
-  const untracked = await gitOutput(root, [
+  const untracked = await gitPaths(root, [
     'ls-files',
     '--others',
     '--exclude-standard',
     '--',
     CASES_DIR,
   ]);
-  const names = `${diff}\n${untracked}`
-    .split('\n')
+  const names = [...diff, ...untracked]
     .map((path) => /^evals\/cases\/([^/]+)\//.exec(path)?.[1])
     .filter((name) => name !== undefined);
   return new Set(names);

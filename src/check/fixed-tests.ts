@@ -25,7 +25,7 @@
  */
 import { RED_SUFFIX, SPECS_DIR, parseRedRecords } from '../red/record.ts';
 import type { BoundFile, RedFileRecord, RedRecord } from '../red/record.ts';
-import { baseCommit, exec, gitFile, gitOutput, repoFiles } from './shared.ts';
+import { baseCommit, exec, gitFile, gitPaths, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'fixed-tests';
@@ -262,12 +262,14 @@ async function redPoint(
 
 /** A notice per test-run config the branch changes; it can change how bound tests run. */
 async function runConfigNotices(root: string, base: string): Promise<string[]> {
-  const diff = await exec(
-    ['git', 'diff', '--name-only', '--no-renames', base, '--'],
-    { cwd: root },
-  );
-  return diff.stdout
-    .split('\n')
+  const changed = await gitPaths(root, [
+    'diff',
+    '--name-only',
+    '--no-renames',
+    base,
+    '--',
+  ]);
+  return changed
     .filter((path) => RUN_CONFIG.test(path))
     .map(
       (path) =>
@@ -280,6 +282,8 @@ async function branchCommits(root: string, base: string): Promise<Commit[]> {
   const result = await exec(
     [
       'git',
+      '-c',
+      'core.quotePath=false',
       'log',
       '--reverse',
       '--topo-order',
@@ -316,7 +320,7 @@ async function redFiles(
   base: string,
   commits: readonly Commit[],
 ): Promise<string[]> {
-  const atBase = await gitOutput(root, [
+  const atBase = await gitPaths(root, [
     'ls-tree',
     '-r',
     '--name-only',
@@ -326,7 +330,7 @@ async function redFiles(
   ]);
   const candidates = [
     ...(await repoFiles(root)),
-    ...atBase.split('\n'),
+    ...atBase,
     ...commits.flatMap((commit) => commit.files),
   ];
   return [...new Set(candidates.filter(isRedFile))].toSorted();

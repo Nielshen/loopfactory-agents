@@ -115,6 +115,16 @@ describe('checkPromptTdd: what is guarded', () => {
     expect(await findings(root)).toEqual([]);
   });
 
+  test('sees a skill whose name has other letters', async () => {
+    const { root } = await repo();
+    await put(root, 'skills/prüf/SKILL.md', 'Never sleep.\n');
+    const untracked = await findings(root);
+    expect(untracked).toHaveLength(1);
+    await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'skill');
+    expect(await findings(root)).toEqual(untracked);
+  });
+
   test('exempts a change of whitespace amount or blank lines', async () => {
     const { root } = await repo();
     await put(
