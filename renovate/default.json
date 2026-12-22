@@ -19,6 +19,11 @@
       "groupName": "dev dependencies (non-major)"
     },
     {
+      "description": "The harness wants one exact playwright-core (an optional peer). A product that has it moves it by hand with the harness pin, never on its own.",
+      "matchPackageNames": ["playwright-core"],
+      "enabled": false
+    },
+    {
       "description": "The Bun runtime, its types and its setup action move together; last, so it wins over the groups above.",
       "matchPackageNames": ["bun", "@types/bun", "oven-sh/setup-bun"],
       "groupName": "bun"

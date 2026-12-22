@@ -93,6 +93,10 @@ Up: [guides](index.md).
 
 ## Moving the pin
 
+`playwright-core` no longer comes with the harness. A repo with web acceptance suites adds it with
+the pin move, at the version the harness names as its peer (`peerDependencies` in its
+`package.json`), and moves it with every later pin move; the Renovate preset leaves it alone.
+
 From the release with check parts on, `check` runs the test files side by side (`bun test
 --parallel`). A suite whose files share state breaks under it: two files that download the same
 tool into one directory, a fixed port, a shared temporary file. Fix the shared state (write a

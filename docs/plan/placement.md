@@ -138,7 +138,8 @@ the question but still prints the table and writes the record.
 - Runs in a task worktree of the host on a feature branch and ends in a draft PR. It never commits
   to `main` and creates no GitHub repo, ruleset or pin.
 - Writes only project pieces into the host's workspace layout, and adds the project to
-  `harness.config.ts`, the workspaces list and `CODEOWNERS`.
+  `harness.config.ts`, the workspaces list (and `playwright-core`, when the host lacks it) and
+  `CODEOWNERS`.
 - Refuses when a gate fails, unless the owner passes `--override <reason>`, which is recorded in
   the ADR.
 - Adds no workflow: the host's one `check` job stays the only required check and covers the new

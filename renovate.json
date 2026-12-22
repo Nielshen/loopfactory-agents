@@ -3,8 +3,9 @@
   "extends": ["local>Nielshen/loopfactory-agents//renovate/default"],
   "packageRules": [
     {
-      "description": "The optional peer and the dev dependency tested here hold one version, so both move in one PR.",
+      "description": "The preset holds playwright-core still for products. Here it moves: the optional peer and the dev dependency tested here hold one version, so both move in one PR.",
       "matchPackageNames": ["playwright-core"],
+      "enabled": true,
       "groupName": "playwright-core"
     }
   ]
