@@ -11,7 +11,9 @@
  * (docs/plan/security.md, section 14.1; on Forgejo by a member of the owning
  * organisation, `src/stack/trust.ts`), passes the PR-body rules
  * (`handoff --check`), and every branch it will restack is checked out in a
- * clean worktree not pinned to another branch. Then, per PR from the bottom:
+ * clean worktree not pinned to another branch. Bodies without the stack list
+ * get it, since after a merge only that list still names the PR above. Then,
+ * per PR from the bottom:
  * wait until its checks have finished (up to 30 minutes after a push),
  * squash-merge it only when at least one check ran, all are green, GitHub
  * calls it clean, a trusted user pushed its head and, when another PR merged
@@ -47,6 +49,7 @@ import { HostError } from './host/code-host.ts';
 import type { Field, Host, PullRequest } from './host/code-host.ts';
 import type { Gh } from './host/github.ts';
 import { resolveHost } from './host/resolve.ts';
+import { fetchHead, missingLinks, retargeted } from './stack/link.ts';
 import { DEFAULT_MERGE_CHECK, checkMergeResult } from './stack/merge-check.ts';
 import {
   StackStop,
@@ -132,7 +135,7 @@ export async function stackMerge(
   );
   let current: Step | undefined;
   try {
-    const { steps, next } = await state.plan(options.pr);
+    const { steps, next, links } = await state.plan(options.pr);
     if (options.dryRun) {
       io.log('stack merge: plan (dry run, nothing changes):');
       for (const [index, step] of steps.entries())
@@ -140,6 +143,10 @@ export async function stackMerge(
       if (next !== undefined)
         io.log(`  ${steps.length + 1}. handoff --stack --pr ${next.number}`);
       if (steps.length === 0) io.log('  nothing to merge or restack');
+      if (links.length > 0)
+        io.log(
+          `  before the first merge or retarget the stack list goes into ${links.map((link) => `#${link.number}`).join(', ')}`,
+        );
       return 0;
     }
     let below: PrView | undefined;
@@ -220,6 +227,8 @@ function describe(step: Step): string {
 class MergeRun {
   private readonly merged: number[] = [];
   private readonly restacked: number[] = [];
+  /** The PRs of the stack while one of them lacks the stack list. */
+  private unlinked: readonly PrView[] = [];
   private readonly gh: Gh;
   private readonly host: Host;
   private readonly trust: Trust;
@@ -299,13 +308,18 @@ class MergeRun {
       });
       steps.push({ kind: 'restack', pr: view, below: from.number, worktree });
     };
+    // Before a merge the bases still tell the stack; after it only the lists do.
+    const linked = [...(pending ? [below] : []), ...chain];
+    if (next !== undefined && linked.length > 0) linked.push(next);
+    const links = await missingLinks(linked, this.gh.cwd);
+    if (links.length > 0) this.unlinked = linked;
     if (pending) await restack(first, below);
     for (const [index, view] of chain.entries()) {
       steps.push({ kind: 'merge', pr: view });
       const upper = chain[index + 1] ?? next;
       if (upper !== undefined) await restack(upper, view);
     }
-    return { steps, next };
+    return { steps, next, links };
   }
 
   /**
@@ -340,6 +354,7 @@ class MergeRun {
       commands: this.mergeCheck,
       log: (line) => this.io.log(line),
     });
+    await this.link();
     // That check can take minutes, and the host merges into whatever base the
     // PR has now, whatever its checks say: the PR is judged as it is now.
     const now = await this.settled(
@@ -456,6 +471,7 @@ class MergeRun {
       ).stdout.trim() || 'origin';
     if ((await this.mustView(view.number)).baseRefName !== MAIN) {
       const wrongBase = `the base of #${view.number} cannot be set to ${MAIN}; nothing is pushed, the merges are local in ${dir}`;
+      await this.link();
       // On main a scheduled merge would land there: it goes first.
       await this.cancelScheduled(view.number);
       await orStop(
@@ -540,29 +556,17 @@ class MergeRun {
       throw new StackStop(
         `${view.headRefName} has several open PRs on top (${children.map((child) => `#${child.number}`).join(', ')}); a stack is one line`,
       );
-    let number = children[0]?.number;
-    if (number === undefined && view.state === 'MERGED') {
-      // A merged PR's child is retargeted to main: its stack list names it.
-      const stack = listedStack(view.body);
-      const index = stack.indexOf(view.number);
-      number = index < 0 ? undefined : stack[index + 1];
-    }
-    if (number === undefined) return undefined;
-    const child = await this.mustView(number);
-    if (child.state !== 'OPEN') return undefined;
-    if (child.baseRefName !== view.headRefName && child.baseRefName !== MAIN)
-      return undefined;
-    // A child taken from the editable stack list must hold the merged PR's
-    // head; an unrelated PR on main is not restacked onto it.
-    if (child.baseRefName !== view.headRefName) {
-      const holds = await git(
-        ['merge-base', '--is-ancestor', view.headRefOid, child.headRefOid],
-        this.gh.cwd,
-        this.gh.env,
-      );
-      if (holds.code !== 0) return undefined;
-    }
-    return guarded(child);
+    const number =
+      children[0]?.number ??
+      (view.state === 'MERGED'
+        ? await orStop(
+            retargeted(view, MAIN, this.host, this.gh),
+            (error) => error.message,
+          )
+        : undefined);
+    return number === undefined
+      ? undefined
+      : guarded(await this.mustView(number));
   }
 
   /** The merged PR right below `bottom` (base main) in its stack list. */
@@ -621,6 +625,26 @@ class MergeRun {
   }
 
   /**
+   * Writes the stack lists a run again needs: once a PR is merged and the next
+   * one is on main, nothing else names the two together.
+   */
+  private async link(): Promise<void> {
+    // Read again: a body may have changed while the checks ran.
+    const views: PrView[] = [];
+    for (const { number } of this.unlinked)
+      views.push(await this.mustView(number));
+    for (const { number, body } of await missingLinks(views, this.gh.cwd)) {
+      await orStop(
+        this.host.editPullRequest(number, { body }),
+        ({ message }) =>
+          `the stack list cannot be written into #${number}, and without it a run again would not find the stack, so this one goes no further:\n${message}`,
+      );
+      this.io.log(`stack merge: wrote the stack list into #${number}`);
+    }
+    this.unlinked = [];
+  }
+
+  /**
    * Ends a merge of `number` that somebody scheduled on Forgejo: it survives
    * a push, and Forgejo would merge without any of the checks here.
    */
@@ -666,18 +690,7 @@ class MergeRun {
     view: PrView,
     below: PrView,
   ): Promise<void> {
-    const known = await git(
-      ['cat-file', '-e', `${below.headRefOid}^{commit}`],
-      dir,
-      this.gh.env,
-    );
-    if (known.code !== 0)
-      await this.gitOk(dir, [
-        'fetch',
-        '--quiet',
-        'origin',
-        `pull/${below.number}/head`,
-      ]);
+    await fetchHead(below, { cwd: dir, env: this.gh.env });
     const unpushed = await this.gitOk(dir, [
       'rev-list',
       '--no-merges',
@@ -762,6 +775,8 @@ interface Plan {
   readonly steps: readonly Step[];
   /** The bottom PR once the run is done; undefined when nothing is left. */
   readonly next: PrView | undefined;
+  /** The bodies that lack the stack list, with it. */
+  readonly links: Awaited<ReturnType<typeof missingLinks>>;
 }
 
 type Step = MergeStep | RestackStep;

@@ -323,7 +323,7 @@ describe('the gh calls of stack and sweep', () => {
   );
 
   test(
-    'merge lands the bottom PR, retargets the next and writes its stack',
+    'merge lands the bottom PR, writes the stack and retargets the next',
     async () => {
       const { gh, worktree, repos } = await pair();
       const heads = await Promise.all(
@@ -357,18 +357,22 @@ describe('the gh calls of stack and sweep', () => {
         view('1'),
         view('1'),
         pushes('a'),
+        // The stack lists, which alone name the PRs once #1 is merged.
+        view('1'),
+        view('2'),
+        `api -X PATCH ${REPO}/pulls/1 -F body=@…/body.md --silent`,
+        `api -X PATCH ${REPO}/pulls/2 -F body=@…/body.md --silent`,
         // Once more, right before: what changed since stops the merge.
         view('1'),
         `pr merge 1 --squash --match-head-commit ${heads[0] ?? ''}`,
         view('1'),
-        // The restack of the PR above, then its stack section.
+        // The restack of the PR above, then a look at its stack section.
         view('2'),
         'pr edit 2 --base main',
         view('2'),
         describe('2'),
         describe('main'),
         `pr list --base feat/b --state open --json ${DESCRIPTION}`,
-        `api -X PATCH ${REPO}/pulls/2 -F body=@…/body.md --silent`,
       ]);
       expect(await repos()).toEqual(new Set(['octo/app']));
     },
@@ -496,6 +500,9 @@ describe('a failing gh call', () => {
       );
       expect(await errors('pr merge*', mergeOn)).toStartWith(
         '1 stack merge: gh pr merge 1 failed (required checks or reviews may be pending; run again once they pass):\nboom\nStopped at: merge #1',
+      );
+      expect(await errors('*PATCH*', mergeOn)).toStartWith(
+        '1 stack merge: the stack list cannot be written into #1, and without it a run again would not find the stack, so this one goes no further:\ngh api -X: boom\nStopped at: merge #1',
       );
       expect(await errors('pr edit*', mergeOn)).toStartWith(
         '1 stack merge: the base of #2 cannot be set to main; nothing is pushed, the merges are local in ',

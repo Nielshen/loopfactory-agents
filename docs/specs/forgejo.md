@@ -129,6 +129,11 @@ the whole `CodeHost`.
   it is shown only to that member's token and an admin's, so with any other token the run stops. And
   only the pusher of the head counts: when a member updates a branch on top of a stranger's commit,
   that commit lands with it, as if the member had reviewed it.
+- **A run again after a stop** (`src/stack/link.ts`, both hosts): once a pull request is merged and
+  the next one is on `main`, only the stack lists in their bodies name the two together. So before
+  the first merge or retarget the run writes the missing ones, and stops when it cannot. If a list is
+  gone later, `stack merge` of the merged one still finds an open pull request on `main` that holds
+  all of its commits; `stack merge` of the upper one does not see that it lacks a restack.
 - **Scheduled merges:** "merge when checks succeed" survives a push, and Forgejo would then merge
   without any of this. So before a restack sets the base, right before it pushes, and right before
   the merge itself the run cancels one on that pull request

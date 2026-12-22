@@ -97,6 +97,7 @@ export function fakeForgejo(
       runs: [],
       hasWorkflow: false,
       required: new Map(),
+      mergers: [],
     };
     repos.set(name, repo);
     return Response.json(settings(name, repo), { status: 201 });
@@ -170,10 +171,13 @@ export function fakeForgejo(
     if (kind === 'branches') return ofBranch(call, key);
     if (kind === 'branch_protections') {
       const required = body.status_check_contexts;
-      repo.required.set(
-        method === 'PATCH' ? key : String(body.rule_name),
-        Array.isArray(required) ? required.map(String) : [],
-      );
+      if (method === 'POST' || Array.isArray(required))
+        repo.required.set(
+          method === 'PATCH' ? key : String(body.rule_name),
+          Array.isArray(required) ? required.map(String) : [],
+        );
+      if (Array.isArray(body.merge_whitelist_usernames))
+        repo.mergers = body.merge_whitelist_usernames.map(String);
       return Response.json(body, { status: 201 });
     }
     if (kind === 'statuses') {
@@ -271,13 +275,18 @@ export function fakeForgejo(
     const pull = repo.pulls[Number(key) - 1];
     if (pull === undefined) return failed(404, NOT_FOUND);
     if (action === 'merge' && method === 'DELETE') {
-      if (!pull.isScheduled) return failed(404, NOT_FOUND);
-      pull.isScheduled = false;
+      if (pull.scheduler === undefined) return failed(404, NOT_FOUND);
+      const { login } = call.user;
+      const mayMerge =
+        repo.mergers.length === 0 || repo.mergers.includes(login);
+      if (login !== pull.scheduler && !mayMerge)
+        return failed(403, 'No permission to cancel');
+      pull.scheduler = undefined;
       return empty(204);
     }
     if (action === 'merge' && body.merge_when_checks_succeed === true) {
       // Even with green checks: Forgejo looks at them when the next one comes.
-      pull.isScheduled = true;
+      pull.scheduler = call.user.login;
       return empty(201);
     }
     if (action === 'merge') return merge(call, pull);
@@ -466,7 +475,7 @@ function newPull(
     body: '',
     sha: '0'.repeat(40),
     author: ME,
-    isScheduled: false,
+    scheduler: undefined,
     ...pull,
     number: repo.pulls.length + 1,
   };
@@ -602,6 +611,8 @@ interface Repo {
   hasWorkflow: boolean;
   /** The checks that the protection of a branch requires. */
   readonly required: Map<string, readonly string[]>;
+  /** The logins that may merge; everyone when empty. */
+  mergers: readonly string[];
 }
 
 interface Pull {
@@ -614,8 +625,8 @@ interface Pull {
   /** The last commit of its branch. */
   sha: string;
   author: Account;
-  /** Its merge waits for its checks. */
-  isScheduled: boolean;
+  /** Whose merge of it waits for its checks. */
+  scheduler: string | undefined;
   readonly fork?: boolean;
   /** The commit of a merged PR. */
   squash?: string;

@@ -483,6 +483,20 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       await until(async () => apiOfOther('POST', `${pulls}/6/merge`, LATER));
       if (fake === undefined) await Bun.sleep(1000);
       await requires('check / *');
+      // Whoever may not merge cannot cancel it either.
+      const only = async (isLimited: boolean): Promise<unknown> =>
+        api('PATCH', `repos/${repo}/branch_protections/main`, {
+          enable_merge_whitelist: isLimited,
+          merge_whitelist_usernames: isLimited ? [stranger] : [],
+        });
+      await only(true);
+      const refused = await merge(6);
+      expect(refused).toContain(
+        '\nstack merge: cannot tell that no merge of #6 is scheduled, or cancel it',
+      );
+      expect(refused).toContain(`DELETE ${pulls}/6/merge: 403 `);
+      expect(await isMerged(6)).toBe(false);
+      await only(false);
       const merged = await merge(6);
       expect(merged).toStartWith('0 ');
       expect(merged).toContain(
@@ -577,6 +591,45 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       expect(await git(['ls-remote', 'origin', 'refs/heads/feat/g'])).not.toBe(
         '',
       );
+    },
+    SLOW,
+  );
+
+  test.each([
+    { below: 'i', above: 'j', first: 11, deletes: true, isListed: false },
+    { below: 'k', above: 'l', first: 13, deletes: false, isListed: false },
+    { below: 'm', above: 'n', first: 15, deletes: false, isListed: true },
+  ])(
+    'a run again restacks what a failed push left on main: %o',
+    async ({ below, above, first, deletes, isListed }) => {
+      const upper = first + 1;
+      await api('PATCH', `repos/${repo}`, {
+        default_delete_branch_after_merge: deletes,
+      });
+      await git(['fetch', '-q', 'origin']);
+      await open(below, 'main');
+      await open(above, `feat/${below}`);
+      for (const number of [first, upper])
+        await verb(['ready', String(number)]);
+      if (isListed)
+        await handoff(['--stack', '--pr', String(first)], io, cwd, env);
+      await until(async () => server.runJob(repo, 'success'));
+      await git(['config', 'remote.origin.pushurl', join(root, 'nowhere')]);
+      const failed = await merge(first);
+      await git(['config', '--unset', 'remote.origin.pushurl']);
+      expect(failed).toStartWith('1 ');
+      expect(failed).toContain(`Stopped at: restack #${upper}`);
+      expect(failed.includes('wrote the stack list')).toBe(!isListed);
+      expect(await isMerged(first)).toBe(true);
+      expect(await api('GET', `${pulls}/${upper}`)).toMatchObject({
+        base: { ref: 'main' },
+      });
+      const again = await merge(first);
+      expect(again).toStartWith('0 ');
+      expect(again).toContain(`stack merge: restacked #${upper}`);
+      expect(again).not.toContain('fully merged');
+      await runJobOn(worktree(above));
+      expect(await merge(upper)).toStartWith('0 ');
     },
     SLOW,
   );

@@ -536,7 +536,7 @@ function sectionOf(pr: Description): string | undefined {
 }
 
 /** The repo-relative plan file of a stack branch, when it exists. */
-async function planFileOf(
+export async function planFileOf(
   branch: string,
   root: string,
 ): Promise<string | undefined> {
