@@ -14,6 +14,7 @@ import {
   renderRepo,
   stubs,
   tsString,
+  withAcceptancePackage,
   withAppBlockOf,
 } from './stubs.ts';
 import type { StubInput } from './stubs.ts';
@@ -77,6 +78,20 @@ describe('render', () => {
     );
   });
 
+  test('only web acceptance adds playwright-core, and an entry of the repo stays', async () => {
+    const harness = await harnessFacts();
+    const web = [project('site', shape('bun-web'), { path: 'apps/site' })];
+    const rust = [project('api', shape('rust-native'))];
+    const bare = '{"name":"host"}';
+    expect(withAcceptancePackage(bare, rust, harness)).toBe(bare);
+    expect(JSON.parse(withAcceptancePackage(bare, web, harness))).toEqual({
+      name: 'host',
+      devDependencies: { 'playwright-core': harness.playwrightVersion },
+    });
+    const own = '{"dependencies":{"playwright-core":"1.0.0"}}';
+    expect(withAcceptancePackage(own, web, harness)).toBe(own);
+  });
+
   test('a new repo gets the base, the repo pieces and the project pieces', async () => {
     const files = await renderRepo(await input());
     expect([...files.keys()].toSorted()).toEqual([
@@ -104,11 +119,14 @@ describe('render', () => {
       'src/server.ts',
       'tsconfig.json',
     ]);
-    const { version, repo } = await harnessFacts();
+    const { version, repo, playwrightVersion } = await harnessFacts();
     expect(JSON.parse(files.get('package.json') ?? '')).toMatchObject({
       name: 'status',
       scripts: { check: 'loopfactory check', dev: 'bun src/server.ts' },
-      devDependencies: { '@nielshen/loopfactory': version },
+      devDependencies: {
+        '@nielshen/loopfactory': version,
+        'playwright-core': playwrightVersion,
+      },
     });
     expect(files.get('bunfig.toml')).toContain(
       '[install.scopes]\n"@nielshen" = { url = "https://npm.pkg.github.com", token = "$NPM_TOKEN" }\n',

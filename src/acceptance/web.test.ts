@@ -7,10 +7,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { harnessFacts } from '../harness-facts.ts';
 import { testTempDirSync } from '../machine/test-temp.ts';
 import { parseAcceptanceSection } from './config.ts';
 import { runAcceptance } from './run.ts';
-import { parseWebSettings, startServer } from './web.ts';
+import { SetupFailure } from './suite.ts';
+import { loadPlaywright, parseWebSettings, startServer } from './web.ts';
 
 const SUITE = join(import.meta.dir, 'suite.ts');
 /** Whether the browser test runs: Chromium launches here, or the environment demands it. */
@@ -76,6 +78,20 @@ describe('parseWebSettings', () => {
     expect(() =>
       parseWebSettings({ adapter: 'web', url: 'http://x/', viewport: 'big' }),
     ).toThrow('viewport');
+  });
+});
+
+describe('loadPlaywright', () => {
+  test('names the exact install line when the repo has no playwright-core', async () => {
+    const { playwrightVersion } = await harnessFacts();
+    const failure = await loadPlaywright(async () =>
+      Promise.reject(new Error("Cannot find package 'playwright-core'")),
+    ).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(SetupFailure);
+    expect(String(failure)).toContain(
+      `\`bun add --dev --exact playwright-core@${playwrightVersion}\``,
+    );
+    expect(String(failure)).toContain("Cannot find package 'playwright-core'");
   });
 });
 

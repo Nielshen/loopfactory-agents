@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { exec, isRecord, repoFiles } from './check/shared.ts';
 import {
   HARNESS_PACKAGE,
@@ -71,6 +71,18 @@ describe('the published package', () => {
     expect(shapes.filter((file) => !lines.has(file))).toEqual([]);
   });
 
+  test('leaves Playwright to the repos with web acceptance: an optional peer at the version tested here', async () => {
+    const manifest: unknown = await Bun.file(join(ROOT, 'package.json')).json();
+    const { playwrightVersion } = await harnessFacts();
+    expect(playwrightVersion).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(manifest).toMatchObject({
+      devDependencies: { 'playwright-core': playwrightVersion },
+      peerDependencies: { 'playwright-core': playwrightVersion },
+      peerDependenciesMeta: { 'playwright-core': { optional: true } },
+    });
+    expect(manifest).not.toHaveProperty('dependencies.playwright-core');
+  });
+
   test('holds what the command line and the exports read, and no tests, fixtures or records', async () => {
     const packed = await exec([process.execPath, 'pm', 'pack', '--dry-run'], {
       cwd: ROOT,
@@ -116,5 +128,95 @@ describe('the published package', () => {
         path === 'evals/history.jsonl',
     );
     expect(unwanted).toEqual([]);
+
+    // The test helpers stay out too, and no packed file misses one.
+    expect(files).not.toContain('src/stack/fake-gh.ts');
+    expect(files).not.toContain('src/machine/test-temp.ts');
+    const dirs = new Set([...files].flatMap((path) => parents(path)));
+    const missing: string[] = [];
+    for (const path of files) {
+      if (!path.endsWith('.ts') && !path.startsWith('bin/')) continue;
+      const text = await Bun.file(join(ROOT, path)).text();
+      for (const target of reached(path, text))
+        if (!files.has(target) && !dirs.has(target) && target !== '.')
+          missing.push(`${path}: ${target}`);
+    }
+    // The context fixture is measured only in the harness repo itself.
+    expect(missing).toEqual([
+      'src/context/measure.ts: src/context/fixtures/app',
+    ]);
   }, 30_000);
 });
+
+describe('reached', () => {
+  test('sees every way a file names another one of the package', () => {
+    const text = `
+      import { a } from './a.ts';
+      export * from '../b.ts';
+      import './c.ts';
+      const d = await import('./d.ts');
+      const e = await import(
+        './e.ts'
+      );
+      type F = typeof import('./f.ts');
+      const g = new URL('../../g.toml', import.meta.url);
+      const h = new URL(
+        './h.txt',
+        import.meta.url,
+      );
+      const ROOT = resolve(import.meta.dir, '..', '..');
+      const DIR = join(ROOT, 'i');
+      const j = join(DIR, 'j', 'k.json');
+      const l = \`\${import.meta.dir}/l.txt\`;
+      const own = join(root, 'package.json');
+      import x from 'package';
+    `;
+    expect(reached('src/part/file.ts', text).toSorted()).toEqual([
+      '.',
+      'g.toml',
+      'i',
+      'i/j/k.json',
+      'src/b.ts',
+      'src/part/a.ts',
+      'src/part/c.ts',
+      'src/part/d.ts',
+      'src/part/e.ts',
+      'src/part/f.ts',
+      'src/part/h.txt',
+      'src/part/l.txt',
+    ]);
+  });
+});
+
+/**
+ * The package paths a source names by a literal: imports of every form,
+ * `new URL('…', import.meta.url)`, and `join` or `resolve` from
+ * `import.meta.dir` or from a constant of the same file built that way.
+ */
+function reached(path: string, text: string): string[] {
+  const here = dirname(path);
+  const found = [
+    ...text.matchAll(/\b(?:from|import)\s*\(?\s*'(\.{1,2}\/[^']+)'/g),
+    ...text.matchAll(/new URL\(\s*'([^']+)',\s*import\.meta\.url/g),
+    ...text.matchAll(/\$\{import\.meta\.dir\}\/([^`$]+)`/g),
+  ].map(([, target = '']) => join(here, target));
+  const bases = new Map([['import.meta.dir', here]]);
+  // In the order of the file: a constant is built before it is used.
+  for (const [, name, base = '', args = ''] of text.matchAll(
+    /(?:const (\w+) = )?(?:path\.)?\b(?:join|resolve)\(\s*([\w.]+),((?:\s*'[^']*',?)+)\s*\)/g,
+  )) {
+    const from = bases.get(base);
+    if (from === undefined) continue;
+    const parts = [...args.matchAll(/'([^']*)'/g)].map(([, part = '']) => part);
+    const target = join(from, ...parts);
+    found.push(target);
+    if (name !== undefined) bases.set(name, target);
+  }
+  return found;
+}
+
+/** Every directory above a file of the package. */
+function parents(path: string): string[] {
+  const parts = path.split('/').slice(0, -1);
+  return parts.map((_, index) => parts.slice(0, index + 1).join('/'));
+}

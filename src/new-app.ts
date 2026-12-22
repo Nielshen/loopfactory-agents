@@ -23,10 +23,11 @@
  * `--into <repo>`: in a pinned task worktree of the host on
  * `feat/<app>-new-app`, the project pieces at `apps/<app>` (or the host's
  * workspace folder), the project in `harness.config.ts`, the workspaces list
- * and `CODEOWNERS`, the decision in the project's `PLACEMENT.md`, one commit.
- * It refuses when a gate fails, unless `--override <reason>`, which the
- * record keeps. It asks before it pushes and opens the draft PR; it never
- * commits to `main` and creates no GitHub repo, ruleset or pin.
+ * (and `playwright-core` for web suites) and `CODEOWNERS`, the decision in
+ * the project's `PLACEMENT.md`, one commit. It refuses when a gate fails,
+ * unless `--override <reason>`, which the record keeps. It asks before it
+ * pushes and opens the draft PR; it never commits to `main` and creates no
+ * GitHub repo, ruleset or pin.
  *
  * Exit codes: 0 created; 1 refused, stopped or failed; 2 usage error.
  */
@@ -71,6 +72,7 @@ import {
   renderProject,
   renderRepo,
   tsString,
+  withAcceptancePackage,
   withAppBlockOf,
 } from './stubs.ts';
 import type { StubInput } from './stubs.ts';
@@ -368,7 +370,7 @@ async function createOnGitHub(
 }
 
 async function intoRepo(request: IntoRequest): Promise<number> {
-  const { options, decision, deps, io, host } = request;
+  const { options, decision, harness, deps, io, host } = request;
   const row = decision.rows.find((entry) => entry.repo === host.name);
   const gateFailed = row?.result.startsWith('excluded') ?? true;
   if (gateFailed && options.override === undefined) {
@@ -425,10 +427,11 @@ async function intoRepo(request: IntoRequest): Promise<number> {
     placementRecord(request, `into ${host.name} at ${entry.path}`),
   );
   files.set('harness.config.ts', config);
+  const manifest = await readFile(join(root, 'package.json'), 'utf8');
   files.set(
     'package.json',
     addWorkspace(
-      await readFile(join(root, 'package.json'), 'utf8'),
+      withAcceptancePackage(manifest, [entry], harness),
       web === undefined ? entry.path : `${entry.path}/${web}`,
     ),
   );

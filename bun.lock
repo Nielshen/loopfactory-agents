@@ -10,7 +10,6 @@
         "oxfmt": "0.81.0",
         "oxlint": "1.96.0",
         "oxlint-tsgolint": "7.0.2009",
-        "playwright-core": "1.65.2",
         "remark": "15.0.1",
         "remark-frontmatter": "5.0.0",
         "remark-validate-links": "13.1.0",
@@ -20,7 +19,14 @@
       },
       "devDependencies": {
         "@types/bun": "1.4.5",
+        "playwright-core": "1.65.2",
       },
+      "peerDependencies": {
+        "playwright-core": "1.65.2",
+      },
+      "optionalPeers": [
+        "playwright-core",
+      ],
     },
   },
   "packages": {

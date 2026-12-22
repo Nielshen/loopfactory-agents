@@ -46,7 +46,8 @@ the preset; `docs/` with a valid index; and a first acceptance skeleton, namely
 `docs/specs/first.md` with one sentence ("The app starts and shows its name") and
 `acceptance/first.spec.ts` that passes against the shape's starter page. With `--into <repo>`, on a
 fixture host, it yields a green `check`, changes no repo-level file other than
-`harness.config.ts`, the workspaces list and `CODEOWNERS`, and a diff that touches only the new
+`harness.config.ts`, the workspaces list (and `playwright-core`, when the host lacks it) and
+`CODEOWNERS`, and a diff that touches only the new
 project runs only its tests. The fixture test of [step 7](build/step-07-setup-placement.md) asserts exactly this, and it counts the
 lines the product owns outside `AGENTS.md` and its source.
 

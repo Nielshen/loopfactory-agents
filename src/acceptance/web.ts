@@ -2,8 +2,9 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 /**
  * The `web` acceptance adapter: a web app in headless Chromium through
- * Playwright (`playwright-core`, pinned; its browsers come from
- * `bunx playwright-core install chromium`). A project entry:
+ * Playwright. `playwright-core` is an optional peer of this package, so only
+ * a repo with web suites installs it, at the version the harness pins; its
+ * browsers come from `bunx playwright-core install chromium`. A project entry:
  *
  *   { adapter: 'web',
  *     url: 'http://127.0.0.1:{port}/',          // the page each suite opens
@@ -19,10 +20,17 @@ import { join } from 'node:path';
  * actions shown and a chapter card per test.
  */
 import type { Subprocess } from 'bun';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type {
+  Browser,
+  BrowserContext,
+  BrowserType,
+  Page,
+} from 'playwright-core';
 import { isRecord } from '../check/shared.ts';
+import { harnessFacts } from '../harness-facts.ts';
 import type { Adapter, AdapterFactory, TestRef } from './adapter.ts';
 import { SetupFailure } from './suite.ts';
+import type { WebApp } from './suite.ts';
 
 const DEFAULT_READY_MS = 60_000;
 const DEFAULT_VIEWPORT = { width: 1280, height: 720 };
@@ -42,7 +50,7 @@ export const webAdapter: AdapterFactory = (settings, run) => {
 
   const ensureBrowser = async (): Promise<Browser> => {
     if (browser !== undefined) return browser;
-    const { chromium } = await import('playwright-core');
+    const { chromium } = await loadPlaywright();
     try {
       browser = await chromium.launch(
         web.channel === undefined ? {} : { channel: web.channel },
@@ -129,6 +137,20 @@ export const webAdapter: AdapterFactory = (settings, run) => {
     },
   } satisfies Adapter;
 };
+
+/** Playwright as the repo installed it; a repo without it gets the line that installs it. */
+export async function loadPlaywright(
+  load: () => Promise<Playwright> = async () => import('playwright-core'),
+): Promise<Playwright> {
+  try {
+    return await load();
+  } catch (error) {
+    const { playwrightVersion } = await harnessFacts();
+    throw new SetupFailure(
+      `the web acceptance needs playwright-core, and it does not load here (install it with \`bun add --dev --exact playwright-core@${playwrightVersion}\`, then \`bunx playwright-core install chromium\`): ${errorText(error)}`,
+    );
+  }
+}
 
 /** The entry's settings, checked; throws on a bad key. */
 export function parseWebSettings(
@@ -228,7 +250,6 @@ function webApp(page: Page, url: string, guard: () => void): WebApp {
   };
 }
 
-/** Starts the dev server on a free port and waits until its URL answers. */
 /**
  * Starts the dev server on a free port and waits until its URL answers. Its
  * process group is killed on SIGINT, SIGTERM or exit of this process too, so
@@ -359,24 +380,6 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export interface WebApp {
-  /** Opens `path`, relative to the project's URL. */
-  readonly goto: (path: string) => Promise<void>;
-  readonly click: (selector: string) => Promise<void>;
-  readonly fill: (selector: string, text: string) => Promise<void>;
-  /** Presses a key as Playwright names it (`Enter`, `Control+A`). */
-  readonly press: (key: string) => Promise<void>;
-  /** Whether `text` shows on the page within `timeoutMs` (default 5 s). */
-  readonly sees: (text: string, timeoutMs?: number) => Promise<boolean>;
-  /**
-   * Calls the function whose source is `source` in the page, e.g. the app's
-   * debug hook `"() => globalThis.app.state()"`; the result comes back through JSON.
-   */
-  readonly evaluate: <T>(source: string) => Promise<T>;
-  readonly wait: (ms: number) => Promise<void>;
-  readonly reload: () => Promise<void>;
-}
-
 export interface WebSettings {
   readonly url: string;
   readonly start?: readonly string[];
@@ -384,6 +387,10 @@ export interface WebSettings {
   readonly readyMs: number;
   readonly viewport: { readonly width: number; readonly height: number };
   readonly channel?: string;
+}
+
+interface Playwright {
+  readonly chromium: BrowserType;
 }
 
 interface SuiteSession {
