@@ -222,6 +222,9 @@ async function sandboxSteps(
       writable: true,
       timeoutMs,
     });
+    // A container that still runs could plant a link after the sweep.
+    if (!install.gone)
+      return 'the install container may still run; refusing to inspect the work folder it can write to';
     steps.push(toStep('dependencies', install));
   }
   const sweep = await sweepLinks(workDir);

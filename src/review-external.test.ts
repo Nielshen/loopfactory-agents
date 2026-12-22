@@ -664,6 +664,40 @@ describe('reviewExternal without a sandbox run', () => {
     ).toBe(false);
   });
 
+  test('aborts when the install container is not confirmed gone', async () => {
+    for (const [list, expected] of [
+      ['cat "$0.name"', 1],
+      ['exit 1', 1],
+      ['true', 0],
+    ] as const) {
+      const root = await tempDir();
+      const { remote, sha } = await hostileFork(root);
+      const cli = join(root, 'runtime');
+      // Records the container name of `run`, and answers the list as told.
+      await writeFile(
+        cli,
+        `#!/bin/sh\ncase "$1" in\n  run) for a in "$@"; do case "$a" in loopfactory-review-*) [ -e "$0.name" ] || echo "$a" > "$0.name";; esac; done;;\n  ps) ${list};;\nesac\n`,
+      );
+      await chmod(cli, 0o755);
+      let swept = false;
+      const out = io();
+      const code = await reviewExternal(['7', '--no-agent'], out.io, {
+        runtime: { cli, kind: 'oci' },
+        tmpRoot: root,
+        allowFileProtocol: true,
+        pullRequest: () => Promise.resolve(pullRequest(remote, sha)),
+        sweepLinks: () => {
+          swept = true;
+          return Promise.resolve({ removed: [], errors: [] });
+        },
+      });
+      expect(code, list).toBe(expected);
+      expect(swept, list).toBe(expected === 0);
+      if (expected === 1)
+        expect(out.lines.join('\n')).toContain('container may still run');
+    }
+  }, 30_000);
+
   test('the fixture catches a leak when it runs outside the sandbox', async () => {
     const root = await tempDir();
     await hostileFork(root);
