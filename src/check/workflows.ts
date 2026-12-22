@@ -220,7 +220,7 @@ function isEmptyGrant(permissions: unknown): boolean {
   return isRecord(permissions) && Object.keys(permissions).length === 0;
 }
 
-function triggersOf(on: unknown): unknown[] {
+export function triggersOf(on: unknown): unknown[] {
   return typeof on === 'string'
     ? [on]
     : Array.isArray(on)
@@ -342,7 +342,7 @@ function lineOf(lines: string[], text: string): { line?: number } {
 }
 
 /** The `.yml` and `.yaml` files of `dir`, relative to it; with `deep`, in its subdirectories too. */
-async function yamlFiles(dir: string, deep: boolean): Promise<string[]> {
+export async function yamlFiles(dir: string, deep: boolean): Promise<string[]> {
   try {
     const names = await readdir(dir, { recursive: deep });
     return names

@@ -360,6 +360,135 @@ describe('stubs and the stubs rule', () => {
     expect(only(await drift(forgejo, shell))).toContain(forgejo);
   });
 
+  test('no other job takes the name of the check, and no break hides a line', async () => {
+    const root = await productRepo();
+    await stubs(['--write', '--forgejo'], collect().io, root);
+    const messages = async (): Promise<string[]> =>
+      (await checkStubs(root)).findings.map((finding) => finding.message);
+    const job = (name: string, id = 'own'): string =>
+      `  ${id}:\n    name: ${name}\n    runs-on: docker\n    steps:\n      - run: ls\n`;
+    for (const dir of ['.github', '.forgejo']) {
+      const file = join(root, dir, 'workflows/check.yml');
+      const original = await readFile(file, 'utf8');
+      const withBlock = async (block: string): Promise<string[]> => {
+        await writeFile(
+          file,
+          original.replace('app-start\n', `app-start\n${block}`),
+        );
+        const found = await messages();
+        await writeFile(file, original);
+        return found;
+      };
+      for (const name of [
+        'check',
+        '"\\x63heck"',
+        'check / check',
+        '${{ vars.NAME }}',
+        "ch${{ 'eck' }}",
+      ])
+        expect(only(await withBlock(job(name)))).toContain(
+          'names the job `own` so that its status can pass',
+        );
+      for (const name of ['deploy', 'tests (${{ matrix.shard }})'])
+        expect(await withBlock(job(name))).toEqual([]);
+      for (const hidden of ['\u0085', '\u2028', '\u2029'])
+        expect(
+          only(await withBlock(`  # a comment${hidden}    if: false\n`)),
+        ).toContain('holds a line break');
+    }
+    const other = async (
+      path: string,
+      name: string,
+      jobs: string,
+    ): Promise<string[]> => {
+      const file = join(root, path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, `name: ${name}\non: pull_request\njobs:\n${jobs}`);
+      const found = await messages();
+      await rm(file);
+      return found;
+    };
+    const forgejo = '.forgejo/workflows/sub/other.yaml';
+    const github = '.github/workflows/other.yml';
+    const calls = '  check:\n    uses: ./.github/workflows/own.yml\n';
+    for (const [path, name, jobs] of [
+      [forgejo, 'check', job('check')],
+      [forgejo, 'check', job('""', 'check')],
+      [github, 'other', job('check / check')],
+      [github, 'other', calls],
+    ] as const)
+      expect(only(await other(path, name, jobs))).toStartWith(`${path}: `);
+    for (const [path, name, jobs] of [
+      [forgejo, 'other', job('check')],
+      [forgejo, 'check', job('lint')],
+      [github, 'check', job('check')],
+    ] as const)
+      expect(await other(path, name, jobs)).toEqual([]);
+  });
+
+  test('a matrix and a workflow that no pull request starts keep their names', async () => {
+    const root = await productRepo();
+    await stubs(['--write'], collect().io, root);
+    const path = '.github/workflows/other.yml';
+    const found = async (
+      name: string,
+      matrix: string,
+      on = 'pull_request',
+    ): Promise<string[]> => {
+      const text = `on: ${on}\njobs:\n  own:\n    name: ${name}\n    strategy:\n      matrix: ${matrix}\n    runs-on: x\n`;
+      expect(Bun.YAML.parse(text)).toHaveProperty('jobs.own.name', name);
+      await writeFile(join(root, path), text);
+      return (await checkStubs(root)).findings.map(({ message }) => message);
+    };
+    const target = '${{ matrix.target }}';
+    const pair = '${{ matrix.os }} / ${{ matrix.arch }}';
+    for (const [name, matrix] of [
+      [target, '{ target: [linux, mac] }'],
+      [target, '{ include: [{ target: linux }, { target: mac }] }'],
+      [pair, '{ os: [linux, mac], arch: [x64, arm64] }'],
+      [
+        pair,
+        '{ os: [check], arch: [x64], include: [{ os: mac, arch: check }] }',
+      ],
+      [pair, '{ os: [linux], arch: [x64], include: [{ os: linux, new: 1 }] }'],
+      ['${{ matrix.at.name }}', '{ at: [{ name: linux }] }'],
+    ] as const)
+      expect(await found(name, matrix)).toEqual([]);
+    const big = `[${'a, '.repeat(20)}a]`;
+    for (const [name, matrix] of [
+      [target, '{ target: [linux, check / check] }'],
+      [target, '{ target: [linux], include: [{ target: check / check }] }'],
+      [pair, '{ os: [linux, check], arch: [x64, check] }'],
+      [pair, '{ os: [check], include: [{ arch: check }] }'],
+      ['${{ matrix.at.name }}', '{ at: [{ name: check / check }] }'],
+      [target, '{ target: ["${{ vars.NAME }}"] }'],
+      [target, '"${{ fromJSON(vars.MATRIX) }}"'],
+      [target, '{ target: "${{ fromJSON(vars.LIST) }}" }'],
+      [target, '{ target: [linux], include: "${{ fromJSON(vars.LIST) }}" }'],
+      [target, `{ target: [a], b: ${big}, c: ${big} }`],
+      ['${{ matrix.TARGET }}', '{ target: [linux] }'],
+      ['${{ vars.NAME }}', '{ target: [linux] }'],
+    ] as const)
+      expect(only(await found(name, matrix))).toStartWith(`${path}: `);
+    const same = ['check / check', '{ os: [linux] }'] as const;
+    for (const on of [
+      'schedule',
+      '{ schedule: [{ cron: 0 3 * * * }] }',
+      '{ push: { tags: [v*] } }',
+      '{ push: { tags: v* }, schedule: [{ cron: 0 3 * * * }] }',
+    ])
+      expect(await found(...same, on)).toEqual([]);
+    for (const on of [
+      'push',
+      '[schedule, push]',
+      '{ push: { tags: [] } }',
+      '{ push: { tags: [v*], branches: [main] } }',
+      '{ push: { tags: [v*] }, pull_request: {} }',
+      '{ push: { tags: [v*] }, workflow_dispatch: {} }',
+    ])
+      expect(only(await found(...same, on))).toStartWith(`${path}: `);
+  });
+
   test('--write keeps a Forgejo workflow that has more than the harness writes', async () => {
     const root = await productRepo();
     const file = join(root, '.forgejo/workflows/check.yml');
