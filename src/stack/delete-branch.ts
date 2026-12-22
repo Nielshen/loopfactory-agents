@@ -1,26 +1,27 @@
 /**
- * `loopfactory stack delete-branch`: deletes a branch on GitHub only when no
+ * `loopfactory stack delete-branch`: deletes a branch on the server only when no
  * open pull request is stacked on it.
  *
  *   loopfactory stack delete-branch <branch> [--repo <owner/name>]
  *
  * GitHub closes every open PR whose base branch is deleted, and a closed PR
  * cannot be reopened onto a branch that is gone
- * (docs/lessons/2026-12-18-deleted-base-closes-stack.md). So the PRs stacked
+ * (docs/lessons/2026-12-18-deleted-base-closes-stack.md); Forgejo leaves it
+ * open without a base, and it cannot be merged. So the PRs stacked
  * on `<branch>` must be retargeted first; until then this refuses and names
- * them with the `gh pr edit` that retargets each. `main`, `master` and the
+ * them and how to retarget each. `main`, `master` and the
  * repo's default branch are never deleted, and a name git would refuse as a
  * branch (`..`, a leading dot, `.lock`, all digits) is a usage error, so the
  * API path holds one branch ref and nothing else. The local branch is left
  * alone. The PR list and the delete are two calls: a PR opened onto the
  * branch between them is still closed.
  *
- * Exit codes: 0 deleted; 1 refused or `gh` failed; 2 usage error.
+ * Exit codes: 0 deleted; 1 refused or the host failed; 2 usage error.
  */
 import type { Io } from '../check.ts';
 import { DESCRIPTION, HostError } from '../host/code-host.ts';
 import type { CodeHost, Description } from '../host/code-host.ts';
-import { githubHost } from '../host/github.ts';
+import { resolveHost } from '../host/resolve.ts';
 import { git } from '../worktree.ts';
 import type { Env } from '../worktree.ts';
 
@@ -48,29 +49,31 @@ export async function deleteBranch(
     io.error(`stack delete-branch: ${branch} is not a valid branch name`);
     return 2;
   }
-  const host = githubHost({
-    cwd,
-    env,
-    repo: options.repo,
-  });
   try {
+    const host = await resolveHost({ cwd, env, repo: options.repo });
     if (PROTECTED.has(branch) || branch === (await host.defaultBranch())) {
       io.error(`stack delete-branch: ${branch} is never deleted`);
       return 1;
     }
+    // Forgejo closes the branch's own open PR with it, without a word.
+    const closed =
+      host.name === 'Forgejo' ? await host.openUrlOf(branch) : undefined;
     const stacked = await deleteBranchUnlessStacked(branch, host);
     if (stacked.length === 0) {
-      io.log(`stack delete-branch: deleted ${branch} on GitHub`);
+      io.log(
+        `stack delete-branch: deleted ${branch} on ${host.name}${closed === undefined ? '' : `; that closes its open PR ${closed}`}`,
+      );
       return 0;
     }
     // The stacked PRs move to the base of the branch's own PR, else main.
     const base = (await ownBase(branch, host)) ?? 'main';
+    const github = host.name === 'GitHub';
     io.error(
       [
-        `stack delete-branch: refusing to delete ${branch}: GitHub would close the open PRs stacked on it. Retarget them first, then run again:`,
+        `stack delete-branch: refusing to delete ${branch}: ${github ? 'GitHub would close the open PRs stacked on it' : 'the open PRs stacked on it would lose their base'}. Retarget them first, then run again:`,
         ...stacked.map(
           (pr) =>
-            `  #${pr.number} (${pr.headRefName}): gh pr edit ${pr.number} --base ${base}`,
+            `  #${pr.number} (${pr.headRefName}): ${github ? `gh pr edit ${pr.number} --base ${base}` : `set the target branch to ${base} on ${pr.url}`}`,
         ),
       ].join('\n'),
     );
@@ -83,10 +86,8 @@ export async function deleteBranch(
 }
 
 /**
- * Deletes `branch` on GitHub unless open PRs are stacked on it, and returns
- * those PRs; empty means it is deleted. GitHub closes every open PR whose
- * base branch is deleted, and a closed PR cannot be reopened onto a branch
- * that is gone (docs/lessons/2026-12-18-deleted-base-closes-stack.md).
+ * Deletes `branch` on the server unless open PRs are stacked on it, and returns
+ * those PRs; empty means it is deleted.
  */
 async function deleteBranchUnlessStacked(
   branch: string,

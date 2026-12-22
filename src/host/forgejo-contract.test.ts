@@ -1,9 +1,6 @@
 /**
- * What the Forgejo client relies on, once against the fake and, when
- * `LOOPFACTORY_FORGEJO_TEST_URL` and `LOOPFACTORY_FORGEJO_TEST_TOKEN` name a
- * server to try it on, against that one too: then the fake cannot drift. The
- * token needs `write:repository` and `write:user`; the run makes one repo of
- * its own under the token's user and deletes it.
+ * What the Forgejo client relies on, against the servers of `test-forgejo.ts`:
+ * the fake and, when asked, a real one.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
@@ -15,42 +12,17 @@ import { handoff } from '../handoff.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 import { DESCRIPTION, HostError } from './code-host.ts';
 import type { DescriptionHost } from './code-host.ts';
-import { fakeForgejo } from './fake-forgejo.ts';
 import { codeHost } from './resolve.ts';
+import { forgejoServers } from './test-forgejo.ts';
 
 const SLOW = 60_000;
-const FAKE_TOKEN = 'fa'.repeat(20);
-const { LOOPFACTORY_FORGEJO_TEST_URL, LOOPFACTORY_FORGEJO_TEST_TOKEN } =
-  process.env;
 const BODY =
   '## Summary\n\nx\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: ready.\nFriction: none\n<!-- handoff:end -->\n';
 const RULES = { headings: ['Summary'], handoff: true };
 
-const servers: [string, () => Server][] = [
-  [
-    'the fake',
-    () => {
-      const fake = fakeForgejo(FAKE_TOKEN);
-      return { url: fake.url, token: FAKE_TOKEN, stop: fake.stop };
-    },
-  ],
-];
-if (
-  LOOPFACTORY_FORGEJO_TEST_URL !== undefined &&
-  LOOPFACTORY_FORGEJO_TEST_TOKEN !== undefined
-)
-  servers.push([
-    'a real server',
-    () => ({
-      url: LOOPFACTORY_FORGEJO_TEST_URL,
-      token: LOOPFACTORY_FORGEJO_TEST_TOKEN,
-      stop: async () => Promise.resolve(),
-    }),
-  ]);
-
-describe.each(servers)('Forgejo, %s', (_name, start) => {
+describe.each(forgejoServers())('Forgejo, %s', (_name, start) => {
   const server = start();
-  const { url, token } = server;
+  const { url, token, api } = server;
   const env = {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
@@ -68,26 +40,6 @@ describe.each(servers)('Forgejo, %s', (_name, start) => {
   let cwd = '';
   let host: DescriptionHost;
   let squash = '';
-
-  async function api(
-    method: string,
-    path: string,
-    body?: unknown,
-  ): Promise<Record<string, unknown>> {
-    const response = await fetch(`${url}/api/v1/${path}`, {
-      method,
-      headers: {
-        authorization: `token ${token}`,
-        'content-type': 'application/json',
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    if (!response.ok)
-      throw new Error(`${method} ${path}: ${response.status} ${text}`);
-    const parsed: unknown = text === '' ? {} : JSON.parse(text);
-    return isRecord(parsed) ? parsed : {};
-  }
 
   /** A branch with one commit, and its PR. */
   async function pull(head: string, base: string): Promise<string> {
@@ -155,7 +107,7 @@ describe.each(servers)('Forgejo, %s', (_name, start) => {
 
   afterAll(async () => {
     await api('DELETE', `repos/${repo}-moved`);
-    await server.stop();
+    await server.fake?.stop();
   });
 
   test('a PR by number, by branch and of the checkout', async () => {
@@ -168,9 +120,11 @@ describe.each(servers)('Forgejo, %s', (_name, start) => {
       baseRefName: 'main',
       headRefName: 'feat/a',
     };
-    expect(await host.pullRequest(2, DESCRIPTION)).toEqual(wanted);
-    expect(await host.pullRequest('feat/a', DESCRIPTION)).toEqual(wanted);
-    expect(await host.pullRequest(undefined, DESCRIPTION)).toEqual(wanted);
+    expect(await host.pullRequest(2, DESCRIPTION)).toMatchObject(wanted);
+    expect(await host.pullRequest('feat/a', DESCRIPTION)).toMatchObject(wanted);
+    expect(await host.pullRequest(undefined, DESCRIPTION)).toMatchObject(
+      wanted,
+    );
     expect(await prTitle({ env, root: cwd })).toBe('feat: feat/a');
   });
 
@@ -268,9 +222,3 @@ describe.each(servers)('Forgejo, %s', (_name, start) => {
     expect(said.join('\n')).not.toContain(token);
   });
 });
-
-interface Server {
-  readonly url: string;
-  readonly token: string;
-  readonly stop: () => Promise<void>;
-}

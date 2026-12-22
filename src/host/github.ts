@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { TIMED_OUT, exec, isRecord } from '../check/shared.ts';
 import type { ExecResult } from '../check/shared.ts';
 import { HostError } from './code-host.ts';
-import type { CodeHost, Draft, Field, PullRequest } from './code-host.ts';
+import type { Draft, Field, GithubHost, PullRequest } from './code-host.ts';
 import { parsePullRequest } from './pull-request.ts';
 
 /** What `gh` says when there is no such pull request. */
@@ -38,7 +38,7 @@ const TEXT_FIELDS: ReadonlySet<Field> = new Set<Field>([
 /** The repo of `cwd` on GitHub, or the one `repo` (`owner/name`) names. */
 export function githubHost(
   where: Gh & { readonly repo?: string | undefined },
-): CodeHost {
+): GithubHost {
   const { cwd, env, repo } = where;
   // `gh api` honours GH_REPO too; the calls of `stack open` name it themselves.
   const gh: Gh = {
@@ -47,6 +47,7 @@ export function githubHost(
   };
   const repoArgs = repo === undefined ? [] : ['--repo', repo];
   return {
+    name: 'GitHub',
     pullRequest: async (ref, fields) => viewed(gh, ref, fields),
     currentTitle: async () => {
       const args = ['pr', 'view', '--json', 'title', '--jq', '.title'];
@@ -77,6 +78,9 @@ export function githubHost(
     pullRequestsForCommit: async (sha) => forCommit(gh, sha),
     openDraft: async (draft) =>
       lastLine(await runOk(gh, [...createArgs(draft), ...repoArgs])),
+    markReady: async (number) => {
+      await runOk(gh, ['pr', 'ready', String(number)]);
+    },
     editPullRequest: async (number, change) => {
       if ('body' in change) await writeBody(gh, number, change.body);
       else

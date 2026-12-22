@@ -217,31 +217,28 @@ describe('a child process', () => {
 });
 
 describe('the Forgejo client', () => {
-  const api = async (
-    path: string,
-    body: unknown,
-    method = 'POST',
-  ): Promise<Response> =>
-    fetch(`${fake.url}/api/v1/${path}`, {
-      method,
+  const newRepo = async (name: string): Promise<Response> =>
+    fetch(`${fake.url}/api/v1/user/repos`, {
+      method: 'POST',
       headers: { authorization: `token ${TOKEN}` },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ name }),
     });
 
-  test('reads every page once, whatever its size, and leaves forks out', async () => {
-    await api('user/repos', { name: 'paged' });
+  test('reads every page once, whatever its size; the PR of a fork is on a branch, never of it', async () => {
+    await newRepo('paged');
     for (const [head, base] of [
       ['feat/a', 'main'],
       ['feat/b', 'feat/a'],
       ['feat/c', 'feat/a'],
-    ])
-      await api('repos/octo/paged/pulls', { head, base, title: 'x', body: '' });
-    fake.addForkPull('octo/paged', 'feat/a', 'feat/a');
+    ] as const)
+      fake.addPull('octo/paged', { head, base });
+    const fork = { head: 'feat/a', base: 'feat/a', fork: true };
+    fake.addPull('octo/paged', fork);
     const { cwd, env } = await checkout(`${fake.url}/octo/paged.git`);
     const host = codeHost({ cwd, env: { ...env, FORGEJO_URL: fake.url } });
     const from = fake.requests.length;
     const onto = await host.pullRequestsOnto('feat/a', DESCRIPTION);
-    expect(onto.map((pr) => pr.number)).toEqual([3, 2]);
+    expect(onto.map((pr) => pr.number)).toEqual([4, 3, 2]);
     expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(1);
     expect(fake.requests.slice(from)).toEqual(
       [1, 2, 3, 4].map(
@@ -256,18 +253,14 @@ describe('the Forgejo client', () => {
     titles: readonly string[],
     closed = 0,
   ): Promise<{ host: DescriptionHost; warned: string[] }> {
-    await api('user/repos', { name });
-    for (const [index, title] of titles.entries()) {
-      const head = title === 'other' ? 'feat/other' : 'feat/a';
-      const pr = { head, base: 'main', title, body: '' };
-      await api(`repos/octo/${name}/pulls`, pr);
-      if (index < closed)
-        await api(
-          `repos/octo/${name}/pulls/${index + 1}`,
-          { state: 'closed' },
-          'PATCH',
-        );
-    }
+    await newRepo(name);
+    for (const [index, title] of titles.entries())
+      fake.addPull(`octo/${name}`, {
+        head: title === 'other' ? 'feat/other' : 'feat/a',
+        base: 'main',
+        title,
+        state: index < closed ? 'closed' : 'open',
+      });
     const { cwd, env } = await checkout(`${fake.url}/octo/${name}`);
     const warned: string[] = [];
     const host = codeHost({
@@ -278,10 +271,14 @@ describe('the Forgejo client', () => {
     return { host, warned };
   }
 
-  test('takes the newest of several open PRs and says so; a hole in the list hides none', async () => {
-    const { host, warned } = await repoWith('several', ['x', 'broken', 'x']);
-    expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(3);
-    expect(warned).toEqual(['feat/a has several open PRs; taking #3, not #1']);
+  test('takes the newest of several open PRs and says so; a hole in the list is an error', async () => {
+    const { host, warned } = await repoWith('several', ['x', 'x']);
+    expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(2);
+    expect(warned).toEqual(['feat/a has several open PRs; taking #2, not #1']);
+    const { host: torn } = await repoWith('torn', ['x', 'broken']);
+    expect(torn.pullRequestsOnto('main', DESCRIPTION)).rejects.toThrow(
+      'GET repos/octo/torn/pulls: returned an entry without content',
+    );
   });
 
   test('stops at the first closed PR of a branch, asks for none when only an open one counts', async () => {
@@ -305,7 +302,11 @@ describe('the Forgejo client', () => {
     const titles = Array.from({ length: 41 }, () => 'other');
     const { host } = await repoWith('long', titles);
     expect(host.pullRequestsOnto('main', DESCRIPTION)).rejects.toThrow(
-      'the list is not read to its end after 40 pages',
+      'the list is longer than 40 pages; only so many are read',
+    );
+    const old = await repoWith('old', titles, titles.length);
+    expect(old.host.pullRequest('feat/a', DESCRIPTION)).rejects.toThrow(
+      'GET repos/octo/old/pulls: none found among the newest 40; no more are read',
     );
   });
 
@@ -318,13 +319,8 @@ describe('the Forgejo client', () => {
   });
 
   test('gives the token to no child process, and says when there is none', async () => {
-    await api('user/repos', { name: 'app' });
-    await api('repos/octo/app/pulls', {
-      head: 'feat/a',
-      base: 'main',
-      title: 'x',
-      body: '',
-    });
+    await newRepo('app');
+    fake.addPull('octo/app', { head: 'feat/a', base: 'main' });
     const { cwd, env, seen } = await checkout(`${fake.url}/octo/app.git`);
     const said: string[] = [];
     const io = {

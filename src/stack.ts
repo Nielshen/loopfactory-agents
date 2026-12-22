@@ -4,6 +4,8 @@
  *
  *   loopfactory stack init <slug | plan.yaml> [--issue <n>] [--type <type>] [--base <branch>]
  *   loopfactory stack open <slug> <T#> [--repo <owner/name>]
+ *   loopfactory stack open --title <title> --body <file|-> [--base <branch>] [--repo <owner/name>]
+ *   loopfactory stack ready <pr> [--repo <owner/name>]
  *   loopfactory stack delete-branch <branch> [--repo <owner/name>]
  *
  * `init` runs `plan check` first and then reserves everything up front, in
@@ -22,22 +24,24 @@
  * (`loopfactory/stacks/<slug>.json`), never in the tree.
  *
  * `open` opens the task's draft PR at its first commit: it pushes the branch
- * and calls `gh pr create --draft` with the recorded base and a title and
+ * and opens a draft PR with the recorded base and a title and
  * body generated from the plan entry; an open PR of the branch is recorded
  * instead of opening a second one. A stacked task opens only after the task
- * below it. Nothing is merged.
+ * below it. Nothing is merged. With `--title` it does the same for the
+ * checked-out branch, without a plan, and `ready` takes the draft mark off
+ * (`src/stack/open.ts`).
  *
- * `delete-branch` deletes a branch on GitHub only while no open PR is stacked
+ * `delete-branch` deletes a branch on the server only while no open PR is stacked
  * on it (`src/stack/delete-branch.ts`).
  *
- * Exit codes: 0 done; 1 the plan, git or gh refused; 2 usage error.
+ * Exit codes: 0 done; 1 the plan, git or the host refused; 2 usage error.
  */
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import type { Io } from './check.ts';
 import { isRecord } from './check/shared.ts';
 import { HostError } from './host/code-host.ts';
-import { githubHost } from './host/github.ts';
+import { resolveHost } from './host/resolve.ts';
 import {
   DEFAULT_CAP,
   SLUG,
@@ -50,11 +54,13 @@ import {
 } from './plan.ts';
 import type { PlanTask } from './plan.ts';
 import { deleteBranch } from './stack/delete-branch.ts';
+import { markReady, openBranch } from './stack/open.ts';
+import { pushBranch } from './stack/push.ts';
 import {
   addWorktree,
-  defaultStart,
   git,
   mainCheckout,
+  startOf,
   worktreePath,
 } from './worktree.ts';
 import type { Env } from './worktree.ts';
@@ -62,6 +68,8 @@ import type { Env } from './worktree.ts';
 const USAGE = [
   'usage: loopfactory stack init <slug | plan.yaml> [--issue <n>] [--type <type>] [--base <branch>]',
   '       loopfactory stack open <slug> <T#> [--repo <owner/name>]',
+  '       loopfactory stack open --title <title> --body <file|-> [--base <branch>] [--repo <owner/name>]',
+  '       loopfactory stack ready <pr> [--repo <owner/name>]',
   '       loopfactory stack delete-branch <branch> [--repo <owner/name>]',
 ].join('\n');
 const TYPES = new Set(['feat', 'fix', 'refactor', 'perf', 'docs', 'test']);
@@ -81,6 +89,9 @@ export async function stack(
     return initStack(init, io, cwd, env, deps.add ?? addWorktree);
   const open = sub === 'open' ? parseOpenArgs(rest) : undefined;
   if (open !== undefined) return openTask(open, io, cwd, env);
+  if (sub === 'open' && (rest[0] ?? '').startsWith('--'))
+    return openBranch(rest, io, cwd, env);
+  if (sub === 'ready') return markReady(rest, io, cwd, env);
   if (sub === 'delete-branch') return deleteBranch(rest, io, cwd, env);
   io.error(USAGE);
   return 2;
@@ -258,11 +269,7 @@ async function openPullRequest(
     return `open ${below?.id ?? entry.base} first: this PR is stacked on it`;
   const root = await mainCheckout(entry.worktree, env);
   if (root === undefined) return `worktree ${entry.worktree} is gone`;
-  const host = githubHost({
-    cwd: root,
-    env,
-    repo,
-  });
+  const host = await resolveHost({ cwd: root, env, repo });
   const existing = await host.openUrlOf(entry.branch);
   if (existing !== undefined) return { url: existing };
   const baseRef = entry.stacked
@@ -278,12 +285,8 @@ async function openPullRequest(
     return 'no commit yet: the draft PR opens at the task’s first commit';
   const task = await planTask(join(root, record.plan), entry.id);
   if (task === undefined) return `${entry.id} is no longer in ${record.plan}`;
-  const pushed = await git(
-    ['push', '--set-upstream', 'origin', entry.branch],
-    root,
-    env,
-  );
-  if (pushed.code !== 0) return `git push: ${lastLine(pushed.stderr)}`;
+  const failed = await pushBranch(host.name, entry.branch, root, env);
+  if (failed !== undefined) return failed;
   const type = entry.branch.split('/')[0] ?? 'feat';
   const url = await host.openDraft({
     head: entry.branch,
@@ -408,18 +411,6 @@ async function rollBack(
     if (deleted.code !== 0) left.push(entry.branch);
   }
   return left;
-}
-
-async function startOf(base: string, root: string, env: Env): Promise<string> {
-  if (base !== 'main') {
-    const remote = await git(
-      ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`],
-      root,
-      env,
-    );
-    return remote.code === 0 ? `origin/${base}` : base;
-  }
-  return defaultStart(root, env);
 }
 
 /** The stack `init` recorded for `slug`; undefined when there is none. */

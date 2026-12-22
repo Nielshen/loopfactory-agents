@@ -1,7 +1,7 @@
 /**
  * What the verbs know of the server that holds the pull requests
- * (docs/specs/forgejo.md). `github.ts` implements it with `gh`; `forgejo.ts`
- * has the part `DescriptionHost` over REST.
+ * (docs/specs/forgejo.md). `github.ts` implements it with `gh`, `forgejo.ts`
+ * over REST.
  */
 
 /** The calls around the description of a PR, which every host has. */
@@ -20,7 +20,46 @@ export interface DescriptionHost extends Pick<
   ) => Promise<Pick<Description, F>[]>;
 }
 
+/** A host by its name: who may land work is asked in another way on each. */
+export type Host = GithubHost | ForgejoHost;
+
+export interface GithubHost extends CodeHost {
+  readonly name: 'GitHub';
+}
+
+export interface ForgejoHost extends CodeHost {
+  readonly name: 'Forgejo';
+  readonly landing: () => Promise<Landing>;
+  readonly authorOf: (number: number) => Promise<User>;
+  /** Who made `head` the head of `branch`; empty while no push is shown. */
+  readonly pushersOf: (
+    branch: string,
+    head: string,
+  ) => Promise<readonly User[]>;
+  /**
+   * Cancels the merge of a PR that somebody scheduled for when its checks
+   * pass; false when there is none. Throws when the token may not.
+   */
+  readonly cancelScheduledMerge: (number: number) => Promise<boolean>;
+}
+
+/** What decides on Forgejo whose work may land in a repo. */
+export interface Landing {
+  readonly isPrivate: boolean;
+  /** Forgejo Actions are on in the repo. */
+  readonly hasActions: boolean;
+  /** Why an account's work may not land, after "who"; undefined when it may. */
+  readonly refusal: (user: User) => string | undefined;
+}
+
+/** An account; the login is only for messages, since it can be renamed. */
+export interface User {
+  readonly id: number;
+  readonly login: string;
+}
+
 export interface CodeHost {
+  readonly name: 'GitHub' | 'Forgejo';
   /**
    * The PR of a number, the newest of a head branch, or without `ref` the one
    * of the checked-out branch; undefined when there is none. With `only`, a
@@ -49,6 +88,8 @@ export interface CodeHost {
   readonly pullRequestsForCommit: (sha: string) => Promise<number[]>;
   /** Opens a draft PR and returns its URL. */
   readonly openDraft: (draft: Draft) => Promise<string>;
+  /** Takes the draft mark off a PR. */
+  readonly markReady: (number: number) => Promise<void>;
   readonly editPullRequest: (
     number: number,
     change: { readonly body: string } | { readonly base: string },

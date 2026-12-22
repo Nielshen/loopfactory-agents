@@ -12,6 +12,7 @@ import { testTempDir } from '../machine/test-temp.ts';
 import { agentPullRequest } from '../toolchains/runner.ts';
 import { checkBase } from './base.ts';
 import { branchName } from './branch.ts';
+import { forgejoPins } from './forgejo-pins.ts';
 import { checkFrozen } from './frozen.ts';
 import { checkPins } from './pins.ts';
 import { prBody } from './pr-body.ts';
@@ -371,6 +372,43 @@ describe('pins of a product on Forgejo', () => {
     );
   });
 
+  test('only a call of the harness counts as its check', async () => {
+    const file = '.forgejo/workflows/check.yml';
+    const step = (run: string): string =>
+      `jobs:\n  check:\n    steps:\n      - run: ${run}\n`;
+    for (const run of [
+      'bun run check',
+      'bun run --silent check --only rules',
+      'bunx loopfactory check',
+      'cd app && bun run check',
+    ])
+      expect(await messages({ [file]: step(run) })).toEqual([]);
+    for (const run of [
+      'cargo check',
+      'ruff check .',
+      'git check-ignore x',
+      'echo skip check',
+      'bun run check-types',
+      'bun run check:fast',
+      'make verify',
+    ])
+      expect((await messages({ [file]: step(run) })).join()).toContain(
+        'the check workflow runs no check that can be seen',
+      );
+  });
+
+  test('a workflow or action of the repo itself is a notice, not a finding', () => {
+    for (const text of [
+      'jobs:\n  check:\n    uses: ./.forgejo/workflows/other.yml\n',
+      'jobs:\n  check:\n    steps:\n      - uses: ./.forgejo/actions/check\n',
+    ]) {
+      const { problems, notices } = forgejoPins(text);
+      expect(problems).toEqual([]);
+      expect(notices.join()).toContain('is not read here');
+    }
+    expect(forgejoPins(OWN).notices).toEqual([]);
+  });
+
   test('a call that cannot be read and a file without a check are red', async () => {
     const file = '.forgejo/workflows/check.yml';
     for (const uses of [`${REPO}@${SHA}`, `[a, b]`, `check.yml@${SHA}`])
@@ -386,7 +424,6 @@ describe('pins of a product on Forgejo', () => {
     for (const text of [
       'jobs: {}\n',
       'jobs:\n  check:\n    steps:\n      - run: |\n          # bun run check\n          true\n',
-      'jobs:\n  check:\n    uses: ./.forgejo/workflows/other.yml\n',
     ])
       expect((await messages({ [file]: text })).join()).toContain(
         'the check workflow runs no check',

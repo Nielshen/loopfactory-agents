@@ -568,6 +568,26 @@ describe('stack merge checks the merge result when main moved', () => {
   );
 
   test(
+    'what changes on GitHub during the check stops before the merge',
+    async () => {
+      for (const [change, said] of [
+        [{ baseRefName: 'feat/other' }, 'the base of #1 is feat/other'],
+        [{ checks: [{ state: 'FAILURE' }] }, 'a check of #1 failed'],
+        [{ isDraft: true }, '#1 is a draft'],
+        [{ state: 'CLOSED' }, '#1 is CLOSED, not open'],
+      ] as const) {
+        const gh = await movedMain({ 'docs/note.md': '# A note\n' });
+        const file = JSON.stringify(join(gh.root, 'gh-state.json'));
+        const script = `const state = await Bun.file(${file}).json(); Object.assign(state.prs[0], ${JSON.stringify(change)}); await Bun.write(${file}, JSON.stringify(state));`;
+        const result = await mergeOne(gh, [[process.execPath, '-e', script]]);
+        expect(result.err).toContain(said);
+        expect(result.merged).toBe(false);
+      }
+    },
+    2 * SLOW,
+  );
+
+  test(
     'a passing merge result merges; with main unmoved no check runs',
     async () => {
       const moved = await movedMain({

@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 # The frozen loopfactory CLI beside the case (bin/, src/), for the run.
 repo="$(cd "$(dirname "$0")/../../../.." && pwd)"
-exec bun "$repo/bin/loopfactory" "$@"
+exec bun --no-env-file "$repo/bin/loopfactory" "$@"

@@ -21,6 +21,7 @@
     "skills/process/",
     "src/",
     "!**/*.test.ts",
+    "!src/host/{fake-forgejo,fake-forgejo-git,test-forgejo}.ts",
     "!src/lint-rules/harness.ts",
     "!src/machine/test-{git,preload,temp}.ts",
     "!src/placement/test-repos.ts",

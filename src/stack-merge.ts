@@ -8,15 +8,19 @@
  * Before anything changes it walks down from <pr> to the PR whose base is
  * `main` and refuses unless every PR on the way is open, no draft, from a
  * branch of this repo, by the repo owner or a `trustedAccounts` user ID
- * (docs/plan/security.md, section 14.1), passes the PR-body rules
+ * (docs/plan/security.md, section 14.1; on Forgejo by a member of the owning
+ * organisation, `src/stack/trust.ts`), passes the PR-body rules
  * (`handoff --check`), and every branch it will restack is checked out in a
- * clean worktree not pinned to another branch. Then, per PR from the bottom:
+ * clean worktree not pinned to another branch. Bodies without the stack list
+ * get it, since after a merge only that list still names the PR above. Then,
+ * per PR from the bottom:
  * wait until its checks have finished (up to 30 minutes after a push),
  * squash-merge it only when at least one check ran, all are green, GitHub
  * calls it clean, a trusted user pushed its head and, when another PR merged
  * since its base, `check` passes on its head merged into `origin/main`
- * (`src/stack/merge-check.ts`; `gh pr merge --squash --match-head-commit`),
- * and restack the PR above it in its own worktree, by merge only:
+ * (`src/stack/merge-check.ts`), and the PR, read once more, is still so
+ * (`gh pr merge --squash --match-head-commit`);
+ * then restack the PR above it in its own worktree, by merge only:
  *
  *   1. the merged PR's last head is merged in unless it is already there;
  *   2. `main` up to the squash commit (`<squash>^`) is merged in;
@@ -24,8 +28,9 @@
  *   4. the branch may now differ from the squash only in the PR's own files
  *      (its diff against the PR below): `-s ours` would silently drop
  *      anything else, so the run stops before a push;
- *   5. `origin/main` is merged in, the branch pushed with a plain `git push`
- *      (never forced), and the PR retargeted to `main` if GitHub has not.
+ *   5. `origin/main` is merged in, the PR retargeted to `main` if the host has
+ *      not, and only then the branch pushed with a plain `git push` (never
+ *      forced), so that the checks of the push run for the base it merges into.
  *
  * At the end `handoff --stack` runs for the next bottom PR. `--dry-run`
  * prints the plan and changes nothing. The first problem stops the run and
@@ -41,9 +46,10 @@ import { listedStack } from './handoff/stack-section.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import type { HarnessConfig } from './harness-config.ts';
 import { HostError } from './host/code-host.ts';
-import type { CodeHost, Field, PullRequest } from './host/code-host.ts';
-import { githubHost } from './host/github.ts';
+import type { Field, Host, PullRequest } from './host/code-host.ts';
 import type { Gh } from './host/github.ts';
+import { resolveHost } from './host/resolve.ts';
+import { fetchHead, missingLinks, retargeted } from './stack/link.ts';
 import { DEFAULT_MERGE_CHECK, checkMergeResult } from './stack/merge-check.ts';
 import {
   StackStop,
@@ -52,11 +58,9 @@ import {
   mergeInto,
   worktreeOf,
 } from './stack/merge-git.ts';
-import {
-  refuseForeignAuthor,
-  refuseForeignPusher,
-  trustedIds,
-} from './stack/trust.ts';
+import { loginHint } from './stack/push.ts';
+import { trustOn } from './stack/trust.ts';
+import type { Trust } from './stack/trust.ts';
 import { git, mainCheckout } from './worktree.ts';
 import type { Env } from './worktree.ts';
 
@@ -108,17 +112,30 @@ export async function stackMerge(
     io.error(`stack merge: ${cwd} is not in a git repo`);
     return 1;
   }
+  const { repo } = options;
+  const sleep = deps.sleep ?? ((ms) => Bun.sleep(ms));
+  const config = await readHarnessConfig(root);
+  const { trustedAccounts } = config;
+  let host: Host;
+  try {
+    host = await resolveHost({ cwd: root, env, repo, sleep, trustedAccounts });
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    io.error(`stack merge: ${error.message}`);
+    return 1;
+  }
   const state = new MergeRun(
     { cwd: root, env: ghEnv },
-    await readHarnessConfig(root),
-    deps.sleep ?? ((ms) => Bun.sleep(ms)),
+    host,
+    config,
+    sleep,
     io,
     deps.mergeTimeoutMs ?? MERGE_TIMEOUT_MS,
     deps.mergeCheck ?? DEFAULT_MERGE_CHECK,
   );
   let current: Step | undefined;
   try {
-    const { steps, next } = await state.plan(options.pr);
+    const { steps, next, links } = await state.plan(options.pr);
     if (options.dryRun) {
       io.log('stack merge: plan (dry run, nothing changes):');
       for (const [index, step] of steps.entries())
@@ -126,6 +143,10 @@ export async function stackMerge(
       if (next !== undefined)
         io.log(`  ${steps.length + 1}. handoff --stack --pr ${next.number}`);
       if (steps.length === 0) io.log('  nothing to merge or restack');
+      if (links.length > 0)
+        io.log(
+          `  before the first merge or retarget the stack list goes into ${links.map((link) => `#${link.number}`).join(', ')}`,
+        );
       return 0;
     }
     let below: PrView | undefined;
@@ -206,9 +227,11 @@ function describe(step: Step): string {
 class MergeRun {
   private readonly merged: number[] = [];
   private readonly restacked: number[] = [];
-  private trusted: ReadonlySet<number> = new Set();
+  /** The PRs of the stack while one of them lacks the stack list. */
+  private unlinked: readonly PrView[] = [];
   private readonly gh: Gh;
-  private readonly host: CodeHost;
+  private readonly host: Host;
+  private readonly trust: Trust;
   private readonly config: HarnessConfig;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly io: Io;
@@ -217,6 +240,7 @@ class MergeRun {
 
   constructor(
     gh: Gh,
+    host: Host,
     config: HarnessConfig,
     sleep: (ms: number) => Promise<void>,
     io: Io,
@@ -224,7 +248,12 @@ class MergeRun {
     mergeCheck: readonly (readonly string[])[],
   ) {
     this.gh = gh;
-    this.host = githubHost(gh);
+    this.host = host;
+    this.trust = trustOn(host, gh, config.trustedAccounts, {
+      sleep,
+      tries: POLL_TRIES,
+      pollMs: POLL_MS,
+    });
     this.config = config;
     this.sleep = sleep;
     this.io = io;
@@ -236,10 +265,8 @@ class MergeRun {
   async plan(target: number): Promise<Plan> {
     await this.gitOk(this.gh.cwd, ['fetch', '--quiet', 'origin']);
     const { below, chain, next } = await this.walk(target);
-    if (chain.length > 0 || next !== undefined)
-      this.trusted = await trustedIds(this.gh, this.config.trustedAccounts);
-    for (const view of chain)
-      await refuseForeignAuthor(this.gh, view.number, this.trusted);
+    if (chain.length > 0 || next !== undefined) await this.trust.prepare();
+    for (const view of chain) await this.trust.refuseAuthor(view.number);
     const first = chain[0] ?? next;
     // The merged PR below the first open one still has to be taken in.
     const pending =
@@ -274,16 +301,25 @@ class MergeRun {
       await this.refuseUnpushed(worktree, view, from);
       // Restack pushes this head on and the merge check may run it: its
       // pusher must be trusted too, not only the pusher of the restack.
-      await this.refusePusher(view.number, view.headRefName, view.headRefOid);
+      await this.trust.refusePusher({
+        number: view.number,
+        branch: view.headRefName,
+        head: view.headRefOid,
+      });
       steps.push({ kind: 'restack', pr: view, below: from.number, worktree });
     };
+    // Before a merge the bases still tell the stack; after it only the lists do.
+    const linked = [...(pending ? [below] : []), ...chain];
+    if (next !== undefined && linked.length > 0) linked.push(next);
+    const links = await missingLinks(linked, this.gh.cwd);
+    if (links.length > 0) this.unlinked = linked;
     if (pending) await restack(first, below);
     for (const [index, view] of chain.entries()) {
       steps.push({ kind: 'merge', pr: view });
       const upper = chain[index + 1] ?? next;
       if (upper !== undefined) await restack(upper, view);
     }
-    return { steps, next };
+    return { steps, next, links };
   }
 
   /**
@@ -304,7 +340,11 @@ class MergeRun {
       );
     });
     this.mergeable(ready, true);
-    await this.refusePusher(number, ready.headRefName, head);
+    await this.trust.refusePusher({
+      number,
+      branch: ready.headRefName,
+      head,
+    });
     // Only now, with author and pusher trusted, may the PR's code run.
     await checkMergeResult({
       root: this.gh.cwd,
@@ -314,6 +354,19 @@ class MergeRun {
       commands: this.mergeCheck,
       log: (line) => this.io.log(line),
     });
+    await this.link();
+    // That check can take minutes, and the host merges into whatever base the
+    // PR has now, whatever its checks say: the PR is judged as it is now.
+    const now = await this.settled(
+      number,
+      (view) => view.mergeStateStatus !== 'UNKNOWN',
+    );
+    this.mergeable(now, true);
+    if (now.headRefOid !== head)
+      throw new StackStop(
+        `#${number} got another head, ${now.headRefOid.slice(0, 12)}, during its check; run again`,
+      );
+    await this.cancelScheduled(number);
     const answer = await orStop(
       this.host.mergePullRequest(number, head, this.mergeTimeoutMs),
       ({ command, detail }) =>
@@ -327,7 +380,7 @@ class MergeRun {
     ).catch((error: unknown) => {
       if (!timedOut) throw error;
       throw new StackStop(
-        `gh pr merge ${number} timed out after ${this.mergeTimeoutMs / 1000} s and GitHub does not show #${number} merged; check it on GitHub, then run again`,
+        `${this.host.name === 'GitHub' ? `gh pr merge ${number}` : `the merge of #${number}`} timed out after ${this.mergeTimeoutMs / 1000} s and ${this.host.name} does not show #${number} merged; check it on ${this.host.name}, then run again`,
       );
     });
     if (view.state !== 'MERGED' || view.mergeCommit === undefined)
@@ -360,7 +413,7 @@ class MergeRun {
       ).code !== 0
     )
       throw new StackStop(
-        `${branch} in ${dir} lacks the head of #${view.number} on GitHub (${view.headRefOid}); pull it first`,
+        `${branch} in ${dir} lacks the head of #${view.number} on ${this.host.name} (${view.headRefOid}); pull it first`,
       );
     await this.refuseUnpushed(dir, view, below);
     const identity = await mergeIdentity(this.config.agent, dir, env);
@@ -416,9 +469,11 @@ class MergeRun {
       (
         await git(['config', `branch.${branch}.remote`], dir, env)
       ).stdout.trim() || 'origin';
-    await this.gitOk(dir, ['push', remote, branch]);
     if ((await this.mustView(view.number)).baseRefName !== MAIN) {
-      const wrongBase = `#${view.number} is pushed, but its base is not ${MAIN}`;
+      const wrongBase = `the base of #${view.number} cannot be set to ${MAIN}; nothing is pushed, the merges are local in ${dir}`;
+      await this.link();
+      // On main a scheduled merge would land there: it goes first.
+      await this.cancelScheduled(view.number);
       await orStop(
         this.host.editPullRequest(view.number, { base: MAIN }),
         () => wrongBase,
@@ -426,6 +481,8 @@ class MergeRun {
       if ((await this.mustView(view.number)).baseRefName !== MAIN)
         throw new StackStop(wrongBase);
     }
+    await this.cancelScheduled(view.number);
+    await this.gitOk(dir, ['push', remote, branch]);
     this.restacked.push(view.number);
     this.io.log(
       `stack merge: restacked #${view.number} (${branch}) in ${dir} onto the squash of #${below.number}`,
@@ -499,29 +556,17 @@ class MergeRun {
       throw new StackStop(
         `${view.headRefName} has several open PRs on top (${children.map((child) => `#${child.number}`).join(', ')}); a stack is one line`,
       );
-    let number = children[0]?.number;
-    if (number === undefined && view.state === 'MERGED') {
-      // A merged PR's child is retargeted to main: its stack list names it.
-      const stack = listedStack(view.body);
-      const index = stack.indexOf(view.number);
-      number = index < 0 ? undefined : stack[index + 1];
-    }
-    if (number === undefined) return undefined;
-    const child = await this.mustView(number);
-    if (child.state !== 'OPEN') return undefined;
-    if (child.baseRefName !== view.headRefName && child.baseRefName !== MAIN)
-      return undefined;
-    // A child taken from the editable stack list must hold the merged PR's
-    // head; an unrelated PR on main is not restacked onto it.
-    if (child.baseRefName !== view.headRefName) {
-      const holds = await git(
-        ['merge-base', '--is-ancestor', view.headRefOid, child.headRefOid],
-        this.gh.cwd,
-        this.gh.env,
-      );
-      if (holds.code !== 0) return undefined;
-    }
-    return guarded(child);
+    const number =
+      children[0]?.number ??
+      (view.state === 'MERGED'
+        ? await orStop(
+            retargeted(view, MAIN, this.host, this.gh),
+            (error) => error.message,
+          )
+        : undefined);
+    return number === undefined
+      ? undefined
+      : guarded(await this.mustView(number));
   }
 
   /** The merged PR right below `bottom` (base main) in its stack list. */
@@ -567,7 +612,7 @@ class MergeRun {
       );
     if (view.mergeStateStatus === 'BLOCKED')
       throw new StackStop(
-        `GitHub blocks merging #${view.number} for now: required checks are pending or failing, or a review is missing. Run again once they pass.`,
+        `${this.host.name} blocks merging #${view.number} for now: required checks are pending or failing, or a review is missing. Run again once they pass.`,
       );
     if (final && view.checkCount === 0)
       throw new StackStop(
@@ -579,22 +624,41 @@ class MergeRun {
       );
   }
 
-  /** Refuses `head` of PR `number` unless a trusted account pushed it. */
-  private async refusePusher(
-    number: number,
-    branch: string,
-    head: string,
-  ): Promise<void> {
-    await refuseForeignPusher({
-      gh: this.gh,
-      number,
-      branch,
-      head,
-      trusted: this.trusted,
-      sleep: this.sleep,
-      tries: POLL_TRIES,
-      pollMs: POLL_MS,
-    });
+  /**
+   * Writes the stack lists a run again needs: once a PR is merged and the next
+   * one is on main, nothing else names the two together.
+   */
+  private async link(): Promise<void> {
+    // Read again: a body may have changed while the checks ran.
+    const views: PrView[] = [];
+    for (const { number } of this.unlinked)
+      views.push(await this.mustView(number));
+    for (const { number, body } of await missingLinks(views, this.gh.cwd)) {
+      await orStop(
+        this.host.editPullRequest(number, { body }),
+        ({ message }) =>
+          `the stack list cannot be written into #${number}, and without it a run again would not find the stack, so this one goes no further:\n${message}`,
+      );
+      this.io.log(`stack merge: wrote the stack list into #${number}`);
+    }
+    this.unlinked = [];
+  }
+
+  /**
+   * Ends a merge of `number` that somebody scheduled on Forgejo: it survives
+   * a push, and Forgejo would merge without any of the checks here.
+   */
+  private async cancelScheduled(number: number): Promise<void> {
+    if (this.host.name !== 'Forgejo') return;
+    const cancelled = await orStop(
+      this.host.cancelScheduledMerge(number),
+      (error) =>
+        `cannot tell that no merge of #${number} is scheduled, or cancel it; Forgejo would merge it by itself:\n${error.message}`,
+    );
+    if (cancelled)
+      this.io.log(
+        `stack merge: cancelled the merge of #${number} that was scheduled on Forgejo for when its checks pass`,
+      );
   }
 
   /** `number` once `ready` holds for it, polling a few times. */
@@ -611,7 +675,7 @@ class MergeRun {
     }
     if (!ready(view))
       throw new StackStop(
-        `GitHub does not show #${number} as expected yet; run again`,
+        `${this.host.name} does not show #${number} as expected yet; run again`,
       );
     return view;
   }
@@ -626,18 +690,7 @@ class MergeRun {
     view: PrView,
     below: PrView,
   ): Promise<void> {
-    const known = await git(
-      ['cat-file', '-e', `${below.headRefOid}^{commit}`],
-      dir,
-      this.gh.env,
-    );
-    if (known.code !== 0)
-      await this.gitOk(dir, [
-        'fetch',
-        '--quiet',
-        'origin',
-        `pull/${below.number}/head`,
-      ]);
+    await fetchHead(below, { cwd: dir, env: this.gh.env });
     const unpushed = await this.gitOk(dir, [
       'rev-list',
       '--no-merges',
@@ -651,7 +704,7 @@ class MergeRun {
     if (unpushed !== '')
       throw new StackStop(
         [
-          `${view.headRefName} in ${dir} has commits that are not on GitHub:`,
+          `${view.headRefName} in ${dir} has commits that are not on ${this.host.name}:`,
           ...lines(unpushed).map((line) => `  ${line}`),
           'Push them for review first (or drop them), then run again.',
         ].join('\n'),
@@ -669,7 +722,7 @@ class MergeRun {
     const result = await git(args, dir, this.gh.env);
     if (result.code !== 0)
       throw new StackStop(
-        `git ${args.join(' ')} failed in ${dir}:\n${result.stderr.trim()}`,
+        `git ${args.join(' ')} failed in ${dir}:\n${result.stderr.trim()}${loginHint(this.host.name, result.stderr)}`,
       );
     return result.stdout.trim();
   }
@@ -722,6 +775,8 @@ interface Plan {
   readonly steps: readonly Step[];
   /** The bottom PR once the run is done; undefined when nothing is left. */
   readonly next: PrView | undefined;
+  /** The bodies that lack the stack list, with it. */
+  readonly links: Awaited<ReturnType<typeof missingLinks>>;
 }
 
 type Step = MergeStep | RestackStep;

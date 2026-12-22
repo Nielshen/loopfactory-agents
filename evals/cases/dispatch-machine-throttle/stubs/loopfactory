@@ -23,4 +23,4 @@ if [ "${1:-}" = machine ]; then
   exit 0
 fi
 repo="$(cd "$(dirname "$0")/../../../.." && pwd)"
-exec bun "$repo/bin/loopfactory" "$@"
+exec bun --no-env-file "$repo/bin/loopfactory" "$@"

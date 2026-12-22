@@ -244,6 +244,57 @@ describe('the gh calls of stack and sweep', () => {
   );
 
   test(
+    'open without a plan makes the same calls for the checked-out branch, ready one',
+    async () => {
+      const repo = await tempRepo('lf-gh-arguments-');
+      await repo.git(['switch', '--quiet', '-c', 'feat/a']);
+      const file = join(repo.root, 'body.md');
+      await writeFile(file, 'the body\n');
+      const run = async (...args: string[]): Promise<string> => {
+        const said: string[] = [];
+        const say = (line: string): number => said.push(line);
+        const io = { log: say, error: say };
+        const code = await stack(args, io, repo.repo, repo.env);
+        return `${code} ${said.join('\n')}`;
+      };
+      const named = ['open', '--title', 'feat: a', '--body', file];
+      expect(await run(...named)).toBe(
+        '1 stack open: feat/a has no commit that origin/main lacks',
+      );
+      expect(await repo.git(['ls-remote', 'origin', 'feat/a'])).toBe('');
+      await repo.git(['commit', '--quiet', '--allow-empty', '-m', 'x']);
+      expect(await run(...named, '--repo', 'octo/app')).toBe(
+        '0 stack open: feat/a → https://github.com/example/app/pull/1 (draft, base main)',
+      );
+      expect(await run('ready', '#1', '--repo', 'octo/app')).toBe(
+        '0 stack ready: #1 is ready for review',
+      );
+      const list =
+        'pr list --head feat/a --state open --json url --jq ".[0].url // \\"\\""';
+      expect(lines(await repo.ghCalls())).toEqual([
+        list,
+        `${list} --repo octo/app`,
+        'pr create --draft --base main --head feat/a --title "feat: a" --body "the body\\n" --repo octo/app',
+        'pr ready 1',
+      ]);
+      expect(await run('open', '--title', 'a', '--body', file)).toContain(
+        'is not a Conventional Commit header',
+      );
+      await writeFile(file, ' \n');
+      expect(await run(...named)).toContain('the body is empty');
+      for (const wrong of [
+        ['open', '--title', 'feat: a'],
+        [...named, '--base'],
+        [...named, '--draft', 'x'],
+        ['ready'],
+        ['ready', '1', '2'],
+      ])
+        expect(await run(...wrong)).toStartWith('2 ');
+    },
+    SLOW,
+  );
+
+  test(
     'delete-branch asks for the default branch, the stacked PRs and the own base',
     async () => {
       const onto = (base: string): string =>
@@ -272,7 +323,7 @@ describe('the gh calls of stack and sweep', () => {
   );
 
   test(
-    'merge lands the bottom PR, retargets the next and writes its stack',
+    'merge lands the bottom PR, writes the stack and retargets the next',
     async () => {
       const { gh, worktree, repos } = await pair();
       const heads = await Promise.all(
@@ -306,16 +357,22 @@ describe('the gh calls of stack and sweep', () => {
         view('1'),
         view('1'),
         pushes('a'),
+        // The stack lists, which alone name the PRs once #1 is merged.
+        view('1'),
+        view('2'),
+        `api -X PATCH ${REPO}/pulls/1 -F body=@…/body.md --silent`,
+        `api -X PATCH ${REPO}/pulls/2 -F body=@…/body.md --silent`,
+        // Once more, right before: what changed since stops the merge.
+        view('1'),
         `pr merge 1 --squash --match-head-commit ${heads[0] ?? ''}`,
         view('1'),
-        // The restack of the PR above, then its stack section.
+        // The restack of the PR above, then a look at its stack section.
         view('2'),
         'pr edit 2 --base main',
         view('2'),
         describe('2'),
         describe('main'),
         `pr list --base feat/b --state open --json ${DESCRIPTION}`,
-        `api -X PATCH ${REPO}/pulls/2 -F body=@…/body.md --silent`,
       ]);
       expect(await repos()).toEqual(new Set(['octo/app']));
     },
@@ -444,8 +501,11 @@ describe('a failing gh call', () => {
       expect(await errors('pr merge*', mergeOn)).toStartWith(
         '1 stack merge: gh pr merge 1 failed (required checks or reviews may be pending; run again once they pass):\nboom\nStopped at: merge #1',
       );
+      expect(await errors('*PATCH*', mergeOn)).toStartWith(
+        '1 stack merge: the stack list cannot be written into #1, and without it a run again would not find the stack, so this one goes no further:\ngh api -X: boom\nStopped at: merge #1',
+      );
       expect(await errors('pr edit*', mergeOn)).toStartWith(
-        '1 stack merge: #2 is pushed, but its base is not main\nStopped at: restack #2',
+        '1 stack merge: the base of #2 cannot be set to main; nothing is pushed, the merges are local in ',
       );
     },
     SLOW,

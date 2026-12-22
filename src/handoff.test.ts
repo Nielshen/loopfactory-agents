@@ -92,6 +92,15 @@ describe('parseHandoffArgs', () => {
       mode: 'init',
       source: 'body.md',
     });
+    expect(parseHandoffArgs(['--body', '--pr', '2'])).toEqual({
+      mode: 'body',
+      pr: 2,
+    });
+    expect(parseHandoffArgs(['--body', '-'])).toEqual({
+      mode: 'body',
+      source: '-',
+    });
+    expect(parseHandoffArgs(['--body', '--check'])).toBeUndefined();
     expect(parseHandoffArgs(['--init', 'b.md', '--pr', '2'])).toBeUndefined();
     expect(parseHandoffArgs(['--stack', '--check'])).toBeUndefined();
     expect(parseHandoffArgs(['--task', 'T1'])).toBeUndefined();
@@ -287,6 +296,30 @@ describe('handoff against a fake GitHub', () => {
           await handoff(['--check', '--pr', pr], checked.io, gh.repo, gh.env),
         ).toBe(0);
       }
+    },
+    SLOW,
+  );
+
+  test(
+    '--body prints the whole description and refuses to break it',
+    async () => {
+      const gh = await shopStack();
+      const said: string[] = [];
+      const say = (line: string): number => said.push(line);
+      const io = { log: say, error: say };
+      const run = async (...args: string[]): Promise<number> =>
+        handoff(['--body', ...args, '--pr', '2'], io, gh.repo, gh.env);
+      const before = (await gh.state()).prs[1]?.body ?? '';
+      expect(await run()).toBe(0);
+      expect(said).toEqual([before]);
+      const file = join(gh.root, 'body.md');
+      await writeFile(file, before.replace('<!-- handoff:end -->', ''));
+      expect(await run(file)).toBe(1);
+      expect((await gh.state()).prs[1]?.body).toBe(before);
+      const after = before.replace('Summary\n', 'Summary\n\nMore.\n');
+      await writeFile(file, after);
+      expect(await run(file)).toBe(0);
+      expect((await gh.state()).prs[1]?.body).toBe(after);
     },
     SLOW,
   );
