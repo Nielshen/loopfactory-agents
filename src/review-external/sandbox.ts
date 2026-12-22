@@ -35,6 +35,12 @@ const CLI_ENV = ['PATH', 'HOME', 'TMPDIR', 'USER', 'LANG'];
 /** Bytes kept from each stream of a run, from the end. */
 const OUTPUT_LIMIT = 64 * 1024;
 
+/** The limit of a runtime call that manages containers and runs no foreign code. */
+const CLI_TIMEOUT_MS = 30_000;
+/** A runtime removes a container in the background: look again this often. */
+const REMOVE_ATTEMPTS = 5;
+const REMOVE_PAUSE_MS = 500;
+
 const RUNTIME_CLIS = ['container', 'docker', 'podman'];
 
 /**
@@ -64,7 +70,7 @@ export async function runtimeProblem(
     runtime.kind === 'apple'
       ? [runtime.cli, 'system', 'status']
       : [runtime.cli, 'version'];
-  const result = await spawnCli(probe, 30_000);
+  const result = await spawnCli(probe, CLI_TIMEOUT_MS);
   if (result.code === 0) return undefined;
   if (result.code === 127)
     return runtime.kind === 'apple'
@@ -75,7 +81,12 @@ export async function runtimeProblem(
     : `${runtime.cli} cannot run containers: ${lastLine(result.stderr)}`;
 }
 
-/** Runs one command in a fresh sandbox and removes the sandbox afterwards. */
+/**
+ * Runs one command in a fresh sandbox and removes the sandbox afterwards.
+ * `gone` says whether a run that could write to the work folder has really
+ * ended: killing the CLI at a timeout does not prove that its container is
+ * gone.
+ */
 export async function runSandboxed(
   runtime: Runtime,
   run: SandboxRun,
@@ -83,9 +94,46 @@ export async function runSandboxed(
   const name = `loopfactory-review-${randomUUID()}`;
   const args = sandboxArgs(runtime, name, run);
   const result = await spawnCli([runtime.cli, ...args], run.timeoutMs, () =>
-    spawnCli([runtime.cli, 'kill', name], 30_000),
+    spawnCli([runtime.cli, 'kill', name], CLI_TIMEOUT_MS),
   );
-  return { ...result, command: run.command };
+  const gone = !run.writable || (await removed(runtime, name));
+  return { ...result, command: run.command, gone };
+}
+
+/**
+ * Removes a container that may still run and asks the runtime for its list:
+ * only a list without the name counts as gone. `inspect` would not do, it
+ * fails the same way for a missing container and an unreachable daemon.
+ */
+async function removed(runtime: Runtime, name: string): Promise<boolean> {
+  const list =
+    runtime.kind === 'apple'
+      ? ['list', '--all', '--quiet']
+      : ['ps', '--all', '--filter', `name=${name}`, '--format', '{{.Names}}'];
+  for (let attempt = 0; attempt < REMOVE_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) await Bun.sleep(REMOVE_PAUSE_MS);
+    const listed = await spawnCli([runtime.cli, ...list], CLI_TIMEOUT_MS);
+    if (listed.code !== 0 || listed.timedOut) continue;
+    if (!listed.stdout.includes(name)) return true;
+    await spawnCli([runtime.cli, 'rm', '--force', name], CLI_TIMEOUT_MS);
+  }
+  return false;
+}
+
+/**
+ * The dependency install, the one run with network, so it must not execute
+ * fork code. `--ignore-scripts` is not enough: a `bunfig.toml` can name a
+ * file as `install.security.scanner`, which Bun then loads. An empty config
+ * of our own replaces the fork's; its other install settings are lost with it.
+ */
+export function installCommand(lockfile: boolean): string[] {
+  return [
+    'bun',
+    'install',
+    '--config=/dev/null',
+    '--ignore-scripts',
+    ...(lockfile ? ['--frozen-lockfile'] : []),
+  ];
 }
 
 /** The CLI arguments for one sandboxed run; pure, so a test can read them. */
@@ -251,6 +299,8 @@ export interface SandboxRun {
 
 export interface SandboxResult extends CliResult {
   readonly command: readonly string[];
+  /** False when a writable run may still have a live container. */
+  readonly gone: boolean;
 }
 
 interface CliResult {

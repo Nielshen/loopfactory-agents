@@ -1,9 +1,10 @@
 /**
- * Loosened base rules (docs/plan/coding-standards.md, section 4.4): `check` prints every `loosen()`
- * of the repo's lint config with its reason on each run. The list is read
- * from the `settings.loopfactory.loosened` that `base()` writes, in the root
- * config only. It reports; detecting a loosening without `loosen()` comes
- * with build step 7.
+ * Loosened base rules (docs/plan/coding-standards.md, section 4.4): `check`
+ * prints every `loosen()` of the repo's root lint config with its reason on
+ * each run, and fails when `oxlint.config.ts` weakens or drops a base rule,
+ * option, category, plugin, ignore pattern or override without a justified
+ * `loosen()` entry (`loosened-oxlint.ts`), or when Oxlint resolves the file
+ * differently from what it says (`lint-config-resolved.ts`).
  *
  * Projects in another language add their toolchain module's loosenings
  * (`loosenings` in `src/toolchains/toolchain.ts`; for Rust every `allow` and
@@ -19,23 +20,34 @@ import { shapedProjects } from '../shape.ts';
 import type { ShapeName } from '../shape.ts';
 import { toolchainsAt } from '../toolchains/index.ts';
 import type { LooseningScan } from '../toolchains/toolchain.ts';
+import { categoryRules, resolvedLintFindings } from './lint-config-resolved.ts';
 import { loadLintConfig } from './lint-config.ts';
+import { lintConfigFindings } from './loosened-oxlint.ts';
 import { isRecord, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 import { shapeFile } from './toolchain-config.ts';
 
 const RULE = 'loosened';
 const ALLOWED = 'allowed';
+
 export async function checkLoosened(
   root: string,
   projects?: readonly ProjectConfig[],
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<RuleResult> {
-  const own = loosenings(await loadLintConfig(root));
+  const lintConfig = await loadLintConfig(root);
+  const own = loosenings(lintConfig);
+  const lintFindings =
+    lintConfig === undefined
+      ? []
+      : [
+          ...lintConfigFindings(lintConfig, await categoryRules(root)),
+          ...(await resolvedLintFindings(root, lintConfig)),
+        ];
   const languages = await toolchainLoosenings(root, env, projects);
   return {
     rule: RULE,
-    findings: languages.findings,
+    findings: [...lintFindings, ...languages.findings],
     notices: [...own, ...languages.notices],
   };
 }

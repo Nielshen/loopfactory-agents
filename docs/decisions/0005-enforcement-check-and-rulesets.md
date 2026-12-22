@@ -85,8 +85,10 @@ A repo extends the list under `secretGuard.commands` in `harness.config.ts`, rea
 run. Its promise is deterministic, so unit tests of the matcher stand in for the eval case:
 `prompt-tdd` asks no case for `hooks/guards/`, but the guards stay in the record hashes, so a
 guard change stales the records. It costs one Bun start per call (about 8 ms, measured over 50
-calls) and no tokens unless it asks; the hook entry's timeout bounds a slow repo pattern. Best
-effort: least privilege and short-lived credentials on the platform are the real protection.
+calls) and no tokens unless it asks. It fails closed (since 2026-12-22): a crash or a timeout of
+the hook would let the command run, so an error, a line it cannot read to its end, more than 16 KB
+of commands and slow repo patterns are answered with `ask`. Best effort: least privilege and
+short-lived credentials on the platform are the real protection.
 
 ## Amendment (2026-12-18): a fourth plugin hook, the machine guard
 

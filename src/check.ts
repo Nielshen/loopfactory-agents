@@ -89,7 +89,12 @@ import {
   toolKey,
 } from './check/result-cache.ts';
 import { checkSecrets } from './check/secrets.ts';
-import { exec, toolBin, tsgolintPath } from './check/shared.ts';
+import {
+  exec,
+  toolBin,
+  tsgolintPath,
+  withoutPrivateNames,
+} from './check/shared.ts';
 import type { RuleResult } from './check/shared.ts';
 import { checkStubs } from './check/stubs.ts';
 import { bunfigTest, unaffectedTests } from './check/test-inputs.ts';
@@ -125,20 +130,29 @@ export async function check(
   args: readonly string[],
   io: Io,
   env: Env = process.env,
+  root: string = process.cwd(),
 ): Promise<number> {
   const options = parseCheckArgs(args);
   if (options === undefined) {
     io.error(USAGE);
     return 2;
   }
-  const root = process.cwd();
+  // Taken out before any repo code runs (`harness.config.ts`, tests, tools).
+  // Not a boundary: see `PRIVATE_ENV` in `src/check/shared.ts`.
+  const privateEnv: Env = {
+    LOOPFACTORY_PRIVATE_NAMES: env.LOOPFACTORY_PRIVATE_NAMES,
+    LOOPFACTORY_PRIVATE_NAMES_FILE: env.LOOPFACTORY_PRIVATE_NAMES_FILE,
+  };
+  delete process.env.LOOPFACTORY_PRIVATE_NAMES;
+  delete process.env.LOOPFACTORY_PRIVATE_NAMES_FILE;
+  const safeEnv = withoutPrivateNames(env);
   if (options.stagedSecrets) {
-    const result = await checkSecrets(root, 'staged', env);
+    const result = await checkSecrets(root, 'staged', safeEnv);
     report([result], [], io);
     return result.findings.length === 0 ? 0 : 1;
   }
   if (options.baseline) {
-    const baseline = await updateBaseline(root, options.prune, env);
+    const baseline = await updateBaseline(root, options.prune, safeEnv);
     const total = Object.values(baseline.files)
       .flatMap((rules) => Object.values(rules))
       .reduce((sum, count) => sum + count, 0);
@@ -150,30 +164,30 @@ export async function check(
     io.log(
       JSON.stringify({
         shards: shardList(testShards),
-        agent: await agentPullRequest(root, env),
+        agent: await agentPullRequest(root, safeEnv),
       }),
     );
     return 0;
   }
   const config = await readHarnessConfig(root);
   if (options.fix) {
-    await fix(root);
+    await fix(root, safeEnv);
     await fixToolchains(root, {
       projects: config.projects ?? [{ name: 'root', path: '.', stages: {} }],
-      lint: effectiveLint(config.check.lint, env),
-      env,
+      lint: effectiveLint(config.check.lint, safeEnv),
+      env: safeEnv,
     });
   }
   const baseline = await readBaseline(root);
   const parts = new Set<Part>(options.only ?? PARTS);
   const [rules, tools, steps] = await Promise.all([
     parts.has('rules')
-      ? runRules(root, options, env, baseline, config)
+      ? runRules(root, options, safeEnv, baseline, config, privateEnv)
       : Promise.resolve([]),
     options.changed
       ? runChangedTools(root, {
           base: options.base,
-          env,
+          env: safeEnv,
           projects: config.projects,
           lint: baseline === undefined,
           hasTsconfig: (dir) => existsSync(join(root, dir, 'tsconfig.json')),
@@ -181,7 +195,7 @@ export async function check(
           ...(options.shard === undefined ? {} : { shard: options.shard }),
           include: (tool) => parts.has(partOf(tool)),
         })
-      : runTools(root, env, {
+      : runTools(root, safeEnv, {
           parts,
           webDirs: nestedWebDirs(config.projects ?? []),
           lint: baseline === undefined,
@@ -190,7 +204,7 @@ export async function check(
           skipUnaffected: options.skipUnaffected === true,
           cache: options.noCache !== true,
         }),
-    toolchainSteps(root, options, env, config, parts),
+    toolchainSteps(root, options, safeEnv, config, parts),
   ]);
   return report(rules, [...tools, ...steps], io);
 }
@@ -368,6 +382,7 @@ async function runRules(
   env: Env,
   baseline: Baseline | undefined,
   config: HarnessConfig,
+  privateEnv: Env,
 ): Promise<RuleResult[]> {
   const title = prTitle({
     ...(options.prTitle === undefined ? {} : { explicit: options.prTitle }),
@@ -384,7 +399,7 @@ async function runRules(
     safely('workflows', async () => checkWorkflows(root)),
     safely('private', async () =>
       checkPrivate(root, {
-        names: await privateNames(env),
+        names: await privateNames(privateEnv),
         allowInternalRanges: config.allowInternalRanges,
         publicFixtures: config.publicFixtures,
       }),
@@ -615,12 +630,12 @@ export function ignoreArgs(
 }
 
 /** `--fix`: format, then apply the lint fixes, before the check runs. */
-async function fix(root: string): Promise<void> {
+async function fix(root: string, env: Env): Promise<void> {
   const bun = process.execPath;
-  await exec([bun, toolBin('oxfmt', 'oxfmt')], { cwd: root });
+  await exec([bun, toolBin('oxfmt', 'oxfmt')], { cwd: root, env });
   await exec([bun, toolBin('oxlint', 'oxlint'), '--fix'], {
     cwd: root,
-    env: { ...process.env, OXLINT_TSGOLINT_PATH: tsgolintPath() },
+    env: { ...env, OXLINT_TSGOLINT_PATH: tsgolintPath() },
   });
 }
 

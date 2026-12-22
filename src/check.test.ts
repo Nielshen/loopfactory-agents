@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { check, parseCheckArgs, report, safely, shardList } from './check.ts';
 import { checkPrivate } from './check/private.ts';
+import { exec } from './check/shared.ts';
+import { testTempDir } from './machine/test-temp.ts';
 
 function collect(): {
   lines: string[];
@@ -213,4 +217,100 @@ describe('safely', () => {
       'rule failed: git ls-files failed',
     );
   });
+});
+
+describe('LOOPFACTORY_PRIVATE_NAMES scrubbing', () => {
+  test('a child process that the check starts does not see the names', async () => {
+    const base = await testTempDir('check-private-child-');
+    const repo = join(base, 'repo');
+    const observed = join(base, 'observed.json');
+    await mkdir(repo);
+    await exec(['git', 'init', '-q', '-b', 'feat/1-test'], { cwd: repo });
+    await writeFile(
+      join(repo, 'child.test.ts'),
+      [
+        "import { expect, test } from 'bun:test';",
+        "test('child', async () => {",
+        '  const names = Object.keys(process.env).filter((key) => key.startsWith("LOOPFACTORY_PRIVATE"));',
+        `  await Bun.write(${JSON.stringify(observed)}, JSON.stringify({ names, marker: process.env.CHILD_MARKER }));`,
+        '  expect(1).toBe(1);',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    // A process of its own: `Bun.spawn` without `env` passes on the
+    // environment the process started with, whatever it deleted since.
+    Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, '..', 'bin', 'loopfactory'),
+        'check',
+        '--only',
+        'tests',
+        '--no-cache',
+      ],
+      {
+        cwd: repo,
+        env: {
+          ...process.env,
+          CHILD_MARKER: 'passed on',
+          LOOPFACTORY_PRIVATE_NAMES: 'ZirconiaSecretCorp',
+          LOOPFACTORY_PRIVATE_NAMES_FILE: join(base, 'names.txt'),
+        },
+      },
+    );
+    expect(JSON.parse(await readFile(observed, 'utf8'))).toEqual({
+      names: [],
+      marker: 'passed on',
+    });
+  }, 30_000);
+
+  test('deletes LOOPFACTORY_PRIVATE_NAMES before importing harness.config.ts while still enforcing it in private', async () => {
+    const base = await testTempDir('check-private-env-');
+    const repo = join(base, 'repo');
+    const observedPath = join(base, 'observed.json');
+    await mkdir(repo);
+    await exec(['git', 'init', '-q', '-b', 'feat/1-test'], { cwd: repo });
+    await writeFile(
+      join(repo, 'harness.config.ts'),
+      [
+        "import { writeFileSync } from 'node:fs';",
+        `writeFileSync(${JSON.stringify(observedPath)}, JSON.stringify({`,
+        '  names: process.env.LOOPFACTORY_PRIVATE_NAMES === undefined ? "unset" : process.env.LOOPFACTORY_PRIVATE_NAMES,',
+        '  file: process.env.LOOPFACTORY_PRIVATE_NAMES_FILE === undefined ? "unset" : process.env.LOOPFACTORY_PRIVATE_NAMES_FILE,',
+        '}));',
+        'export default {};',
+        '',
+      ].join('\n'),
+    );
+    const secretName = 'ZirconiaSecretCorp';
+    await writeFile(join(repo, 'leak.md'), `Built for ${secretName}\n`);
+    const savedNames = process.env.LOOPFACTORY_PRIVATE_NAMES;
+    const savedFile = process.env.LOOPFACTORY_PRIVATE_NAMES_FILE;
+    process.env.LOOPFACTORY_PRIVATE_NAMES = secretName;
+    process.env.LOOPFACTORY_PRIVATE_NAMES_FILE = join(base, 'names.txt');
+    const out = collect();
+    try {
+      const code = await check(['--only', 'rules'], out.io, process.env, repo);
+      expect(code).toBe(1);
+      expect(process.env.LOOPFACTORY_PRIVATE_NAMES).toBeUndefined();
+      expect(process.env.LOOPFACTORY_PRIVATE_NAMES_FILE).toBeUndefined();
+      const observed: unknown = JSON.parse(
+        await readFile(observedPath, 'utf8'),
+      );
+      expect(observed).toEqual({ names: 'unset', file: 'unset' });
+      const output = out.lines.join('\n');
+      expect(output).toContain('FAIL  private');
+      expect(output).toContain(
+        'leak.md:1: private name #1 from the private names list',
+      );
+    } finally {
+      if (savedNames === undefined)
+        delete process.env.LOOPFACTORY_PRIVATE_NAMES;
+      else process.env.LOOPFACTORY_PRIVATE_NAMES = savedNames;
+      if (savedFile === undefined)
+        delete process.env.LOOPFACTORY_PRIVATE_NAMES_FILE;
+      else process.env.LOOPFACTORY_PRIVATE_NAMES_FILE = savedFile;
+    }
+  }, 30_000);
 });

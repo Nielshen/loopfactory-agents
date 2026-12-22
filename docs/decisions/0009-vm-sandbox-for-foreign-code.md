@@ -21,9 +21,9 @@ Every run of a fork's code is a throwaway container from one Bun image pinned by
 the runtime is Apple's `container`, where each container is its own lightweight virtual machine; on
 Linux `docker` or `podman` with the same flags plus `no-new-privileges` and a process cap. Each run
 gets a read-only root, a tmpfs `/tmp`, no capabilities, a fixed environment of literal values and
-only the work folder mounted. Only `bun install --ignore-scripts` has network and a writable work
-folder; tests and checks run with `--network none` and the work folder read-only. The git data and
-the review file stay outside the mounted folder.
+only the work folder mounted. Only `bun install --config=/dev/null --ignore-scripts` has network
+and a writable work folder; tests and checks run with `--network none` and the work folder
+read-only. The git data and the review file stay outside the mounted folder.
 
 The reviewing model needs a login and the network, so it does not run inside the container. It is
 a separate Claude Code process, never the maintainer's write-capable session, with the isolation of

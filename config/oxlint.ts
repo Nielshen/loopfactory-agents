@@ -124,7 +124,9 @@ export function base(options: BaseOptions = {}): OxlintConfig {
  */
 function compose(options: BaseOptions, preset: Additions): OxlintConfig {
   const restricted = options.restricted ?? [];
-  const loosened = options.loosened ?? [];
+  const declared = options.loosened ?? [];
+  // An ignore pattern is declared like a loosened rule but is none.
+  const loosened = declared.filter(({ rule }) => rule !== 'ignorePatterns');
   const syntax = options.restrictedSyntax ?? [];
   return {
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node'],
@@ -139,8 +141,10 @@ function compose(options: BaseOptions, preset: Additions): OxlintConfig {
     },
     settings: {
       loopfactory: {
-        loosened: loosened.map(({ rule, files, reason }) => ({
+        ...(preset.name === undefined ? {} : { preset: preset.name }),
+        loosened: declared.map(({ rule, setting, files, reason }) => ({
           rule,
+          setting,
           reason,
           ...(files === undefined ? {} : { files: [...files] }),
         })),
@@ -344,6 +348,7 @@ export const BOUNDARY_RULES: readonly string[] = [
 /** The rules and overrides `web()` adds to the base. */
 function webAdditions(options: WebOptions): Additions {
   return {
+    name: 'web',
     rules: { ...WEB_RULES, ...WEB_TYPE_RULES, ...COMPLEXITY_RULES },
     overrides: [
       {
@@ -732,7 +737,10 @@ interface WebOptions extends LintOptions {
 }
 
 interface LintOptions extends BaseOptions {
-  /** Paths to skip beside the shared ignore list, such as test fixtures. */
+  /**
+   * Paths to skip beside the shared ignore list, such as test fixtures. Each
+   * needs a `loosen('ignorePatterns', 'off', { files, reason })` naming it.
+   */
   readonly ignore?: readonly string[];
 }
 
@@ -757,6 +765,8 @@ interface BaseOptions {
 
 /** A preset's part of the config, placed by `compose`. */
 interface Additions {
+  /** The preset the `loosened` check compares with. */
+  readonly name?: string;
   readonly rules: DummyRuleMap;
   readonly overrides: readonly OxlintOverride[];
 }
