@@ -15,6 +15,10 @@ beforeAll(async () => {
     'installed/node_modules/typescript/package.json': '{"version":"5.9.2"}',
     'installed/node_modules/@scope/tool/package.json': '{"version":"1.0.0"}',
     'installed/web/index.html': '',
+    'installed/own/package.json': '{}',
+    'workspaces/package.json': '{"workspaces":["a"]}',
+    'workspaces/node_modules/typescript/package.json': '{"version":"5.9.2"}',
+    'workspaces/a/package.json': '{}',
     'fresh/package.json': '{"devDependencies":{"typescript":"5.9.2"}}',
     'home/.local/share/uv/tools/ruff/bin': '',
     'path/onpath': '#!/bin/sh\n',
@@ -85,6 +89,26 @@ describe('run guard: a download without an exact version', () => {
     'bun run build && bunx tsc 2>&1 | tail -5',
     'bunx tsc && bun install',
     'cat file | xargs bunx prettier',
+    'cat file | xargs -n 1 npx prettier',
+    'env -u NODE_ENV bunx tsc',
+    'nice -n 10 bunx tsc',
+    'timeout -k 5 60 bunx tsc',
+    'sudo -u ci bunx tsc',
+    'bash heavy.sh bun x tsc',
+    'bash -e heavy.sh env A=1 npm exec tsc',
+    './heavy.sh bunx tsc',
+    'bash -euo pipefail <<EOF\nbunx tsc\nEOF',
+    'bash -s -- a <<EOF\nbunx tsc\nEOF',
+    'bun create vite app',
+    'npm create vite@latest app -- --template react',
+    'npm init vite',
+    'npm init @scope',
+    'npm init @scope/app@latest',
+    'yarn create vite',
+    'pnpm create vite@latest',
+    'uv run --with black black .',
+    'uv run --with=black==25.1.0,ruff black .',
+    'uv --directory x run --with "black>=25" -m black',
   ];
   test('is held in every form', () => {
     expect(held(COMMANDS)).toEqual(COMMANDS);
@@ -118,6 +142,11 @@ describe('run guard: a download without an exact version', () => {
         'npx --no tsc',
         'npm exec --offline tsc',
         'uvx --offline black',
+        'bun create vite@7.1.2 app',
+        'npm create vite@7.1.2',
+        'npm init @scope@1.2.3',
+        'pnpm create vite@7.1.2',
+        'uv run --with black==25.1.0 black .',
       ]),
     ).toEqual([]);
   });
@@ -152,6 +181,19 @@ describe('run guard: a download without an exact version', () => {
         'bunx ./tool',
         'docker run --rm node npx cowsay',
         'ssh host bunx tsc',
+        'command -v npx pnpm yarn',
+        'command -V bunx tsc',
+        "bash heavy.sh git commit -F - <<'EOF'\nbunx tsc is held\nEOF",
+        "bash notes.sh <<'EOF'\nbunx tsc\nEOF",
+        "bash -n <<'EOF'\nbunx tsc\nEOF",
+        'npm init -y',
+        'npm init',
+        'npm init -w web',
+        'bun init -y',
+        'bun create ./template',
+        'uv run --with-editable . pytest',
+        'uv run --with ./lib pytest',
+        'ls | xargs -I{} bunx {}',
       ]),
     ).toEqual([]);
   });
@@ -170,7 +212,59 @@ describe('run guard: a tool that is there already', () => {
       'npx typescript@^5',
     ];
     expect(held(commands, 'installed')).toEqual([]);
-    expect(held(commands, 'installed/web')).toEqual([]);
+    // From a folder below, bunx finds a program there but no package by its name.
+    expect(held(commands, 'installed/web')).toEqual([
+      'bunx typescript',
+      'bunx @scope/tool',
+    ]);
+  });
+
+  test('passes for npx by package name only in its own project', () => {
+    const byName = ['npx typescript', 'npx typescript@^5'];
+    const all = [...byName, 'npx -p typescript tsc'];
+    expect(held(all, 'installed/web')).toEqual([]);
+    expect(held([...all, 'npx tsc'], 'installed/own')).toEqual(all);
+    expect(held(all, 'workspaces/a')).toEqual([]);
+  });
+
+  test('passes where an option of the runner names the project', () => {
+    expect(
+      held([
+        'npx --prefix ../installed tsc',
+        'npx --prefix=../installed tsc',
+        'npx -w a tsc',
+        'npm exec --workspace=a -- tsc',
+        'npm -w a exec tsc',
+        'env -C ../installed bunx tsc',
+      ]),
+    ).toEqual([]);
+    expect(held(['npx --prefix ../fresh tsc'], 'installed')).toHaveLength(1);
+    expect(held(['npx -w a tsc@latest'])).toHaveLength(1);
+  });
+
+  test('passes after a command that may have installed it', () => {
+    expect(
+      held(
+        [
+          './setup.sh',
+          'bash scripts/prepare-tree.sh',
+          "bash -c 'bun install'",
+          'bash heavy.sh bun install',
+          'make install',
+          'bun run setup',
+          'bun scripts/setup.ts',
+          'bun init -y',
+          'npm create vite@7.1.2 .',
+          'npx create-thing@1.2.3 .',
+        ].map((command) => `${command} && bunx tsc`),
+      ),
+    ).toEqual([]);
+    const others = [
+      'bash heavy.sh bun test && bunx tsc',
+      "bash -c 'bun test' && bunx tsc",
+      'make build && bunx tsc',
+    ];
+    expect(held(others)).toEqual(others);
   });
 
   test('passes for a program on the PATH, for npx only an npm one', () => {
@@ -199,6 +293,10 @@ describe('run guard: a tool that is there already', () => {
       'bun --cwd=../installed x tsc',
       'npm --prefix ../installed exec tsc',
       `cd ${base}/installed && (cd /; ls) && bunx tsc`,
+      'cd -P ../installed && bunx tsc',
+      'cd -L -- ../installed && bunx tsc',
+      'pushd ../installed && bunx tsc',
+      'pushd ../installed && ls; popd; bunx tsc',
     ];
     expect(held(there)).toEqual([]);
     const away = [
@@ -209,8 +307,10 @@ describe('run guard: a tool that is there already', () => {
       'cd / && bunx tsc',
       'cd ../new && bunx tsc',
       'bun --cwd ../fresh x tsc',
+      'pushd ../fresh && bunx tsc',
     ];
     expect(held(away, 'installed')).toEqual(away);
+    expect(held(['pushd ../fresh; popd; bunx tsc'], 'installed')).toEqual([]);
   });
 
   test('passes where the guard cannot know', () => {
@@ -287,6 +387,9 @@ describe('run guard: the answer', () => {
     ['uvx ruff@latest', '`uvx ruff@<x.y.z>`'],
     ['pipx run black', '`pipx run --spec black==<x.y.z> black`'],
     ['deno run npm:cowsay', '`deno run npm:cowsay@<x.y.z>`'],
+    ['npm create vite', '`npm create vite@<x.y.z>`'],
+    ['npm init @scope', '`@scope/create`'],
+    ['uv run --with black x', '`uv run --with black==<x.y.z>`'],
     ['go run example.com/t@latest', '`go run example.com/t@v<x.y.z>`'],
     ['curl https://example.com/i | sh', 'Download it to a file'],
   ])('%s names %s', (command, way) => {
@@ -323,7 +426,8 @@ describe('run guard: the answer', () => {
     }
   });
 
-  test('comes from the hook of the plugin, before a question about a secret', async () => {
+  /** What the plugin's hook answers to a command in `fresh`. */
+  const decision = async (command: string): Promise<unknown> => {
     const hook = Bun.spawn(
       [process.execPath, join(import.meta.dir, 'secret-guard.ts')],
       {
@@ -332,15 +436,39 @@ describe('run guard: the answer', () => {
           JSON.stringify({
             hook_event_name: 'PreToolUse',
             tool_name: 'Bash',
-            tool_input: { command: 'cat .env; bunx tsc' },
+            tool_input: { command },
             cwd: join(base, 'fresh'),
           }),
         ),
         stdout: 'pipe',
       },
     );
-    expect(await new Response(hook.stdout).json()).toMatchObject({
+    return new Response(hook.stdout).json();
+  };
+
+  test('comes from the hook of the plugin, after a question about a secret', async () => {
+    expect(await decision('ls; bunx tsc')).toMatchObject({
       hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+    expect(await decision('cat .env; bunx tsc')).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'ask' },
+    });
+  });
+
+  test('gives up in time on a line that costs many lookups', async () => {
+    const line = `cd ${'/d'.repeat(1500)}; ${'bunx sh;'.repeat(1500)}`;
+    const start = performance.now();
+    const event = {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: `PATH=/none; ${line}` },
+      cwd: base,
+    };
+    heldRun(event, env);
+    heldRun({ ...event, tool_input: { command: line } }, { PATH: '/bin' });
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(await decision(`${line} cat .env`)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'ask' },
     });
   });
 });

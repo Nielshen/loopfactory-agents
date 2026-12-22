@@ -106,11 +106,12 @@ Twice in one week an agent ran `bunx tsc` where TypeScript was not installed, an
 ran `typescript@latest`; the written rule against it did not hold. The `PreToolUse` hook on `Bash`
 now refuses (`deny`) a command that would download a package without an exact version and run it
 (`bunx`, `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `deno run npm:…`, `uvx`, `pipx run`,
-`go run …@latest`) or that sends a download straight into a shell, and names the command that
+`go run …@latest`, `npm create`) or that sends a download straight into a shell, and names the command that
 works, such as `bunx --no-install tsc` (`hooks/guards/run-guard.ts`). A tool that `bunx` or `npx`
 finds in `node_modules` or on the PATH passes. It is a `deny` and not an `ask`, because a pinned
 form always exists and no person has to decide. It fails open, the other way round from the secret
 guard: a false alarm on every `bunx` costs more than a rare miss, so what it cannot know (a
 directory from an unknown variable, a script that calls a runner) passes. It runs in the secret
-guard's process, so it adds about 1 ms and no start, and no tokens unless it refuses; it is unit-tested like the
-other guards.
+guard's process, after that guard has let the command pass and for at most 200 ms, so a question
+about a secret never waits for it. It adds about 1 ms and no start, and no tokens unless it refuses;
+it is unit-tested like the other guards.

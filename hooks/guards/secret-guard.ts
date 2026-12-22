@@ -166,9 +166,11 @@ async function answerTo(
   text: string,
 ): Promise<Ask | ReturnType<typeof heldRun>> {
   const event = parsed(text);
-  // First: a person who allows a secret read must not allow the run with it.
-  const run = heldRun(event);
-  if (run !== undefined) return run;
+  // The question about a secret comes first and waits for nothing: past the hook's timeout the command would run.
+  return (await secretAnswer(event)) ?? heldRun(event);
+}
+
+async function secretAnswer(event: unknown): Promise<Ask | undefined> {
   const root =
     process.env.CLAUDE_PROJECT_DIR ??
     (isRecord(event) && typeof event.cwd === 'string' ? event.cwd : '');
