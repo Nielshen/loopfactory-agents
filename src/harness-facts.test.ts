@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { exec, isRecord } from './check/shared.ts';
+import { exec, isRecord, repoFiles } from './check/shared.ts';
 import {
   HARNESS_PACKAGE,
   HARNESS_SCOPE,
@@ -54,6 +54,21 @@ describe('the published package', () => {
     expect(manifest).not.toHaveProperty('private');
     expect(HARNESS_SCOPE).toBe('@nielshen');
     expect(facts.registry).toBe('https://npm.pkg.github.com');
+  });
+
+  test('holds every file of the shapes', async () => {
+    const packed = await exec([process.execPath, 'pm', 'pack', '--dry-run'], {
+      cwd: ROOT,
+    });
+    // A plain .gitignore in a shape is left out by the packer: it is a .tmpl.
+    const shapes = (await repoFiles(ROOT)).filter((file) =>
+      file.startsWith('shapes/'),
+    );
+    const lines = new Set(
+      packed.stdout.split('\n').map((line) => line.split(' ').at(-1) ?? ''),
+    );
+    expect(shapes.length).toBeGreaterThan(0);
+    expect(shapes.filter((file) => !lines.has(file))).toEqual([]);
   });
 
   test('holds what the command line and the exports read, and no tests, fixtures or records', async () => {
