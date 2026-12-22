@@ -1,25 +1,21 @@
 /**
- * The staged files as they would be committed, written to a directory for a
- * scanner. Read from the index by object id and not from `git diff`, whose
+ * The staged files as they would be committed, copied for a scanner. Read from the index by object id and not from `git diff`, whose
  * text depends on the user's settings and the repo's attributes: colours,
  * path prefixes, `textconv`, an external diff, and "binary files differ" for
  * a `binary` attribute or a NUL byte, each of which can hide a line.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Copies } from './scan-copies.ts';
 import { gitPaths, withoutPrivateNames } from './shared.ts';
 
 const SUBMODULE = '160000';
 
-/**
- * Writes every staged file that is not deleted into a directory below `dir`,
- * under its path below `root`, and returns that directory. Throws when git
- * fails or when two names are one on this disk.
- */
-export async function writeStagedFiles(
+/** Copies every staged file that is not deleted. Throws when git fails. */
+export async function copyStagedFiles(
   root: string,
-  dir: string,
-): Promise<string> {
+  copies: Copies,
+): Promise<void> {
   const fields = await gitPaths(root, [
     'diff',
     '--staged',
@@ -37,17 +33,11 @@ export async function writeStagedFiles(
   }
   const blobs = await readBlobs(
     root,
-    join(dir, 'blobs'),
+    join(copies.dir, 'blobs'),
     files.map(({ id }) => id),
   );
-  const written = join(dir, 'files');
-  await mkdir(written);
-  for (const [index, { path }] of files.entries()) {
-    const target = join(written, path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, blobs[index] ?? '', { flag: 'wx' });
-  }
-  return written;
+  for (const [index, { path }] of files.entries())
+    await copies.add(path, blobs[index] ?? new Uint8Array());
 }
 
 /** The bytes of each object, through one `git cat-file --batch` that writes to `output`. */

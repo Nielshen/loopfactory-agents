@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import {
@@ -150,6 +150,91 @@ describe('the staged files, whatever git makes of their diff', () => {
 });
 
 describe('files that hide from the scan', () => {
+  const NAMES = [
+    'app.browser.ts',
+    'x.target.ts',
+    'notes.zip',
+    'notes.gz',
+    'dir.tar/plain.ts',
+    'dir.tar/b.tar.gz',
+  ];
+
+  test('a name that looks like an archive hides nothing, in both modes', async () => {
+    const root = await repoWith('clean.ts', 'x\n');
+    await mkdir(join(root, 'dir.tar'));
+    for (const name of NAMES)
+      await writeFile(join(root, name), `const t = '${FAKE_TOKEN}';\n`);
+    await exec(['git', 'add', '.'], { cwd: root });
+    for (const mode of ['files', 'staged'] as const) {
+      const { findings } = await checkSecrets(root, mode);
+      expect(findings.map(({ file }) => file ?? '').toSorted()).toEqual(
+        NAMES.toSorted(),
+      );
+    }
+    await writeFile(
+      join(root, '.gitleaksignore'),
+      NAMES.map((name) => `${name}:github-pat:1\n`).join(''),
+    );
+    for (const mode of ['files', 'staged'] as const)
+      expect((await checkSecrets(root, mode)).findings).toEqual([]);
+  });
+
+  test('two staged names that differ only in case are both scanned', async () => {
+    const root = await repoWith('blob', `const t = '${FAKE_TOKEN}';\n`);
+    const { stdout } = await exec(['git', 'hash-object', '-w', 'blob'], {
+      cwd: root,
+    });
+    const names = ['Dir/a.ts', 'dir/A.ts', 'dir/a.ts', 'dir/a.ts.d/x', 'DIR'];
+    for (const name of names) {
+      const entry = `100644,${stdout.trim()},${name}`;
+      const args = ['update-index', '--add', '--cacheinfo', entry];
+      expect((await exec(['git', ...args], { cwd: root })).code).toBe(0);
+    }
+    const { findings } = await checkSecrets(root, 'staged');
+    expect(findings.map(({ file }) => file ?? '').toSorted()).toEqual(
+      names.toSorted(),
+    );
+  });
+
+  test.each([
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+    ['SIGHUP', 129],
+  ] as const)('%s removes the copies', async (signal, code) => {
+    const root = await repoWith('config.ts', `const t = '${FAKE_TOKEN}';\n`);
+    await exec(['git', 'add', '.'], { cwd: root });
+    const temp = await testTempDir('staged-temp-');
+    const slow = join(await testTempDir('gitleaks-'), 'gitleaks');
+    await writeFile(
+      slow,
+      `#!/bin/sh\n[ "$1" = version ] && echo ${GITLEAKS_VERSION} && exit 0\ntouch '${temp}/scanning'\nexec sleep 5\n`,
+    );
+    await chmod(slow, 0o755);
+    const run = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        "await (await import('./secrets.ts')).checkSecrets(process.env.REPO, 'staged')",
+      ],
+      {
+        cwd: import.meta.dir,
+        env: { ...process.env, REPO: root, TMPDIR: temp, GITLEAKS_BIN: slow },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      },
+    );
+    const copies = async (): Promise<string[]> =>
+      (await readdir(temp)).filter((name) => name.includes('-staged-'));
+    for (let waited = 0; waited < 10_000; waited += 20) {
+      if (await Bun.file(join(temp, 'scanning')).exists()) break;
+      await Bun.sleep(20);
+    }
+    expect(await copies()).toHaveLength(1);
+    run.kill(signal);
+    expect(await run.exited).toBe(code);
+    expect(await copies()).toEqual([]);
+  });
+
   test('a file that cannot be read is a finding', async () => {
     const root = await repoWith('locked.ts', 'x\n');
     await chmod(join(root, 'locked.ts'), 0);
