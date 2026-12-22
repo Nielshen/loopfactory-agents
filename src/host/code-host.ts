@@ -1,7 +1,23 @@
 /**
  * What the verbs know of the server that holds the pull requests
- * (docs/specs/forgejo.md). `github.ts` implements it with `gh`.
+ * (docs/specs/forgejo.md). `github.ts` implements it with `gh`; `forgejo.ts`
+ * has the part `DescriptionHost` over REST.
  */
+
+/** The calls around the description of a PR, which every host has. */
+export interface DescriptionHost extends Pick<
+  CodeHost,
+  'currentTitle' | 'pullRequestsForCommit' | 'editPullRequest' | 'discussion'
+> {
+  readonly pullRequest: <F extends keyof Description>(
+    ref: number | string | undefined,
+    fields: readonly F[],
+  ) => Promise<Pick<Description, F> | undefined>;
+  readonly pullRequestsOnto: <F extends keyof Description>(
+    branch: string,
+    fields: readonly F[],
+  ) => Promise<Pick<Description, F>[]>;
+}
 
 export interface CodeHost {
   /**
@@ -45,6 +61,10 @@ export interface CodeHost {
   ) => Promise<'accepted' | 'timed out'>;
   readonly deleteBranch: (branch: string) => Promise<void>;
   readonly defaultBranch: () => Promise<string>;
+  /** Where to read what people wrote on a PR: a command or an address. */
+  readonly discussion: (
+    pr: Pick<PullRequest, 'number' | 'url'>,
+  ) => Promise<string>;
 }
 
 /** A call the host refused, or answered with nonsense. */

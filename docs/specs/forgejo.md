@@ -12,15 +12,15 @@ the harness covers the whole pull request loop itself. This spec says what is co
 hosts are kept apart and in which steps it is built. GitHub's behaviour does not change in any step.
 
 The facts on Forgejo were read in its source at `v15.0.3`, its runner's source, its API description
-or its v15 docs. Nothing here has run against a Forgejo server yet; what a real run must show is
-named with each step.
+or its v15 docs. The API client of step 3 has run against a local Forgejo 15.0.13; Forgejo Actions
+has not been tried yet, and what a real run must show is named with each step.
 
 ## What is covered
 
 | On Forgejo | Step |
 |---|---|
 | `check`, every rule, in Forgejo Actions | 1, built |
-| `handoff` in every mode; `pr-body` and `pr-title` locally | 3 |
+| `handoff` in every mode; `pr-body` and `pr-title` locally | 3, built |
 | `stack open`, `stack merge`, `stack delete-branch`, `sweep` | 4 |
 | `stubs` writes `.forgejo/workflows/check.yml`; the skills name `loopfactory` commands only | 5 |
 
@@ -79,16 +79,30 @@ and the words and exit code of a failure; it is green on the code before the mov
 - Who may be merged for (`src/stack/trust.ts`) still asks GitHub directly. Step 4 decides what takes
   its place on Forgejo.
 
+## Step 3: reading and writing descriptions (built)
+
+`handoff`, `pr-body` and `pr-title` ask `codeHost` (`src/host/resolve.ts`), which gives them the
+client of the right server; `src/host/forgejo.ts` is Forgejo's, over REST with `fetch`.
+
+- **Host:** in CI as in step 1, with `FORGEJO_API_URL`. Locally the host of `origin`: `github.com`
+  (an alias of the SSH configuration too), the host in `GH_HOST`, and a repo without a server go to
+  `gh`; any other host is Forgejo only when `FORGEJO_URL` names the same one. Otherwise the call
+  stops and says so. No server is probed. So a checkout whose `origin` is elsewhere no longer gets
+  an answer of `gh` from another remote.
+- **Token:** `FORGEJO_TOKEN`, sent only to the server of `origin`, and locally only over https or to
+  this machine. No program that `exec` starts gets it in its environment, no message shows it, and
+  redirects are not followed. Forgejo repeats an unknown token in its refusal (401), so every
+  answer is cleaned before it is shown.
+- **Lists:** the API filters by state only, so a verb reads all open pull requests once, and the
+  closed ones only when no open one has the branch. Pull requests from forks are left out.
+- **Proof:** `forgejo-contract.test.ts` runs against a fake in `check`, and against a real server when
+  `LOOPFACTORY_FORGEJO_TEST_URL` and `LOOPFACTORY_FORGEJO_TEST_TOKEN` are set, so the fake cannot
+  drift. Another test searches all output, and the environment of every child, for the token.
+- **Difference to GitHub:** `handoff --line` finds the pull request of a merged commit only; Forgejo
+  does not know a commit of an open one.
+
 ## Next steps
 
-3. **Bodies on Forgejo.** The resolver, the token, and the reading and body-writing calls over REST
-   with `fetch`. *Host:* in CI as in step 1, with `FORGEJO_API_URL`; locally the host of `origin`:
-   `github.com` is GitHub, any other host is Forgejo only when `FORGEJO_URL` names the same host,
-   and otherwise the verb stops and says so. It never probes a server. *Token:* `FORGEJO_TOKEN`,
-   sent only to the host of `origin`, in process: never in an argument list, a child's environment,
-   a file or a message; redirects are not followed. *Proof:* one contract test run twice, against
-   an in-process fake (`Bun.serve`) in `check` and against a local Forgejo behind an opt-in
-   variable, so the fake cannot drift; and a test that no output holds the token.
 4. **The loop on Forgejo.** Open as a draft (`WIP: `), `stack ready`, merge with the expected head,
    retarget, delete a branch, sweep. *Trust:* the organisation is the boundary. Heads from forks and
    public repositories are refused, the author's user ID is checked against `trustedAccounts` when
@@ -101,6 +115,7 @@ and the words and exit code of a failure; it is green on the code before the mov
 
 | Topic | Forgejo 15 | Consequence |
 |---|---|---|
+| Deleted branch | `head.ref` becomes `refs/pull/<n>/head`, `head.label` keeps the name | the client reads `label` |
 | Draft | `draft` can only be read; the title sets it | `WIP: ` is added on opening and taken off by `stack ready` |
 | Lists | `GET /pulls` filters by state only | list once per run, filter in memory, read every page |
 | Merge | `POST /pulls/{n}/merge` with `Do: squash` and `head_commit_id`; 409 when the head moved | the guarantee of `--match-head-commit`; the squash is `merge_commit_sha` |
@@ -108,6 +123,6 @@ and the words and exit code of a failure; it is green on the code before the mov
 | Required checks | branch protection with status contexts, here `check / check (pull_request)`; anyone who can write can post a status | the server refuses the merge; the harness reads statuses only to wait |
 | Merge state | `mergeable` is a boolean | clean means mergeable, with at least one status and all of them green |
 | Reviews | readable; no call resolves a thread | not covered |
-| Commit to pull request | `GET /commits/{sha}/pull`, one answer | `handoff --line` works |
+| Commit to pull request | `GET /commits/{sha}/pull`, one answer, merged ones only | `handoff --line` works for merged work |
 
 Up: [specs](index.md).

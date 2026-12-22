@@ -5,7 +5,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { ciHost } from '../host/ci.ts';
-import { githubHost } from '../host/github.ts';
+import { codeHost } from '../host/resolve.ts';
 import { isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
 
@@ -53,7 +53,7 @@ async function fullTitle(source: TitleSource): Promise<string | undefined> {
   if (fromEnv !== undefined && fromEnv !== '') return fromEnv;
   if (ciHost(source.env) !== undefined)
     return eventTitle(source.env.GITHUB_EVENT_PATH);
-  return githubHost({ cwd: source.root, env: source.env }).currentTitle();
+  return codeHost({ cwd: source.root, env: source.env }).currentTitle();
 }
 
 async function eventTitle(

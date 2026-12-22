@@ -4,7 +4,7 @@
  * both only while the PRs belong to the start PR's issue.
  */
 import { DESCRIPTION } from '../host/code-host.ts';
-import type { CodeHost, Description } from '../host/code-host.ts';
+import type { Description, DescriptionHost } from '../host/code-host.ts';
 import { BodyError } from './sections.ts';
 import {
   issueOf,
@@ -18,7 +18,7 @@ const MAX_STACK = 50;
 /** The open PRs of `start`'s stack, bottom to top. */
 export async function stackOf(
   start: Description,
-  host: CodeHost,
+  host: DescriptionHost,
   warn: (line: string) => void,
 ): Promise<Description[]> {
   const issue = issueOf(start.body);

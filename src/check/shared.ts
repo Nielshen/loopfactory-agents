@@ -33,6 +33,8 @@ const PRIVATE_ENV = [
   'LOOPFACTORY_PRIVATE_NAMES',
   'LOOPFACTORY_PRIVATE_NAMES_FILE',
 ];
+/** Forgejo's token: `src/host/forgejo.ts` sends it itself, so no command `exec` starts gets it. */
+export const FORGEJO_TOKEN = 'FORGEJO_TOKEN';
 
 /**
  * The base of a branch comparison: on a `pull_request` event the merge
@@ -124,8 +126,8 @@ export async function gitOutput(
 
 /**
  * Runs a command and collects its output; never throws for a non-zero exit.
- * The child gets the environment without the private names list; a `gh`
- * call gets a time limit and no prompt (`execDefaults`).
+ * The child gets the environment without the private names list and without
+ * Forgejo's token; a `gh` call gets a time limit and no prompt (`execDefaults`).
  *
  * The child writes its output to temporary files, not to pipes: a native
  * tool such as Oxlint or oxfmt, started under Bun, drops what it cannot
@@ -157,7 +159,7 @@ export async function exec(
       ...(signal === undefined || group ? {} : { signal }),
       ...(group ? { detached: true } : {}),
       cwd: options.cwd,
-      env: withoutPrivateNames(env),
+      env: { ...withoutPrivateNames(env), [FORGEJO_TOKEN]: undefined },
       stdin:
         options.stdin === undefined
           ? 'ignore'

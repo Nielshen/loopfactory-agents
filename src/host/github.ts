@@ -106,6 +106,8 @@ export function githubHost(
       await runOk(gh, ['api', '-X', 'DELETE', path, '--silent']);
     },
     defaultBranch: async () => defaultBranch(gh),
+    discussion: async (pr) =>
+      Promise.resolve(`gh pr view ${pr.number} --comments`),
   };
 }
 

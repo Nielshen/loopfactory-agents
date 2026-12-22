@@ -24,7 +24,7 @@ import {
 import type { BodyRules } from '../handoff/body-check.ts';
 import { ciHost } from '../host/ci.ts';
 import { DESCRIPTION, HostError } from '../host/code-host.ts';
-import { githubHost } from '../host/github.ts';
+import { codeHost } from '../host/resolve.ts';
 import { effectiveLint } from '../toolchains/toolchain.ts';
 import { isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
@@ -43,14 +43,18 @@ export async function checkPrBody(
   let closes = true;
   if (found.head !== undefined) {
     try {
-      const above = await githubHost({ cwd: root, env }).pullRequestsOnto(
+      const above = await codeHost({ cwd: root, env }).pullRequestsOnto(
         found.head,
         DESCRIPTION,
       );
       closes = above.length === 0;
-    } catch {
+    } catch (error) {
+      const reason =
+        ciHost(env) === 'forgejo' && error instanceof HostError
+          ? error.message
+          : 'gh could not list the PRs stacked on this one';
       notices.push(
-        'gh could not list the PRs stacked on this one: the below-the-top closing-keyword check is skipped',
+        `${reason}: the below-the-top closing-keyword check is skipped`,
       );
     }
   }
@@ -75,7 +79,7 @@ export async function prBody(
   if (file !== undefined && file !== '')
     return { body: await readFile(file, 'utf8'), head: undefined };
   if (ciHost(env) !== undefined) return eventBody(env.GITHUB_EVENT_PATH);
-  const viewed = await githubHost({ cwd: root, env })
+  const viewed = await codeHost({ cwd: root, env })
     .pullRequest(undefined, ['body', 'headRefName', 'state'])
     .catch((error: unknown) => {
       // Without `gh`, a login or a pull request there is no body to judge; an
