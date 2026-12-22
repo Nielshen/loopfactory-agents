@@ -44,7 +44,8 @@ machine, so **no wall time was measured** anywhere.
 - **Oxlint and oxfmt run under Bun.** Both packages ship Node entry scripts; `check` starts them
   with Bun, so CI needs no Node version for the TypeScript configs.
 - **remark under Bun.** remark, `unified-engine` and `remark-validate-links` run under Bun.
-  `remark-validate-links` also checks links to files outside the linted set, headings included.
+  `remark-validate-links` also checks links to files outside the linted set, headings included
+  (only when the engine loads it itself; `check` did not, and the own rule `okf-link` replaced both).
   Whether an editor extension loads the local plugin is open.
 - **Strict typing of the remark preset.** With `exactOptionalPropertyTypes`, a typed plugin list
   rejects remark's own plugins, so `@nielshen/loopfactory/remark` exports a processor factory instead of a

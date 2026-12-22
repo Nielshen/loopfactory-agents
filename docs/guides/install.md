@@ -97,6 +97,11 @@ Up: [guides](index.md).
 the pin move, at the version the harness names as its peer (`peerDependencies` in its
 `package.json`), and moves it with every later pin move; the Renovate preset leaves it alone.
 
+The docs rule is stricter from the release with its own link check on. It also reports, in every
+`.md` file under `docs/`, a `#anchor` that has no heading in the other Markdown file it names, a
+file or directory name written in another case than on disk, and a `%` that starts no escape (write
+a literal one as `%25`). Fix the links with the pin move.
+
 From the release with check parts on, `check` runs the test files side by side (`bun test
 --parallel`). A suite whose files share state breaks under it: two files that download the same
 tool into one directory, a fixed port, a shared temporary file. Fix the shared state (write a

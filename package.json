@@ -60,9 +60,7 @@
     "oxlint-tsgolint": "7.0.2009",
     "remark": "15.0.1",
     "remark-frontmatter": "5.0.0",
-    "remark-validate-links": "13.1.0",
     "typescript": "7.0.2",
-    "unified-engine": "12.0.1",
     "unified-lint-rule": "3.0.1"
   },
   "devDependencies": {
