@@ -27,7 +27,7 @@ const BODY =
 
 describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
   const server = start();
-  const { url, token, api, fake } = server;
+  const { url, token, other, api, apiOfOther, fake } = server;
   const stamp = Date.now().toString(36);
   const org = `lf-org-${stamp}`;
   const repo = `${org}/app`;
@@ -40,10 +40,17 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
   let root = '';
   let cwd = '';
   let env: Record<string, string | undefined> = {};
+  /** What git and the client of the second user get. */
+  let envOfOther: Record<string, string | undefined> = {};
+  let stranger = '';
   let host: ForgejoHost;
 
-  const git = async (args: readonly string[], dir = cwd): Promise<string> => {
-    const result = await exec(['git', ...args], { cwd: dir, env });
+  const git = async (
+    args: readonly string[],
+    dir = cwd,
+    as = env,
+  ): Promise<string> => {
+    const result = await exec(['git', ...args], { cwd: dir, env: as });
     if (result.code !== 0)
       throw new Error(`${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
@@ -54,12 +61,12 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
     const code = await verb();
     return `${code} ${said.slice(before).join('\n')}`;
   };
-  const merge = async (...args: string[]): Promise<string> =>
+  const merge = async (pr: number | string, check = ''): Promise<string> =>
     run(async () =>
-      stackMerge(args, io, cwd, env, {
+      stackMerge([String(pr)], io, cwd, env, {
         // Long enough for a real server to work out whether a PR merges.
         sleep: async (ms) => Bun.sleep(fake === undefined ? ms / 4 : 0),
-        mergeCheck: [['git', 'status']],
+        mergeCheck: [check === '' ? ['git', 'status'] : ['bun', check]],
       }),
     );
   const verb = async (args: readonly string[], dir = cwd): Promise<string> =>
@@ -82,11 +89,18 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
     const { head } = await api('GET', `${pulls}/${number}`);
     return isRecord(head) ? String(head.sha) : '';
   };
-  const post = async (number: number, state: string, context = CHECK) =>
-    api('POST', `repos/${repo}/statuses/${await headOf(number)}`, {
+  const post = async (
+    number: number,
+    state: string,
+    context = CHECK,
+    as = api,
+  ) =>
+    as('POST', `repos/${repo}/statuses/${await headOf(number)}`, {
       context,
       state,
     });
+  const isMerged = async (number: number): Promise<unknown> =>
+    (await api('GET', `${pulls}/${number}`)).merged;
   const refusal = async (call: Promise<unknown>): Promise<string> => {
     try {
       await call;
@@ -104,6 +118,11 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
     await api('POST', `orgs/${org}/repos`, { ...settings, private: true });
     await api('PATCH', `repos/${repo}`, {
       default_delete_branch_after_merge: true,
+      has_actions: true,
+    });
+    stranger = String((await apiOfOther('GET', 'user')).login);
+    await api('PUT', `repos/${repo}/collaborators/${stranger}`, {
+      permission: 'write',
     });
     root = await testTempDir('forgejo-stack-');
     cwd = join(root, 'app');
@@ -116,7 +135,7 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
         { mode: 0o755 },
       );
     // The login of git, which is not the token the client has.
-    const basic = btoa(`${String(login)}:${token}`);
+    const own = btoa(`${String(login)}:${token}`);
     env = withoutGitMaintenance({
       PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
       HOME: root,
@@ -128,10 +147,15 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       GIT_COMMITTER_EMAIL: 'test@example.invalid',
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: `http.${url}/.extraHeader`,
-      GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${own}`,
       FORGEJO_URL: url,
       FORGEJO_TOKEN: token,
     });
+    const basic = btoa(`${stranger}:${other}`);
+    envOfOther = {
+      ...env,
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+    };
     await git(['init', '-q', '-b', 'main']);
     await git(['remote', 'add', 'origin', `${url}/${repo}.git`]);
     await git(['fetch', '-q', 'origin']);
@@ -201,6 +225,10 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       const direct = async (): Promise<string> =>
         refusal(host.mergePullRequest(1, await headOf(1), 60_000));
       expect(await merge('1')).toStartWith(blocked);
+      // Whoever may write can post any status.
+      await post(1, 'success', CHECK, apiOfOther);
+      const ignored = `the success of "${CHECK}" does not count: ${stranger} (user ID`;
+      expect(await merge('1')).toContain(ignored);
       await api('POST', `repos/${repo}/branch_protections`, {
         rule_name: 'main',
         enable_push: true,
@@ -208,9 +236,12 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
         status_check_contexts: ['check / *'],
       });
       await post(1, 'success', 'another');
+      expect(await merge('1')).toContain(ignored);
+      await post(1, 'pending');
       expect(await merge('1')).toStartWith(blocked);
       expect(await direct()).toContain(refused);
-      await post(1, 'pending');
+      // To the server the newest is right, whoever posted it.
+      await post(1, 'success', CHECK, apiOfOther);
       expect(await merge('1')).toStartWith(blocked);
       await post(1, 'failure');
       expect(await merge('1')).toStartWith(
@@ -271,6 +302,36 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
   );
 
   test(
+    'what someone else pushed to a branch is not merged, whoever the commit names',
+    async () => {
+      const dir = worktree('a');
+      const before = await git(['rev-parse', 'HEAD'], dir);
+      const push = [
+        'push',
+        '-q',
+        '--force',
+        'origin',
+        'HEAD:refs/heads/feat/a',
+      ];
+      await git(['commit', '-q', '--amend', '-m', 'feat: a, forged'], dir);
+      await git(push, dir, envOfOther);
+      while ((await headOf(1)) === before) await Bun.sleep(100);
+      await post(1, 'success');
+      const refused = `1 stack merge: ${stranger} (user ID`;
+      expect(await merge('1')).toStartWith(refused);
+      expect(await merge('1')).toContain('the head of #1, and is no member');
+      // The same commit pushed by a member, but to another branch.
+      await git(['push', '-q', 'origin', 'HEAD:refs/heads/copy'], dir);
+      expect(await merge('1')).toStartWith(refused);
+      expect(await isMerged(1)).toBe(false);
+      await git(['reset', '-q', '--hard', before], dir);
+      await git(push, dir);
+      while ((await headOf(1)) !== before) await Bun.sleep(100);
+    },
+    SLOW,
+  );
+
+  test(
     'the stack lands from the bottom: branch deleted, child retargeted and restacked',
     async () => {
       const first = await merge('1');
@@ -306,8 +367,23 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       );
       expect(await verb(['delete-branch', 'main'])).toContain('never deleted');
       await host.editPullRequest(4, { base: 'main' });
+      // One of a fork counts too.
+      await apiOfOther('POST', `repos/${repo}/forks`, {});
+      const fork = { branch: 'main', new_branch: 'fork', content: '' };
+      const file = `repos/${stranger}/app/contents/fork.ts`;
+      await until(async () => apiOfOther('POST', file, fork));
+      const { number } = await apiOfOther('POST', pulls, {
+        head: `${stranger}:fork`,
+        base: 'feat/c',
+        title: 'feat: fork',
+      });
+      expect(number).toBe(5);
+      expect(await verb(['delete-branch', 'feat/c'])).toContain(
+        `\n  #5 (fork): set the target branch to main on ${url}/${repo}/pulls/5`,
+      );
+      await api('PATCH', `${pulls}/5`, { state: 'closed' });
       expect(await verb(['delete-branch', 'feat/c'])).toBe(
-        '0 stack delete-branch: deleted feat/c on Forgejo',
+        `0 stack delete-branch: deleted feat/c on Forgejo; that closes its open PR ${url}/${repo}/pulls/3`,
       );
       expect(await git(['ls-remote', 'origin', 'refs/heads/feat/c'])).toBe('');
     },
@@ -332,6 +408,102 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
   );
 
   test(
+    'what changes during the check of the merge result stops the merge',
+    async () => {
+      await open('e', 'main');
+      await api('PATCH', `${pulls}/6`, { title: 'WIP: [WIP] feat: e' });
+      await verb(['ready', '6']);
+      expect(await api('GET', `${pulls}/6`)).toMatchObject({
+        title: 'feat: e',
+        draft: false,
+      });
+      await post(6, 'success');
+      // The check runs once main has moved.
+      await api('POST', `repos/${repo}/contents/moved.ts`, {
+        branch: 'main',
+        content: '',
+        message: 'feat: moved',
+      });
+      const during = async (
+        method: string,
+        path: string,
+        body: unknown,
+      ): Promise<string> => {
+        const script = join(root, 'during.ts');
+        const headers = {
+          authorization: `token ${token}`,
+          'content-type': 'application/json',
+        };
+        const init = { method, headers, body: JSON.stringify(body) };
+        await writeFile(
+          script,
+          `const { ok } = await fetch(${JSON.stringify(`${url}/api/v1/${path}`)}, ${JSON.stringify(init)});\nprocess.exit(ok ? 0 : 1);\n`,
+        );
+        return merge(6, script);
+      };
+      const status = `repos/${repo}/statuses/${await headOf(6)}`;
+      const red = { context: CHECK, state: 'failure' };
+      expect(await during('POST', status, red)).toContain(
+        '\nstack merge: a check of #6 failed',
+      );
+      await post(6, 'success');
+      const moved = { base: 'feat/d' };
+      expect(await during('PATCH', `${pulls}/6`, moved)).toContain(
+        '\nstack merge: the base of #6 is feat/d, not main',
+      );
+      await api('PATCH', `${pulls}/6`, { base: 'main' });
+      expect(await isMerged(6)).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    'a merge that someone scheduled stops the run until it is cancelled',
+    async () => {
+      await post(6, 'pending');
+      const later = { Do: 'squash', merge_when_checks_succeed: true };
+      await until(async () => apiOfOther('POST', `${pulls}/6/merge`, later));
+      expect(await merge(6)).toStartWith(
+        `1 stack merge: ${stranger} told Forgejo to merge #6 once its checks pass`,
+      );
+      await api('DELETE', `${pulls}/6/merge`);
+      await post(6, 'success');
+      expect(await merge(6)).toStartWith('0 ');
+    },
+    SLOW,
+  );
+
+  test(
+    'a success counts once Forgejo Actions ran the job, not when someone says so',
+    async () => {
+      const workflow =
+        'name: check\non: pull_request\njobs:\n  check:\n    runs-on: none\n    steps:\n      - run: "true"\n';
+      const path = '.forgejo%2Fworkflows%2Fcheck.yml';
+      await api('POST', `repos/${repo}/contents/${path}`, {
+        branch: 'main',
+        content: btoa(workflow),
+        message: 'ci: check',
+      });
+      await git(['fetch', '-q', 'origin']);
+      await open('f', 'main');
+      await verb(['ready', '7']);
+      const statuses = `repos/${repo}/commits/${await headOf(7)}/status`;
+      if (fake === undefined)
+        await until(async () => {
+          const { total_count: count } = await api('GET', statuses);
+          if (count !== 1) throw new Error('no job yet');
+        });
+      const blocked = '1 stack merge: Forgejo blocks merging #7 for now';
+      expect(await merge(7)).toStartWith(blocked);
+      await post(7, 'success', CHECK, apiOfOther);
+      expect(await merge(7)).toStartWith(blocked);
+      await server.runJob(repo);
+      expect(await merge(7)).toStartWith('0 ');
+    },
+    SLOW,
+  );
+
+  test(
     'sweep finds the worktrees of merged PRs',
     async () => {
       const now = Date.now() + DAY_MS;
@@ -351,3 +523,14 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
     expect(said.join('\n')).not.toContain(token);
   });
 });
+
+/** What `call` says, asked again while a server that works in the background refuses it. */
+async function until<T>(call: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries += 1)
+    try {
+      return await call();
+    } catch (error) {
+      if (tries === 20) throw error;
+      await Bun.sleep(500);
+    }
+}

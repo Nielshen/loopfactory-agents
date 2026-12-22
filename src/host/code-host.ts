@@ -31,13 +31,20 @@ export interface ForgejoHost extends CodeHost {
   readonly name: 'Forgejo';
   readonly landing: () => Promise<Landing>;
   readonly authorOf: (number: number) => Promise<User>;
+  /** Who made `head` the head of `branch`; empty while no push is shown. */
+  readonly pushersOf: (
+    branch: string,
+    head: string,
+  ) => Promise<readonly User[]>;
+  /** Who scheduled the merge of a PR for when its checks pass, if anyone did. */
+  readonly scheduledBy: (number: number) => Promise<User | undefined>;
 }
 
 /** What decides on Forgejo whose work may land in a repo. */
 export interface Landing {
   readonly isPrivate: boolean;
-  /** The user IDs of the owning organisation's members, or of the owner. */
-  readonly members: ReadonlySet<number>;
+  /** Why an account's work may not land, after "who"; undefined when it may. */
+  readonly refusal: (user: User) => string | undefined;
 }
 
 /** An account; the login is only for messages, since it can be renamed. */

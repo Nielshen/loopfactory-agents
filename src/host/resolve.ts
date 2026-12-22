@@ -73,7 +73,7 @@ export async function resolveHost(where: Where): Promise<Host> {
 
 /** Forgejo at `api`, if that is the server of `origin`: the token goes nowhere else. */
 function forgejoAt(
-  { cwd, env, warn, sleep }: Where,
+  { cwd, env, warn, sleep, trustedAccounts }: Where,
   at: {
     origin: Origin | undefined;
     api: string;
@@ -92,7 +92,15 @@ function forgejoAt(
     );
   if (repo === undefined || !/^[\w.-]+\/[\w.-]+$/.test(repo))
     throw new HostError('the server of origin', 'origin names no owner/repo');
-  return forgejoHost({ cwd, env, api, repo, warn, sleep });
+  return forgejoHost({
+    cwd,
+    env,
+    api,
+    repo,
+    warn,
+    trustedAccounts,
+    sleep,
+  });
 }
 
 function parsed(url: string, name: string): URL {
@@ -162,6 +170,8 @@ interface Where {
   readonly repo?: string | undefined;
   /** Hears what a caller should know of the choice of a PR. */
   readonly warn?: ((line: string) => void) | undefined;
+  /** `trustedAccounts` of `harness.config.ts`, for a caller that judges checks or trust. */
+  readonly trustedAccounts?: readonly number[] | undefined;
   /** Waits between two looks at a server; replaced in tests. */
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
 }

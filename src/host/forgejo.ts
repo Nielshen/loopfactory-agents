@@ -13,14 +13,15 @@ import type {
   PullRequest,
   User,
 } from './code-host.ts';
-import { NoAnswer, everyPage, ok, request } from './forgejo-api.ts';
+import { pushersOf, scheduledBy } from './forgejo-activity.ts';
+import { NoAnswer, everyPage, ok, request, userOf } from './forgejo-api.ts';
 import type { Server } from './forgejo-api.ts';
 import { checksOf } from './forgejo-checks.ts';
 
 /** What Forgejo answers when no pull request belongs to a commit; a repo it does not show reads otherwise. */
 const NO_PR = 'pull request does not exist';
-/** Forgejo's draft: a title that starts so, in any letter case (its default setting). */
-const DRAFT = /^\s*(?:WIP:|\[WIP\])\s*/i;
+/** Forgejo's draft: a title that starts so, in any letter case (its default setting), once or more. */
+const DRAFT = /^(?:\s*(?:WIP:|\[WIP\]))+\s*/i;
 /** The fields that take more requests than the PR's own. */
 const JUDGED: ReadonlySet<Field> = new Set<Field>([
   'checks',
@@ -41,6 +42,12 @@ export function forgejoHost(server: Server): ForgejoHost {
     const known = lists.get(state) ?? listed(server, state);
     lists.set(state, known);
     return known;
+  };
+  let landed: Promise<Landing> | undefined;
+  /** The same for the whole run: what a status says counts by it too. */
+  const land = async (): Promise<Landing> => {
+    landed ??= landing(server);
+    return landed;
   };
   const write = async (
     ...[method, path, body, timeoutMs]: Write
@@ -68,7 +75,7 @@ export function forgejoHost(server: Server): ForgejoHost {
     pullRequest: async (ref, fields, only) => {
       const pr = await find(ref, only);
       return pr !== undefined && fields.some((field) => JUDGED.has(field))
-        ? judged(server, pr.number)
+        ? judged(server, pr.number, land)
         : pr;
     },
     currentTitle: async () => (await find(undefined, 'open'))?.title,
@@ -120,27 +127,33 @@ export function forgejoHost(server: Server): ForgejoHost {
     },
     defaultBranch: async () => (await repoSettings(server)).defaultBranch,
     discussion: async (pr) => Promise.resolve(pr.url),
-    landing: async () => landing(server),
+    landing: land,
     authorOf: async (number) => {
       const path = `${pulls}/${number}`;
       const { body } = ok(await request(server, 'GET', path));
       return userOf(path, isRecord(body) ? body.user : undefined);
     },
+    pushersOf: async (branch, head) => pushersOf(server, branch, head),
+    scheduledBy: async (number) => scheduledBy(server, number),
   };
 }
 
-/** The PRs whose head is `branch`, the newest first. */
+/** The PRs whose head is `branch`, the newest first; a fork's branch may carry the same name. */
 function ofBranch(
   prs: readonly PullRequest[],
   branch: string,
 ): readonly PullRequest[] {
   return prs
-    .filter((pr) => pr.headRefName === branch)
+    .filter((pr) => isOf(pr, branch))
     .toSorted((a, b) => b.number - a.number);
 }
 
 /** PR `number` with its checks, once the server knows whether it merges. */
-async function judged(server: Server, number: number): Promise<PullRequest> {
+async function judged(
+  server: Server,
+  number: number,
+  land: () => Promise<Landing>,
+): Promise<PullRequest> {
   const { sleep = Bun.sleep } = server;
   let pr = await mustRead(server, number);
   const unsure = (): boolean =>
@@ -152,7 +165,8 @@ async function judged(server: Server, number: number): Promise<PullRequest> {
   // Its base may even be gone, and with it what that requires.
   if (pr.state !== 'OPEN' || unsure())
     return { ...pr, checks: 'failure', mergeStateStatus: 'DIRTY' };
-  const found = await checksOf(server, pr.headRefOid, pr.baseRefName);
+  const { headRefOid: head, baseRefName: base } = pr;
+  const found = await checksOf(server, head, base, await land());
   const clean = found.checks === 'success' && !pr.isDraft;
   return { ...pr, ...found, mergeStateStatus: clean ? 'CLEAN' : 'BLOCKED' };
 }
@@ -178,9 +192,10 @@ async function byNumber(
 }
 
 /**
- * The PRs of a state from branches of the repo itself: a fork's branch may
- * carry the name of one here. Forgejo lists the newest first, so with
- * `branch` reading stops at the page that has its newest one.
+ * The PRs of a state, those of forks too: they can be stacked on a branch
+ * here. Forgejo lists the newest first, so with `branch` reading stops at the
+ * page that has its newest one. One that the server could not load is an
+ * error, since it may be the one that matters.
  */
 async function listed(
   server: Server,
@@ -188,17 +203,18 @@ async function listed(
   branch?: string,
 ): Promise<PullRequest[]> {
   const path = `repos/${server.repo}/pulls`;
-  const own = (entry: Record<string, unknown>): PullRequest[] => {
-    const pr = described(path, entry);
-    return pr.isCrossRepository ? [] : [pr];
-  };
   const entries = await everyPage(server, path, {
     query: `state=${state}&`,
+    noHoles: true,
     ...(branch === undefined
       ? {}
-      : { until: (entry) => own(entry)[0]?.headRefName === branch }),
+      : { until: (entry) => isOf(described(path, entry), branch) }),
   });
-  return entries.flatMap(own);
+  return entries.map((entry) => described(path, entry));
+}
+
+function isOf(pr: PullRequest, branch: string): boolean {
+  return !pr.isCrossRepository && pr.headRefName === branch;
 }
 
 /** Forgejo's pull request in the words of the seam; its checks are read apart. */
@@ -241,18 +257,29 @@ function described(path: string, value: unknown): PullRequest {
   };
 }
 
-/** Whose work may land: the members of the organisation that owns the repo, or its owner alone. */
+/**
+ * Whose work may land: the members of the organisation that owns the repo, or
+ * its owner alone, and of them only `trustedAccounts` when it names anyone.
+ */
 async function landing(server: Server): Promise<Landing> {
   const { isPrivate, owner } = await repoSettings(server);
   const org = `orgs/${encodeURIComponent(owner.login)}`;
   const answer = await request(server, 'GET', org);
-  if (answer.status === 404) return { isPrivate, members: new Set([owner.id]) };
-  ok(answer);
+  const ofUser = answer.status === 404;
+  if (!ofUser) ok(answer);
   const path = `${org}/members`;
-  const members = await everyPage(server, path);
+  const members = ofUser ? [owner] : await everyPage(server, path);
+  const ids = new Set(members.map((member) => userOf(path, member).id));
+  const { trustedAccounts = [] } = server;
   return {
     isPrivate,
-    members: new Set(members.map((member) => userOf(path, member).id)),
+    refusal: ({ id }) => {
+      if (!ids.has(id))
+        return 'is no member of the organisation that owns the repo';
+      return trustedAccounts.length === 0 || trustedAccounts.includes(id)
+        ? undefined
+        : 'is not in trustedAccounts of harness.config.ts, which takes Forgejo user IDs here';
+    },
   };
 }
 
@@ -267,16 +294,6 @@ async function repoSettings(server: Server): Promise<RepoSettings> {
     isPrivate: body.private === true,
     owner: userOf(path, body.owner),
   };
-}
-
-function userOf(path: string, value: unknown): User {
-  if (
-    !isRecord(value) ||
-    typeof value.id !== 'number' ||
-    typeof value.login !== 'string'
-  )
-    throw new HostError(`GET ${path}`, 'returned an invalid user');
-  return { id: value.id, login: value.login };
 }
 
 /** The branch of the checkout; empty on a detached HEAD. */

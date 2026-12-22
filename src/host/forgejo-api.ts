@@ -9,6 +9,7 @@
  */
 import { FORGEJO_TOKEN, GH_TIMEOUT_MS, isRecord } from '../check/shared.ts';
 import { HostError } from './code-host.ts';
+import type { User } from './code-host.ts';
 
 /** The most a page holds by default; a server may give fewer. */
 const PAGE = 50;
@@ -143,6 +144,17 @@ function refuseProxy(api: string, env: Env): void {
     );
 }
 
+/** An account in an answer to `GET <path>`. */
+export function userOf(path: string, value: unknown): User {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'number' ||
+    typeof value.login !== 'string'
+  )
+    throw new HostError(`GET ${path}`, 'returned an invalid user');
+  return { id: value.id, login: value.login };
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -176,6 +188,8 @@ export interface Server {
   readonly repo: string;
   /** Hears which of several PRs a branch stands for. */
   readonly warn?: ((line: string) => void) | undefined;
+  /** The user IDs whose work may land, when not every member's may. */
+  readonly trustedAccounts?: readonly number[] | undefined;
   /** Waits between two looks at the server; replaced in tests. */
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
 }

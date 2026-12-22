@@ -1,13 +1,14 @@
 /**
- * Test helper: a Forgejo server in this process with one user, answering the
- * calls the client and the tests make, in the shapes version 15.0.13 answers.
+ * Test helper: a Forgejo server in this process, answering the calls the
+ * client and the tests make, in the shapes version 15.0.13 answers. It has two
+ * users, the owner of everything and one who is in no organisation.
  * `forgejo-contract.test.ts` and `forgejo-stack.test.ts` keep it honest: the
  * same cases run against a real server when asked. Its repos are bare ones
  * below `root`; git reaches them through `gitWith`, not over http.
  */
 import { isRecord } from '../check/shared.ts';
 import { testTempDirSync } from '../machine/test-temp.ts';
-import { bareRepo } from './fake-forgejo-git.ts';
+import { PUSHER, bareRepo } from './fake-forgejo-git.ts';
 import type { BareRepo } from './fake-forgejo-git.ts';
 
 const NOT_FOUND = "The target couldn't be found.";
@@ -16,8 +17,15 @@ const OTHER: Account = { id: 77, login: 'mallory' };
 /** JSON's word for nothing, which this code base does not write. */
 const NOTHING: unknown = JSON.parse('null');
 
+/** The one status its Actions post, on a repo with a workflow. */
+const JOB = { name: 'check', event: 'pull_request' };
+
 /** Starts the fake; `pageCap` is the most entries it puts on a page, whatever is asked for. */
-export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
+export function fakeForgejo(
+  token: string,
+  pageCap = 50,
+  otherToken = '',
+): FakeForgejo {
   const root = testTempDirSync('fake-forgejo-');
   const repos = new Map<string, Repo>();
   const orgs = new Map<string, Account>();
@@ -37,12 +45,13 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
           status: 502,
         });
       const sent = request.headers.get('authorization')?.replace('token ', '');
-      if (sent !== token)
+      if (sent !== token && (sent !== otherToken || sent === ''))
         return failed(401, `access token does not exist [sha: ${sent ?? ''}]`);
       const text = await request.text();
       const json: unknown = text === '' ? {} : JSON.parse(text);
       const body = isRecord(json) ? json : {};
-      return answer(request.method, path, url.searchParams, body);
+      const user = sent === token ? ME : OTHER;
+      return answer(request.method, path, url.searchParams, body, user);
     },
   });
   const url = `http://127.0.0.1:${server.port ?? 0}`;
@@ -52,9 +61,10 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     path: string,
     query: URLSearchParams,
     body: Record<string, unknown>,
+    user: Account,
   ): Response {
-    if (path === 'user') return Response.json(ME);
-    if (path === 'user/repos') return newRepo(ME, body);
+    if (path === 'user') return Response.json(user);
+    if (path === 'user/repos') return newRepo(user, body);
     if (path === 'orgs') {
       const org = { id: (ids += 1), login: String(body.username) };
       orgs.set(org.login, org);
@@ -69,7 +79,7 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
         ? page([ME], query, (member) => member)
         : Response.json(org);
     }
-    return ofRepos(method, path, query, body);
+    return ofRepos(method, path, query, body, user);
   }
 
   function newRepo(owner: Account, body: Record<string, unknown>): Response {
@@ -83,6 +93,8 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
       deletesBranch: false,
       pulls: [],
       statuses: [],
+      jobs: [],
+      hasWorkflow: false,
       required: new Map(),
     };
     repos.set(name, repo);
@@ -94,6 +106,7 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     path: string,
     query: URLSearchParams,
     body: Record<string, unknown>,
+    user: Account,
   ): Response {
     const [, name = '', rest = ''] =
       /^repos\/([^/]+\/[^/]+)\/?(.*)$/.exec(path) ?? [];
@@ -108,7 +121,7 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     if (rest === '') return ofRepo(method, name, repo, body);
     const branches = repo.git.branches();
     for (const pull of repo.pulls) follow(repo, pull, branches);
-    return inRepo({ method, name, repo, branches, rest, query, body });
+    return inRepo({ method, name, repo, branches, rest, query, body, user });
   }
 
   function ofRepo(
@@ -134,13 +147,16 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
   }
 
   function inRepo(call: Call): Response {
-    const { name, repo, branches, rest, body } = call;
+    const { name, repo, branches, rest, body, user } = call;
     const [kind = '', key = '', action = ''] = rest
       .split('/')
       .map(decodeURIComponent);
     if (kind === 'contents') {
       const from = branches.get(String(body.branch)) ?? '';
-      const sha = repo.git.addFile(String(body.new_branch), from, key);
+      if (key.startsWith('.forgejo/workflows/')) repo.hasWorkflow = true;
+      const branch = String(body.new_branch ?? body.branch);
+      const file = key.replaceAll('/', '-');
+      const sha = repo.git.addFile(branch, from, file, user.login);
       return Response.json({ commit: { sha } }, { status: 201 });
     }
     if (kind === 'branches') return ofBranch(call, key);
@@ -153,12 +169,31 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
       return Response.json(body, { status: 201 });
     }
     if (kind === 'statuses') {
-      const status = String(body.state);
-      const context = String(body.context);
-      repo.statuses.unshift({ id: (ids += 1), sha: key, context, status });
-      return Response.json({ context, status }, { status: 201 });
+      const { target_url: address } = body;
+      const posted = post(repo, key, String(body.context), String(body.state), {
+        creator: user,
+        address: typeof address === 'string' ? address : '',
+      });
+      return Response.json(statusShown(posted), { status: 201 });
     }
-    if (kind === 'commits' && action === 'status') return ofCommit(call, key);
+    if (kind === 'commits' && action === 'statuses')
+      return page(
+        repo.statuses.filter(({ sha }) => sha === key),
+        call.query,
+        statusShown,
+      );
+    if (kind === 'collaborators') return empty(204);
+    if (kind === 'forks') return newRepo(user, { name: name.split('/')[1] });
+    if (kind === 'actions') {
+      const { entries } = cut(repo.jobs, call.query);
+      return Response.json({ total_count: 0, workflow_runs: entries });
+    }
+    if (kind === 'activities')
+      return page(repo.git.pushes().toReversed(), call.query, pushShown);
+    if (kind === 'issues') {
+      const { events = [] } = repo.pulls[Number(key) - 1] ?? {};
+      return page(events, call.query, (event) => event);
+    }
     if (kind === 'commits') {
       const pull = repo.pulls.find((entry) => entry.squash === key);
       return pull === undefined
@@ -185,23 +220,18 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     });
   }
 
-  function ofCommit({ repo, query }: Call, sha: string): Response {
-    const all = latest(repo, sha);
-    if (all.length === 0)
-      return Response.json({ state: '', total_count: 0, statuses: NOTHING });
-    const { entries, headers } = cut(all, query);
-    return Response.json(
-      { state: '', total_count: entries.length, statuses: entries },
-      { headers },
-    );
-  }
-
   function ofPulls(call: Call, key: string, action: string): Response {
     const { method, name, repo, branches, query, body } = call;
     const shown = (pull: Pull): unknown =>
       shape(pull, repo, branches, `${url}/${name}`);
     if (key === '' && method === 'POST') {
       const { head, base, title, body: text } = body;
+      const [owner = '', branch] = String(head).split(':');
+      if (branch !== undefined && repos.has(`${owner}/${name.split('/')[1]}`)) {
+        const from = { head: branch, base: String(base), fork: true };
+        const pull = newPull(repo, { ...from, title: String(title) });
+        return Response.json(shown(pull), { status: 201 });
+      }
       const sha = branches.get(String(head));
       if (sha === undefined || !branches.has(String(base)))
         return failed(404, NOT_FOUND);
@@ -218,6 +248,7 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
         body: String(text),
       });
       follow(repo, pull, branches);
+      if (repo.hasWorkflow) runJob(repo, pull.sha, 'pending');
       return Response.json(shown(pull), { status: 201 });
     }
     if (key === '') {
@@ -232,6 +263,14 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     }
     const pull = repo.pulls[Number(key) - 1];
     if (pull === undefined) return failed(404, NOT_FOUND);
+    if (action === 'merge' && (method === 'DELETE' || isLater(call, pull))) {
+      const isOn = method !== 'DELETE';
+      const type = isOn
+        ? 'pull_scheduled_merge'
+        : 'pull_cancel_scheduled_merge';
+      pull.events.push({ id: (ids += 1), type, user: call.user });
+      return empty(isOn ? 201 : 204);
+    }
     if (action === 'merge') return merge(call, pull);
     if (method === 'PATCH') {
       const { title, body: text, base, state } = body;
@@ -242,6 +281,32 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
       return Response.json(shown(pull), { status: 201 });
     }
     return Response.json(shown(pull));
+  }
+
+  function post(
+    repo: Repo,
+    sha: string,
+    context: string,
+    status: string,
+    by: Pick<Status, 'creator' | 'address'>,
+  ): Status {
+    const at = { id: (ids += 1), created: new Date().toISOString() };
+    const posted = { ...at, sha, context, status, ...by };
+    repo.statuses.unshift(posted);
+    return posted;
+  }
+
+  /** What Actions say of the job on `sha`, which is run 1 there. */
+  function runJob(repo: Repo, sha: string, status: string): void {
+    const { name, event } = JOB;
+    post(repo, sha, `${name} / ${name} (${event})`, status, {
+      creator: NOTHING,
+      address: '/x/app/actions/runs/1/jobs/0',
+    });
+    const at = { created_at: new Date().toISOString(), run_number: 1 };
+    // A job is listed once a runner has it.
+    if (status !== 'pending')
+      repo.jobs.unshift({ ...at, name, event, head_sha: sha, status });
   }
 
   function page<T>(
@@ -274,6 +339,11 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
       if (repo === undefined) throw new Error(`fake forgejo: no repo ${name}`);
       newPull(repo, pull);
     },
+    runJobs: (name, status) => {
+      const repo = repos.get(name);
+      const sha = repo?.pulls.at(-1)?.sha;
+      if (repo !== undefined && sha !== undefined) runJob(repo, sha, status);
+    },
     setAuthor: (name, number, foreign) => {
       const pull = repos.get(name)?.pulls[number - 1];
       if (pull !== undefined) pull.author = foreign ? OTHER : ME;
@@ -281,9 +351,34 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
     gitWith: () => {
       const git = Bun.which('git') ?? 'git';
       const here = `-c "url.${root}/.insteadOf=${url}/"`;
+      const who = `export ${PUSHER}="\${GIT_CONFIG_VALUE_0##* }"`;
       // `git remote get-url` must still name the server.
-      return `[ "$1" = remote ] && exec "${git}" "$@"\nexec "${git}" ${here} "$@"`;
+      return `[ "$1" = remote ] && exec "${git}" "$@"\n${who}\nexec "${git}" ${here} "$@"`;
     },
+  };
+}
+
+/** Whether the merge is to wait for its checks: with all of them green Forgejo merges at once. */
+function isLater({ repo, body }: Call, pull: Pull): boolean {
+  return (
+    body.merge_when_checks_succeed === true &&
+    latest(repo, pull.sha).some(({ status }) => status !== 'success')
+  );
+}
+
+function statusShown({ address, created, ...status }: Status): unknown {
+  return { ...status, target_url: address, created_at: created };
+}
+
+/** A push in the repo's activity. */
+function pushShown({ sha, ref, login }: PushedCommit): unknown {
+  const user = login === OTHER.login ? OTHER : ME;
+  return {
+    op_type: 'commit_repo',
+    act_user_id: user.id,
+    act_user: user,
+    ref_name: ref,
+    content: JSON.stringify({ HeadCommit: { Sha1: sha } }),
   };
 }
 
@@ -346,6 +441,7 @@ function newPull(
     body: '',
     sha: '0'.repeat(40),
     author: ME,
+    events: [],
     ...pull,
     number: repo.pulls.length + 1,
   };
@@ -361,6 +457,7 @@ function follow(
 ): void {
   const sha = branches.get(pull.head);
   if (pull.state === 'closed' || sha === undefined || sha === pull.sha) return;
+  if (pull.fork === true) return;
   pull.sha = sha;
   repo.git.showPull(pull.number, sha);
 }
@@ -440,6 +537,8 @@ export interface FakeForgejo {
     pull: Pick<Pull, 'head' | 'base'> &
       Partial<Pick<Pull, 'title' | 'state' | 'fork'>>,
   ) => void;
+  /** Ends the job on the newest PR's head, in a repo with a workflow. */
+  readonly runJobs: (repo: string, status: string) => void;
   /** Says that someone outside the organisation opened a PR, or the user did. */
   readonly setAuthor: (repo: string, number: number, foreign: boolean) => void;
   /** The body of a shell script `git` that fetches from and pushes to these repos. */
@@ -455,6 +554,8 @@ interface Call {
   readonly rest: string;
   readonly query: URLSearchParams;
   readonly body: Record<string, unknown>;
+  /** Who asks. */
+  readonly user: Account;
 }
 
 interface Repo {
@@ -466,6 +567,9 @@ interface Repo {
   readonly pulls: Pull[];
   /** The newest first. */
   readonly statuses: Status[];
+  /** The jobs a runner took, the newest first. */
+  readonly jobs: unknown[];
+  hasWorkflow: boolean;
   /** The checks that the protection of a branch requires. */
   readonly required: Map<string, readonly string[]>;
 }
@@ -480,6 +584,8 @@ interface Pull {
   /** The last commit of its branch. */
   sha: string;
   author: Account;
+  /** Of its timeline, the merges scheduled and cancelled. */
+  readonly events: unknown[];
   readonly fork?: boolean;
   /** The commit of a merged PR. */
   squash?: string;
@@ -490,7 +596,13 @@ interface Status {
   readonly sha: string;
   readonly context: string;
   readonly status: string;
+  readonly address: string;
+  readonly created: string;
+  /** Who posted it; nothing for Actions. */
+  readonly creator: unknown;
 }
+
+type PushedCommit = ReturnType<BareRepo['pushes']>[number];
 
 interface Account {
   readonly id: number;

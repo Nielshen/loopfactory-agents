@@ -10,7 +10,9 @@
  * On Forgejo the organisation that owns the repo is the boundary
  * (docs/specs/forgejo.md): only in a private repo, only for an author who is a
  * member of it and, when `trustedAccounts` names anyone, is listed there too.
- * Forgejo does not say who pushed a commit.
+ * The same holds for who pushed the head, which the repository's activity says
+ * (`GET /repos/{owner}/{repo}/activities/feeds`), and nobody may have told
+ * Forgejo to merge the PR by itself.
  */
 import { isRecord } from '../check/shared.ts';
 import { HostError } from '../host/code-host.ts';
@@ -29,7 +31,7 @@ export function trustOn(
   extra: readonly number[],
   polls: Polls,
 ): Trust {
-  if (host.name === 'Forgejo') return forgejoTrust(host, extra);
+  if (host.name === 'Forgejo') return forgejoTrust(host, polls);
   let trusted: ReadonlySet<number> = new Set();
   return {
     prepare: async () => {
@@ -37,38 +39,60 @@ export function trustOn(
     },
     refuseAuthor: async (number) => refuseForeignAuthor(gh, number, trusted),
     refusePusher: async (push) =>
-      refuseForeignPusher({ gh, trusted, ...push, ...polls }),
+      refuseForeignPusher({ gh, host, trusted, push, polls }),
   };
 }
 
-function forgejoTrust(host: ForgejoHost, extra: readonly number[]): Trust {
-  let members: ReadonlySet<number> = new Set();
-  const refuseAuthor = async (number: number): Promise<void> => {
-    const author = await read(`the author of #${number}`, async () =>
-      host.authorOf(number),
+function forgejoTrust(host: ForgejoHost, polls: Polls): Trust {
+  const landing = async (): Promise<Landing> =>
+    read('who may land work', host.landing);
+  // Forgejo would merge it by itself, without any of the checks here.
+  const refuseScheduled = async (number: number): Promise<void> => {
+    const user = await read(`the timeline of #${number}`, async () =>
+      host.scheduledBy(number),
     );
-    const lacks = members.has(author.id)
-      ? extra.length === 0 || extra.includes(author.id)
-        ? undefined
-        : 'is not in trustedAccounts of harness.config.ts, which takes Forgejo user IDs here'
-      : 'is no member of the organisation that owns the repo';
-    if (lacks !== undefined)
+    if (user !== undefined)
       throw new StackStop(
-        `#${number} is by ${author.login} (user ID ${author.id}), who ${lacks}; stack merge never merges it. The owner reviews it and merges it himself.`,
+        `${user.login} told Forgejo to merge #${number} once its checks pass, and a push does not end that; cancel it on the page of #${number} (or with DELETE repos/{owner}/{repo}/pulls/${number}/merge), then run again`,
       );
   };
   return {
     prepare: async () => {
-      const landing: Landing = await read('who may land work', host.landing);
-      if (!landing.isPrivate)
+      if (!(await landing()).isPrivate)
         throw new StackStop(
           'the repo is public; on Forgejo stack merge lands work only in a private one',
         );
-      members = landing.members;
     },
-    refuseAuthor,
-    // Nothing says who pushed: the author is asked once more instead.
-    refusePusher: async ({ number }) => refuseAuthor(number),
+    refuseAuthor: async (number) => {
+      const author = await read(`the author of #${number}`, async () =>
+        host.authorOf(number),
+      );
+      const why = (await landing()).refusal(author);
+      if (why !== undefined)
+        throw new StackStop(
+          `#${number} is by ${author.login} (user ID ${author.id}), who ${why}; stack merge never merges it. The owner reviews it and merges it himself.`,
+        );
+      await refuseScheduled(number);
+    },
+    refusePusher: async (push) => {
+      const { number, branch, head } = push;
+      const pushers = await polled(polls, async () => {
+        const found = await read(`who pushed ${branch}`, async () =>
+          host.pushersOf(branch, head),
+        );
+        return found.length === 0 ? undefined : found;
+      });
+      if (pushers === undefined) throw unknownPusher(host, push);
+      const { refusal } = await landing();
+      for (const { login, id } of pushers) {
+        const why = refusal({ login, id });
+        if (why !== undefined)
+          throw new StackStop(
+            `${login} (user ID ${id}) pushed ${head.slice(0, 12)}, the head of #${number}, and ${why}; stack merge never merges it. A deploy key pushes in the name of the repo's owner.`,
+          );
+      }
+      await refuseScheduled(number);
+    },
   };
 }
 
@@ -115,34 +139,50 @@ async function refuseForeignAuthor(
  * Refuses unless a trusted user pushed `head` to `branch`. The activity can
  * lag a fresh push, so it is read up to `tries` times.
  */
-async function refuseForeignPusher(
-  options: Push &
-    Polls & { readonly gh: Gh; readonly trusted: ReadonlySet<number> },
-): Promise<void> {
-  const { gh, number, branch, head, trusted } = options;
+async function refuseForeignPusher(options: {
+  readonly gh: Gh;
+  readonly host: Host;
+  readonly trusted: ReadonlySet<number>;
+  readonly push: Push;
+  readonly polls: Polls;
+}): Promise<void> {
+  const { gh, host, trusted, push, polls } = options;
+  const { number, branch, head } = push;
   const ref = encodeURIComponent(`refs/heads/${branch}`);
-  let pusher: User | undefined;
-  for (let tried = 0; tried < options.tries && pusher === undefined;) {
-    pusher = pusherIn(
+  const pusher = await polled(polls, async () =>
+    pusherIn(
       await apiJson(
         gh,
         `repos/{owner}/{repo}/activity?ref=${ref}&per_page=100`,
         `the activity of ${branch}`,
       ),
       head,
-    );
-    tried += 1;
-    if (pusher === undefined && tried < options.tries)
-      await options.sleep(options.pollMs);
-  }
-  if (pusher === undefined)
-    throw new StackStop(
-      `GitHub's activity of ${branch} does not say who pushed ${head.slice(0, 12)}, the head of #${number}; run again later`,
-    );
+    ),
+  );
+  if (pusher === undefined) throw unknownPusher(host, push);
   if (!trusted.has(pusher.id))
     throw new StackStop(
       `${pusher.login} pushed ${head.slice(0, 12)}, the head of #${number}, and is not the owner or a trusted account; stack merge never merges it`,
     );
+}
+
+/** What `ask` finds, asked up to `tries` times. */
+async function polled<T>(
+  { sleep, tries, pollMs }: Polls,
+  ask: () => Promise<T | undefined>,
+): Promise<T | undefined> {
+  let found = await ask();
+  for (let tried = 1; tried < tries && found === undefined; tried += 1) {
+    await sleep(pollMs);
+    found = await ask();
+  }
+  return found;
+}
+
+function unknownPusher(host: Host, { number, branch, head }: Push): StackStop {
+  return new StackStop(
+    `${host.name}'s activity of ${branch} does not say who pushed ${head.slice(0, 12)}, the head of #${number}; run again later`,
+  );
 }
 
 /** The actor of the newest push activity whose `after` is `head`. */
@@ -195,9 +235,9 @@ interface Polls {
 export interface Trust {
   /** Reads who is trusted; before it nobody is. */
   readonly prepare: () => Promise<void>;
-  /** Stops unless PR `number` is by someone whose work may land. */
+  /** Stops unless PR `number` is by someone whose work may land, on Forgejo also when its merge is scheduled. */
   readonly refuseAuthor: (number: number) => Promise<void>;
-  /** Stops unless such a person pushed the head, as far as the host says who did. */
+  /** Stops unless such a person pushed the head, on Forgejo also when the PR's merge is scheduled. */
   readonly refusePusher: (push: Push) => Promise<void>;
 }
 

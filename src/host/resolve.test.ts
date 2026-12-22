@@ -224,7 +224,7 @@ describe('the Forgejo client', () => {
       body: JSON.stringify({ name }),
     });
 
-  test('reads every page once, whatever its size, and leaves forks out', async () => {
+  test('reads every page once, whatever its size; the PR of a fork is on a branch, never of it', async () => {
     await newRepo('paged');
     for (const [head, base] of [
       ['feat/a', 'main'],
@@ -238,7 +238,7 @@ describe('the Forgejo client', () => {
     const host = codeHost({ cwd, env: { ...env, FORGEJO_URL: fake.url } });
     const from = fake.requests.length;
     const onto = await host.pullRequestsOnto('feat/a', DESCRIPTION);
-    expect(onto.map((pr) => pr.number)).toEqual([3, 2]);
+    expect(onto.map((pr) => pr.number)).toEqual([4, 3, 2]);
     expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(1);
     expect(fake.requests.slice(from)).toEqual(
       [1, 2, 3, 4].map(
@@ -271,10 +271,14 @@ describe('the Forgejo client', () => {
     return { host, warned };
   }
 
-  test('takes the newest of several open PRs and says so; a hole in the list hides none', async () => {
-    const { host, warned } = await repoWith('several', ['x', 'broken', 'x']);
-    expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(3);
-    expect(warned).toEqual(['feat/a has several open PRs; taking #3, not #1']);
+  test('takes the newest of several open PRs and says so; a hole in the list is an error', async () => {
+    const { host, warned } = await repoWith('several', ['x', 'x']);
+    expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(2);
+    expect(warned).toEqual(['feat/a has several open PRs; taking #2, not #1']);
+    const { host: torn } = await repoWith('torn', ['x', 'broken']);
+    expect(torn.pullRequestsOnto('main', DESCRIPTION)).rejects.toThrow(
+      'GET repos/octo/torn/pulls: returned an entry without content',
+    );
   });
 
   test('stops at the first closed PR of a branch, asks for none when only an open one counts', async () => {

@@ -110,9 +110,11 @@ export async function stackMerge(
   }
   const { repo } = options;
   const sleep = deps.sleep ?? ((ms) => Bun.sleep(ms));
+  const config = await readHarnessConfig(root);
+  const { trustedAccounts } = config;
   let host: Host;
   try {
-    host = await resolveHost({ cwd: root, env, repo, sleep });
+    host = await resolveHost({ cwd: root, env, repo, sleep, trustedAccounts });
   } catch (error) {
     if (!(error instanceof HostError)) throw error;
     io.error(`stack merge: ${error.message}`);
@@ -121,7 +123,7 @@ export async function stackMerge(
   const state = new MergeRun(
     { cwd: root, env: ghEnv },
     host,
-    await readHarnessConfig(root),
+    config,
     sleep,
     io,
     deps.mergeTimeoutMs ?? MERGE_TIMEOUT_MS,

@@ -97,12 +97,13 @@ client of the right server; `src/host/forgejo.ts` is Forgejo's, over REST with `
 - **Lists:** the API filters by state only, so a verb reads all open pull requests once. The closed
   ones are read only when no open one has the branch and a closed one counts, newest first up to the
   first match. One list takes at most 40 requests; past them the verb stops and says that the list
-  is longer, or that none was found among the newest. Pull requests from forks are
-  left out; of several open ones of a branch the newest is taken, and the verb says so.
+  is longer, or that none was found among the newest. One that Forgejo lists but cannot load is an
+  error. A fork's pull request can be stacked on a branch but is never the one of a branch; of
+  several open ones of a branch the newest is taken, and the verb says so.
 - **Rules:** `pr-body` and `pr-title` skip when the server cannot be asked, and their notice says why.
 - **Proof:** `forgejo-contract.test.ts` runs against a fake in `check`, and against a real server when
-  `LOOPFACTORY_FORGEJO_TEST_URL` and `LOOPFACTORY_FORGEJO_TEST_TOKEN` are set, so the fake cannot
-  drift. Another test searches all output, and the environment of every child, for the token.
+  `LOOPFACTORY_FORGEJO_TEST_URL` and two tokens (`src/host/test-forgejo.ts`) are set, so the fake
+  cannot drift. Another test searches all output, and the environment of every child, for the token.
 - **Difference to GitHub:** `handoff --line` finds the pull request of a merged commit only; Forgejo
   does not know a commit of an open one.
 
@@ -111,6 +112,8 @@ client of the right server; `src/host/forgejo.ts` is Forgejo's, over REST with `
 `stack open`, `ready`, `merge`, `delete-branch` and `sweep` ask `resolveHost` for the server and use
 the whole `CodeHost`.
 
+- **Scopes of the token:** `write:repository`, `read:organization` and, for the timeline,
+  `read:issue`.
 - **Git signs in on its own.** `FORGEJO_TOKEN` goes to no child process, so a push needs an SSH
   address of `origin` or a credential helper; a push that fails over the login says so.
 - **Trust** (`src/stack/trust.ts`), the strict form: `stack merge` lands work only in a private
@@ -118,23 +121,41 @@ the whole `CodeHost`.
   only for an author who is a member of the owning organisation (for a repository of a user: that
   user) and, when `trustedAccounts` names anyone, is listed there too. Accounts are compared by
   Forgejo's user ID. A product that moves from GitHub has GitHub's IDs there and must replace them.
-- **Known limit: who pushed.** Forgejo's API does not say who pushed a commit, so the check that
-  GitHub gets is missing: anyone who may write to the repository can push to a member's branch, and
-  `stack merge` lands it, provided the checks are green. Give write access only to those whose work
-  may land, and protect `main`.
+- **Who pushed** (`src/host/forgejo-activity.ts`): the author of a commit is whoever its text names,
+  so the repository's activity (`GET /repos/{o}/{r}/activities/feeds`) is asked who made exactly this
+  commit the head of the branch, for up to 30 seconds, since it can lag. Every pusher it names must
+  pass the rule for authors; without one the run stops. A deploy key pushes in the name of the
+  repository's owner: for an organisation that is refused, for a user's own repository it looks like
+  that user, so give no deploy key there write access.
+- **Scheduled merges:** "merge when checks succeed" survives a push, and Forgejo would then merge
+  without any of this. When the timeline shows one, the run stops and says how to cancel it. If
+  Forgejo knows of none to cancel, its own merge failed: schedule it once more and cancel that.
 - **Checks** (`src/host/forgejo-checks.ts`): every status of the head must be a success, and every
   name that the protection of the target branch requires must be among them. A pending or missing
   one, or no status at all, stops or waits; any other word is red; an answer or a pattern that cannot
   be read stops. The server refuses a missing required one itself, but knows nothing of the others.
-- **Merge:** always with the expected head; the server refuses when it moved (409). It deletes the
+- **Whose status counts:** anyone who may write can post one under any name, and to the server the
+  newest is right. Here a success counts only from Forgejo Actions or from an account that passes the
+  rule for authors, a bot included; one from anybody else is left out, or stops the run where nothing
+  else speaks for its name. Of several posters of one name each has a say, by its newest status, so
+  nobody takes back another one's red. Actions' statuses name no poster, and neither do those of a
+  deleted account; so a success without one needs a job of that name, run and commit in the list of
+  Actions' jobs that ended well. A job skipped together with the one it needs has no such entry: it
+  holds nothing up, but does not count as a required check either.
+- **Merge:** state, base, draft mark, head and checks are read and judged once more right before, on
+  GitHub too, since the check of the merge result can take minutes. What changes between that and
+  the merge itself is not seen, except the head: the server refuses when it moved (409). It deletes the
   branch when the repository's setting says so. A refusal after the merge itself, of the branch's
   deletion, counts as the merge it is; no answer in time leaves the state to be read again.
 - **`delete-branch`** refuses while open pull requests are stacked on the branch: a plain delete
-  leaves them open without a base, and they cannot be merged until they get another one.
+  leaves them open without a base, and they cannot be merged until they get another one. It says when
+  it closes the branch's own open pull request.
 - **Proof:** `forgejo-stack.test.ts` runs the whole loop on the fake and, when asked, on a real
   server: two stacked pull requests, a stale head, a missing, a pending and a red required status, the
-  merge with the branch deleted and the child retargeted. The fake answers from real bare
-  repositories. A push over SSH to a real server, and a merge after real runs, have not been tried.
+  merge with the branch deleted and the child retargeted; and with a second user who may write but is
+  no member: a forged commit, a posted success, a scheduled merge, a pull request from a fork. A job
+  of Forgejo Actions is ended there as a runner would end it. The fake answers from real bare
+  repositories. The deploy key and the deleted account were tried by hand on 15.0.13.
 
 ## Next step
 
@@ -150,7 +171,7 @@ the whole `CodeHost`.
 | Lists | `GET /pulls` filters by state only | list once per run, filter in memory, read every page |
 | Merge | `POST /pulls/{n}/merge` with `Do: squash` and `head_commit_id`; 409 when the head moved | the guarantee of `--match-head-commit`; the squash is `merge_commit_sha` |
 | Stacks | a merge that deletes the branch retargets the pull requests on it (default); after a plain branch delete they stay open without a base | restack as today, keep the guard of `delete-branch` |
-| Required checks | branch protection with status contexts, here `check / check (pull_request)`; anyone who can write can post a status | the server refuses the merge; the harness reads statuses only to wait |
+| Required checks | branch protection with status contexts, here `check / check (pull_request)`; anyone who can write can post a status | the server refuses the merge; the harness also judges who posted |
 | Merge state | `mergeable` is a boolean | clean means mergeable, with at least one status and all of them green |
 | Reviews | readable; no call resolves a thread | not covered |
 | Commit to pull request | `GET /commits/{sha}/pull`, one answer, merged ones only | `handoff --line` works for merged work |

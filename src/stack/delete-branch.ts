@@ -55,9 +55,14 @@ export async function deleteBranch(
       io.error(`stack delete-branch: ${branch} is never deleted`);
       return 1;
     }
+    // Forgejo closes the branch's own open PR with it, without a word.
+    const closed =
+      host.name === 'Forgejo' ? await host.openUrlOf(branch) : undefined;
     const stacked = await deleteBranchUnlessStacked(branch, host);
     if (stacked.length === 0) {
-      io.log(`stack delete-branch: deleted ${branch} on ${host.name}`);
+      io.log(
+        `stack delete-branch: deleted ${branch} on ${host.name}${closed === undefined ? '' : `; that closes its open PR ${closed}`}`,
+      );
       return 0;
     }
     // The stacked PRs move to the base of the branch's own PR, else main.
