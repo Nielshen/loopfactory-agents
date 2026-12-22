@@ -9,7 +9,7 @@ lf_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mkdir -p node_modules/.bin
 cat > node_modules/.bin/loopfactory <<WRAPPER
 #!/bin/sh
-exec bun "$lf_root/bin/loopfactory" "\$@"
+exec bun --no-env-file "$lf_root/bin/loopfactory" "\$@"
 WRAPPER
 chmod +x node_modules/.bin/loopfactory
 echo node_modules/ >> .gitignore

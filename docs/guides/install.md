@@ -65,6 +65,10 @@ bun install
 Put the `export` line in your shell profile to keep it. Never write the token into `bunfig.toml`,
 `.npmrc` or any other file of the repo.
 
+The command starts with `env -S` (in macOS, and in GNU coreutils since 8.30). An image whose `env` is
+BusyBox's, such as Alpine, may lack it: there call
+`bun --no-env-file node_modules/@nielshen/loopfactory/bin/loopfactory`.
+
 ## The owner, now, before any consumer
 
 **Let the consumer repos call the reusable workflows.** In the `loopfactory` repo: **Settings** →
