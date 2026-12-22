@@ -4,7 +4,7 @@ date: 2026-12-18
 kind: process
 scope: generic
 enforced_by:
-  - src/handoff/gh.ts#export async function deleteBranchUnlessStacked
+  - src/stack/delete-branch.ts#async function deleteBranchUnlessStacked
   - src/stack.test.ts#refuses a base with an open PR stacked on it until that PR is retargeted
 ---
 

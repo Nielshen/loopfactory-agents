@@ -33,6 +33,7 @@ import {
 } from '../check/result-cache.ts';
 import { baseCommit, exec, isRecord } from '../check/shared.ts';
 import type { LintLevel, ProjectConfig } from '../harness-config.ts';
+import { isPullRequestRun } from '../host/ci.ts';
 import { nestedWebDirs } from '../shape.ts';
 import { missingGates, stepKey } from './toolchain.ts';
 import type { Gate, ProjectContext, Step, Toolchain } from './toolchain.ts';
@@ -42,11 +43,6 @@ const CACHED_NOTE = 'passed before on these files (--no-cache runs it)';
 const SIZES_FILE = 'artifact-sizes.json';
 /** A step's time limit unless it sets one: generous, only against a hung tool. */
 const STEP_TIMEOUT_MS = 30 * 60_000;
-/**
- * The runs whose checkout merges a pull request into its base, so the
- * base is `HEAD^1`: a pull request, and a merge queue's group.
- */
-const PULL_EVENTS = ['pull_request', 'merge_group'];
 const VERSION_TIMEOUT_MS = 60_000;
 
 /** The part of `check` each gate runs in. */
@@ -231,7 +227,8 @@ function projectContext(
  * `LOOPFACTORY_AGENT_PR` decides when set: CI's plan job reads every commit
  * of the pull request once, with the full history, and passes its answer
  * to the other jobs (`check --ci-plan`). Without it, a pull request run
- * (or a merge queue's group) reads the commits itself, `HEAD^1..HEAD`;
+ * (or a merge queue's group) reads the commits itself, from its base
+ * (`baseCommit`; `HEAD^1` on GitHub) to `HEAD`;
  * when it cannot see all of them (a shallow clone, no base), it answers
  * yes, as a run that cannot tell lints at `error`. A commit with a `Claude-Session` trailer marks an agent's pull
  * request.
@@ -243,9 +240,7 @@ export async function agentPullRequest(
   const decided = env.LOOPFACTORY_AGENT_PR;
   if (decided === 'true' || decided === '1') return true;
   if (decided === 'false' || decided === '0') return false;
-  const event = env.GITHUB_EVENT_NAME ?? '';
-  if (env.GITHUB_ACTIONS !== 'true' || !PULL_EVENTS.includes(event))
-    return false;
+  if (!isPullRequestRun(env)) return false;
   const shallow = await exec(['git', 'rev-parse', '--is-shallow-repository'], {
     cwd: root,
   });

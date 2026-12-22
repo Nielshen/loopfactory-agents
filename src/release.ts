@@ -350,7 +350,7 @@ function parseFlags(args: readonly string[]): Map<string, string> | undefined {
 
 function defaultDeps(root: string): ReleaseDeps {
   const run = async (args: readonly string[]): Promise<number> => {
-    const child = Bun.spawn([process.execPath, BIN, ...args], {
+    const child = Bun.spawn([process.execPath, '--no-env-file', BIN, ...args], {
       cwd: root,
       stdio: ['inherit', 'inherit', 'inherit'],
     });

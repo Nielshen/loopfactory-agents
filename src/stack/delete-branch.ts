@@ -18,10 +18,9 @@
  * Exit codes: 0 deleted; 1 refused or `gh` failed; 2 usage error.
  */
 import type { Io } from '../check.ts';
-import { isRecord } from '../check/shared.ts';
-import { deleteBranchUnlessStacked, run } from '../handoff/gh.ts';
-import type { Gh } from '../handoff/gh.ts';
-import { BodyError } from '../handoff/sections.ts';
+import { DESCRIPTION, HostError } from '../host/code-host.ts';
+import type { CodeHost, Description } from '../host/code-host.ts';
+import { githubHost } from '../host/github.ts';
 import { git } from '../worktree.ts';
 import type { Env } from '../worktree.ts';
 
@@ -49,22 +48,23 @@ export async function deleteBranch(
     io.error(`stack delete-branch: ${branch} is not a valid branch name`);
     return 2;
   }
-  const gh = {
+  const host = githubHost({
     cwd,
-    env: options.repo === undefined ? env : { ...env, GH_REPO: options.repo },
-  };
+    env,
+    repo: options.repo,
+  });
   try {
-    if (PROTECTED.has(branch) || branch === (await defaultBranch(gh))) {
+    if (PROTECTED.has(branch) || branch === (await host.defaultBranch())) {
       io.error(`stack delete-branch: ${branch} is never deleted`);
       return 1;
     }
-    const stacked = await deleteBranchUnlessStacked(branch, gh);
+    const stacked = await deleteBranchUnlessStacked(branch, host);
     if (stacked.length === 0) {
       io.log(`stack delete-branch: deleted ${branch} on GitHub`);
       return 0;
     }
     // The stacked PRs move to the base of the branch's own PR, else main.
-    const base = (await ownBase(branch, gh)) ?? 'main';
+    const base = (await ownBase(branch, host)) ?? 'main';
     io.error(
       [
         `stack delete-branch: refusing to delete ${branch}: GitHub would close the open PRs stacked on it. Retarget them first, then run again:`,
@@ -76,51 +76,39 @@ export async function deleteBranch(
     );
     return 1;
   } catch (error) {
-    if (!(error instanceof BodyError)) throw error;
+    if (!(error instanceof HostError)) throw error;
     io.error(`stack delete-branch: ${error.message}`);
     return 1;
   }
 }
 
-/** The repo's default branch on GitHub. */
-async function defaultBranch(gh: Gh): Promise<string> {
-  const result = await run(gh, ['api', 'repos/{owner}/{repo}']);
-  const parsed: unknown =
-    result.code === 0 ? JSON.parse(result.stdout) : undefined;
-  if (!isRecord(parsed) || typeof parsed.default_branch !== 'string')
-    throw new BodyError(
-      `gh api repos/{owner}/{repo}: no default branch (${result.stderr.trim()})`,
-    );
-  return parsed.default_branch;
+/**
+ * Deletes `branch` on GitHub unless open PRs are stacked on it, and returns
+ * those PRs; empty means it is deleted. GitHub closes every open PR whose
+ * base branch is deleted, and a closed PR cannot be reopened onto a branch
+ * that is gone (docs/lessons/2026-12-18-deleted-base-closes-stack.md).
+ */
+async function deleteBranchUnlessStacked(
+  branch: string,
+  host: CodeHost,
+): Promise<Description[]> {
+  const stacked = await host.pullRequestsOnto(branch, DESCRIPTION);
+  if (stacked.length === 0) await host.deleteBranch(branch);
+  return stacked;
 }
 
 /** The base of the newest PR whose head is `branch`, in any state. */
-async function ownBase(branch: string, gh: Gh): Promise<string | undefined> {
-  const result = await run(gh, [
-    'pr',
-    'list',
-    '--head',
-    branch,
-    '--state',
-    'all',
-    '--json',
-    'number,baseRefName',
-  ]);
-  const parsed: unknown =
-    result.code === 0 ? JSON.parse(result.stdout) : undefined;
-  if (!Array.isArray(parsed)) return undefined;
-  const newest = parsed
-    .filter(isRecord)
-    .filter(
-      (pr) =>
-        typeof pr.number === 'number' &&
-        typeof pr.baseRefName === 'string' &&
-        pr.baseRefName !== '',
-    )
-    .toSorted((a, b) => Number(b.number) - Number(a.number))[0];
-  return typeof newest?.baseRefName === 'string'
-    ? newest.baseRefName
-    : undefined;
+async function ownBase(
+  branch: string,
+  host: CodeHost,
+): Promise<string | undefined> {
+  const own = await host
+    .pullRequestsOf(branch, ['number', 'baseRefName'])
+    .catch(() => []);
+  const newest = own
+    .filter((pr) => pr.baseRefName !== '')
+    .toSorted((a, b) => b.number - a.number)[0];
+  return newest?.baseRefName;
 }
 
 export function parseDeleteArgs(

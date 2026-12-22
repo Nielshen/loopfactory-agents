@@ -45,9 +45,9 @@
     "registry": "https://npm.pkg.github.com"
   },
   "scripts": {
-    "check": "bun bin/loopfactory check",
-    "fix": "bun bin/loopfactory check --fix",
-    "loopfactory": "bun bin/loopfactory",
+    "check": "bun --no-env-file bin/loopfactory check",
+    "fix": "bun --no-env-file bin/loopfactory check --fix",
+    "loopfactory": "bun --no-env-file bin/loopfactory",
     "rulesets": "bun src/rulesets.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"

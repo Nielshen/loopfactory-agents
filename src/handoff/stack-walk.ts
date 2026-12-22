@@ -1,10 +1,10 @@
 /**
- * Finds the open PRs of a stack through `gh`: down through the PRs whose
+ * Finds the open PRs of a stack on the host: down through the PRs whose
  * head is the base branch, up through the one open PR based on the head,
  * both only while the PRs belong to the start PR's issue.
  */
-import { openPullRequestsOnto, pullRequest } from './gh.ts';
-import type { Gh, PullRequest } from './gh.ts';
+import { DESCRIPTION } from '../host/code-host.ts';
+import type { CodeHost, Description } from '../host/code-host.ts';
 import { BodyError } from './sections.ts';
 import {
   issueOf,
@@ -17,12 +17,12 @@ const MAX_STACK = 50;
 
 /** The open PRs of `start`'s stack, bottom to top. */
 export async function stackOf(
-  start: PullRequest,
-  gh: Gh,
+  start: Description,
+  host: CodeHost,
   warn: (line: string) => void,
-): Promise<PullRequest[]> {
+): Promise<Description[]> {
   const issue = issueOf(start.body);
-  const inIssue = (pr: PullRequest): boolean => {
+  const inIssue = (pr: Description): boolean => {
     const own = issueOf(pr.body);
     if (sameIssue(own, issue)) return true;
     warn(
@@ -31,20 +31,23 @@ export async function stackOf(
     return false;
   };
   const seen = new Set([start.number]);
-  const below: PullRequest[] = [];
+  const below: Description[] = [];
   let current = start;
   while (current.baseRefName !== '' && seen.size < MAX_STACK) {
-    const parent = await pullRequest(current.baseRefName, gh);
+    const parent = await host.pullRequest(current.baseRefName, DESCRIPTION);
     if (parent?.state !== 'OPEN' || seen.has(parent.number) || !inIssue(parent))
       break;
     seen.add(parent.number);
     below.unshift(parent);
     current = parent;
   }
-  const above: PullRequest[] = [];
+  const above: Description[] = [];
   current = start;
   while (current.headRefName !== '' && seen.size < MAX_STACK) {
-    const children = await openPullRequestsOnto(current.headRefName, gh);
+    const children = await host.pullRequestsOnto(
+      current.headRefName,
+      DESCRIPTION,
+    );
     if (children.length > 1)
       throw new BodyError(
         `${current.headRefName} has several open PRs on top (${children.map((child) => `#${child.number}`).join(', ')}); a stack is one line`,
@@ -63,7 +66,7 @@ export async function stackOf(
  * child was retargeted, so the walk cannot find it again: every PR a stack
  * section listed once is kept.
  */
-export function stackOrder(open: readonly PullRequest[]): number[] {
+export function stackOrder(open: readonly Description[]): number[] {
   let order: number[] = [];
   for (const pr of open) order = mergeStackOrder(order, listedStack(pr.body));
   return mergeStackOrder(
