@@ -88,7 +88,7 @@ the CI-only steps (coverage, mutation on the change), `--offline` runs on what i
 | Setting | Lint findings | Who |
 |---|---|---|
 | `'error'` (default) | fail `check` and CI | the harness, the platform, the kit, every repo of ours |
-| `'warn'` | printed, `check` passes | the default of the shapes customers get (`rust-wasm`); the customer may switch to `'error'` |
+| `'warn'` | printed, `check` passes | the default of the shapes customers get (`rust-wasm`, `rust-native`); the customer may switch to `'error'` |
 
 - **Only style, pedantic and restriction lints follow the switch.** Formatting, compile and type
   errors, the linters' deny-by-default lints (rustc's, Clippy's `correctness` group), tests,

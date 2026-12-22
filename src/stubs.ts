@@ -331,6 +331,7 @@ function languages(projects: readonly ShapedProject[]): string {
 const LANGUAGES: Readonly<Record<ToolchainId, string>> = {
   bun: 'Bun and TypeScript',
   cargo: 'Rust as a wasm component',
+  'rust-native': 'Rust (native)',
 };
 
 /** The acceptance line of a new repo's `AGENTS.md`: suites only where a shape has an adapter. */

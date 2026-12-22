@@ -97,8 +97,8 @@ async function projectFindings(
 
 /**
  * The artifacts of a project that do not lie under the toolchain's
- * `artifactRoot`: the artifact steps would check a file the build did not
- * write.
+ * `artifactRoot`, or set an option the toolchain does not support
+ * (`interfaceSnapshot` on `rust-native`).
  */
 function strayArtifacts(
   project: ShapedProject,
@@ -106,13 +106,23 @@ function strayArtifacts(
 ): Finding[] {
   const root = toolchain.artifactRoot;
   if (root === undefined) return [];
-  return (project.artifacts ?? [])
-    .map((artifact) => artifact.path)
-    .filter((path) => !posix.normalize(path).startsWith(`${root}/`))
-    .map((path) => ({
-      file: 'harness.config.ts',
-      message: `the artifact ${path} of ${project.name} is not under ${root}/, where the ${toolchain.id} build writes; the budget, validate and interface steps would check another file`,
-    }));
+  const findings: Finding[] = [];
+  for (const artifact of project.artifacts ?? []) {
+    if (!posix.normalize(artifact.path).startsWith(`${root}/`))
+      findings.push({
+        file: 'harness.config.ts',
+        message: `the artifact ${artifact.path} of ${project.name} is not under ${root}/, where the ${toolchain.id} build writes; the artifact steps would check another file`,
+      });
+    if (
+      toolchain.id === 'rust-native' &&
+      artifact.interfaceSnapshot !== undefined
+    )
+      findings.push({
+        file: 'harness.config.ts',
+        message: `the artifact ${artifact.path} of ${project.name} sets interfaceSnapshot, which ${toolchain.id} does not support (native binaries have no WIT interface); remove interfaceSnapshot`,
+      });
+  }
+  return findings;
 }
 
 /** The files of a project that match the toolchain's `strays` and are not one of its `configs`. */

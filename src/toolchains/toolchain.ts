@@ -267,7 +267,7 @@ export interface PinnedTool {
 }
 
 /** The toolchains a shape can name; `bun` is described by `check` itself until step 22 moves it here. */
-export type ToolchainId = 'bun' | 'cargo';
+export type ToolchainId = 'bun' | 'cargo' | 'rust-native';
 
 export type Gate = RequiredGate | OptionalGate;
 

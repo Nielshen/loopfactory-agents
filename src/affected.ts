@@ -332,20 +332,25 @@ export function toolchainProjects(
   root: string,
   projects: readonly ProjectConfig[],
   changed: readonly string[],
-  toolchainsOf: (dir: string) => readonly Toolchain[] = toolchainsAt,
+  toolchainsOf: (
+    dir: string,
+    shape?: string,
+  ) => readonly Toolchain[] = toolchainsAt,
 ): ProjectConfig[] {
   const config = changed.includes('harness.config.ts');
   return projects.filter((project) => {
-    if (config) return toolchainsOf(join(root, project.path)).length > 0;
+    if (config)
+      return toolchainsOf(join(root, project.path), project.shape).length > 0;
     const prefix = project.path === '.' ? '' : `${project.path}/`;
     const inside = changed
       .filter((file) => file.startsWith(prefix))
       .map((file) => file.slice(prefix.length));
-    return toolchainsOf(join(root, project.path)).some((toolchain) =>
-      toolchain.affects.some((pattern) => {
-        const glob = new Bun.Glob(pattern);
-        return inside.some((file) => glob.match(file));
-      }),
+    return toolchainsOf(join(root, project.path), project.shape).some(
+      (toolchain) =>
+        toolchain.affects.some((pattern) => {
+          const glob = new Bun.Glob(pattern);
+          return inside.some((file) => glob.match(file));
+        }),
     );
   });
 }

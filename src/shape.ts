@@ -58,6 +58,12 @@ const SHAPES = {
     entries: ['web/src/app/main.ts', 'web/src/**/*.test.ts', 'web/*.config.ts'],
     web: 'web',
   },
+  'rust-native': {
+    toolchains: ['rust-native'],
+    lint: 'warn',
+    ci: { rustToolchainFile: 'rust-toolchain.toml' },
+    entries: [],
+  },
 } satisfies Record<string, ShapeDefinition>;
 
 /** The repo-level files a tool loads from outside, beside the projects' own. */

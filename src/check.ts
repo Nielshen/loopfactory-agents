@@ -230,7 +230,8 @@ async function toolchainSteps(
   }
   if (
     projects.every(
-      (project) => toolchainsAt(join(root, project.path)).length === 0,
+      (project) =>
+        toolchainsAt(join(root, project.path), project.shape).length === 0,
     )
   )
     return [];
@@ -430,7 +431,9 @@ async function runRules(
     safely('crate-layers', async () =>
       checkCrateLayers(root, config.rust.layers, config.projects, env),
     ),
-    safely('host-seam', async () => checkHostSeam(root)),
+    safely('host-seam', async () =>
+      checkHostSeam(root, undefined, config.projects),
+    ),
     safely('manifest-names', async () => checkManifestNames(root)),
     safely('curated-deps', async () =>
       checkCuratedDeps(root, config.curated, env),

@@ -29,6 +29,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
+import type { ProjectConfig } from '../harness-config.ts';
 import { rustApps } from './rust-apps.ts';
 import { blank, cfgTestRanges, lineAt, rustViews } from './rust-source.ts';
 import { repoFiles } from './shared.ts';
@@ -60,10 +61,20 @@ const MARKERS: readonly (readonly [RegExp, string])[] = [
 export async function checkHostSeam(
   root: string,
   files?: readonly string[],
+  projects?: readonly ProjectConfig[],
 ): Promise<RuleResult> {
+  // Native Rust projects have no wasmCloud/WASI host boundary.
+  if (
+    projects !== undefined &&
+    projects.some((project) => project.path === '.') &&
+    projects.every((project) => project.shape === 'rust-native')
+  )
+    return { rule: RULE, findings: [], notices: [] };
   const listed = files ?? (await repoFiles(root));
   const present = new Set(listed);
-  const apps = await rustApps(root, listed);
+  const apps = (await rustApps(root, listed)).filter(
+    (app) => projectShapeAt(app.dir, projects) !== 'rust-native',
+  );
   const hosts = new Set(apps.map((app) => posix.join(app.dir, HOST_MODULE)));
   const worlds = apps
     .map((app) => posix.join(app.dir, WORLD))
@@ -82,6 +93,28 @@ export async function checkHostSeam(
     ])
   ).flat();
   return { rule: RULE, findings, notices: [] };
+}
+
+/** The shape of the deepest configured project that holds `dir`. */
+function projectShapeAt(
+  dir: string,
+  projects: readonly ProjectConfig[] | undefined,
+): string | undefined {
+  if (projects === undefined) return undefined;
+  const depth = (path: string): number => (path === '.' ? 0 : path.length);
+  let owner: ProjectConfig | undefined;
+  for (const project of projects) {
+    const inside =
+      project.path === '.' ||
+      dir === project.path ||
+      dir.startsWith(`${project.path}/`);
+    if (
+      inside &&
+      (owner === undefined || depth(project.path) > depth(owner.path))
+    )
+      owner = project;
+  }
+  return owner?.shape;
 }
 
 /** One finding per line of a Rust file that names a host binding. */

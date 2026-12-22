@@ -1,0 +1,31 @@
+//! {{app}}: native binary entry point. It hands the machine's clock to the
+//! library.
+
+use std::io::Write as _;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use app::{NAME, greet};
+use kit::Clock;
+
+/// The machine's clock.
+#[derive(Debug, Clone, Copy)]
+struct SystemClock;
+
+impl Clock for SystemClock {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one implementation of the Clock trait that reads the machine's time"
+    )]
+    fn now_ms(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            })
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    let (greeting, at) = greet(NAME, &SystemClock);
+    writeln!(std::io::stdout().lock(), "{} ({at})", greeting.text)
+}
