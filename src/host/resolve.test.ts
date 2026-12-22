@@ -142,6 +142,9 @@ describe('the server of a checkout', () => {
     expect(await outcome(origin, direct)).toStartWith(
       'GET repos/octo/none: 404',
     );
+    // Bun follows `no_proxy` when both are set.
+    const both = { ...direct, no_proxy: 'example.org' };
+    expect(await outcome(origin, both)).toStartWith('HTTP_PROXY: ');
   });
 
   test('is named by the rules that skip because of it', async () => {
@@ -179,9 +182,13 @@ describe('a child process', () => {
   test('is started without the token everywhere in the CLI', async () => {
     const source = join(import.meta.dir, '..');
     const starts: string[] = [];
+    const others: string[] = [];
     for (const file of new Bun.Glob('**/*.ts').scanSync(source)) {
       if (/\.test\.ts$|\/fake-|test-preload/.test(file)) continue;
       const text = await readFile(join(source, file), 'utf8');
+      const before = starts.length;
+      if (/child_process|Bun\.\$|\bspawn(?:Sync)?\b[^()]*\} = Bun/.test(text))
+        others.push(file);
       for (const [call] of text.matchAll(
         /^.*Bun\.spawn(?:Sync)?\([\s\S]*?^ *\}\);?$/gm,
       ))
@@ -190,7 +197,16 @@ describe('a child process', () => {
             ? 'without'
             : file,
         );
+      // A start in a form the search above does not read.
+      if (
+        text.split(/Bun\.spawn(?:Sync)?\(/).length - 1 >
+        starts.length - before
+      )
+        others.push(file);
+      if (/\.launch\((?!\{\s*env: withoutToken\()/.test(text))
+        others.push(file);
     }
+    expect(others).toEqual([]);
     // The review sandbox passes a list of names of its own, without this one.
     expect(starts.filter((start) => start !== 'without')).toEqual([
       'review-external/sandbox.ts',

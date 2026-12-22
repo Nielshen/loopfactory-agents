@@ -124,7 +124,8 @@ function refuseProxy(api: string, env: Env): void {
   const { protocol, hostname, host } = new URL(api);
   const proxy = env.HTTP_PROXY || env.http_proxy;
   if (protocol !== 'http:' || proxy === undefined || proxy === '') return;
-  const direct = `${env.NO_PROXY ?? ''},${env.no_proxy ?? ''}`
+  // As Bun reads them: `no_proxy` alone counts when both are set.
+  const direct = (env.no_proxy || env.NO_PROXY || '')
     .split(',')
     .map((name) => name.trim());
   if (![hostname, host, '*'].some((name) => direct.includes(name)))

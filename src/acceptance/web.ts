@@ -52,9 +52,10 @@ export const webAdapter: AdapterFactory = (settings, run) => {
     if (browser !== undefined) return browser;
     const { chromium } = await loadPlaywright();
     try {
-      browser = await chromium.launch(
-        web.channel === undefined ? {} : { channel: web.channel },
-      );
+      browser = await chromium.launch({
+        env: withoutToken(process.env),
+        ...(web.channel === undefined ? {} : { channel: web.channel }),
+      });
     } catch (error) {
       throw new SetupFailure(
         `the browser does not start (install it with \`bunx playwright-core install chromium\`): ${errorText(error)}`,
