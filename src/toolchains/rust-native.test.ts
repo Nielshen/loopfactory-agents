@@ -198,6 +198,44 @@ describe('the rust-native shape and toolchain agree', () => {
       'wit-bindgen-rt',
       'wit-bindgen-rust-macro',
     ]);
+    // The direct dependents in the tree of axum 0.8.9, tower-http 0.6.11 and
+    // reqwest 0.13.5 (`cargo metadata`); a product cannot add a wrapper.
+    const wrappers = Object.fromEntries(
+      bans.bans.deny.map((entry) => [entry.crate, entry.wrappers ?? []]),
+    );
+    for (const [crate, dependents] of Object.entries({
+      axum: ['app'],
+      'axum-core': ['axum'],
+      hyper: ['axum', 'hyper-rustls', 'hyper-util', 'reqwest'],
+      'hyper-util': ['axum', 'hyper-rustls', 'reqwest'],
+      'http-body': [
+        'axum',
+        'axum-core',
+        'http-body-util',
+        'hyper',
+        'hyper-util',
+        'reqwest',
+        'tower-http',
+      ],
+      'http-body-util': ['axum', 'axum-core', 'reqwest', 'tower-http'],
+      tower: ['axum', 'reqwest', 'tower-http'],
+      'tower-layer': ['axum', 'axum-core', 'tower', 'tower-http'],
+      'tower-service': [
+        'axum',
+        'axum-core',
+        'hyper-rustls',
+        'hyper-util',
+        'reqwest',
+        'tower',
+        'tower-http',
+      ],
+      'tower-http': ['app', 'reqwest'],
+      reqwest: ['app'],
+    }))
+      expect([
+        crate,
+        dependents.filter((name) => wrappers[crate]?.includes(name) !== true),
+      ]).toEqual([crate, []]);
     for (const target of [
       'x86_64-unknown-linux-gnu',
       'aarch64-unknown-linux-gnu',

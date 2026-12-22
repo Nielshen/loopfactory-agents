@@ -1,7 +1,7 @@
 /**
  * The Rust toolchains (docs/guides/rust.md): Cargo with rustfmt, clippy,
  * cargo-nextest, cargo-deny, cargo-machete, cargo-llvm-cov and
- * cargo-mutants, for `rust-native` (native x86_64 binaries, ADR 0028) and
+ * cargo-mutants, for `rust-native` (native binaries) and
  * `rust-wasm` (plus `wasm32-wasip2` and `wasm-tools`). Every cargo call is
  * `--locked`, and `--frozen` offline. Lints are warnings in `Cargo.toml`;
  * at the `error` level clippy and rustdoc run with `-D warnings`, at `warn`
@@ -193,7 +193,7 @@ export const cargo: Toolchain = {
   steps: cargoSteps,
 };
 
-/** Native Rust toolchain (`rust-native`, ADR 0028): standard Cargo checks without wasm targets or `wasm-tools`. */
+/** Native Rust toolchain (`rust-native`): standard Cargo checks without wasm targets or `wasm-tools`. */
 export const rustNative: Toolchain = {
   ...CARGO_SHARED,
   id: 'rust-native',

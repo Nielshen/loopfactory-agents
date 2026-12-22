@@ -38,8 +38,9 @@ allow-wildcard-paths = false
 # dependency for wasm targets only, which are not in `targets` above. The HTTP
 # frame belongs to the binary crate ({{app}}): a crate with `wrappers` may be a
 # dependency of only the binary crate and the crates that bring it in its own
-# tree. A product adds the crates it never takes after these entries, { crate = "name", reason = "..." }; the shape's
-# entries stay.
+# tree. The wrappers cover axum, tower-http and reqwest. A product adds the
+# crates it never takes after these entries, { crate = "name", reason = "..." };
+# the shape's entries stay.
 deny = [
   { crate = "wstd", reason = "a native service has no use for WASI; a project that needs it is a rust-wasm one" },
   { crate = "wasi", reason = "a native service has no use for WASI; a project that needs it is a rust-wasm one" },
@@ -50,12 +51,15 @@ deny = [
   { crate = "wit-bindgen-rust-macro", reason = "a native service has no WIT world; a project that has one is a rust-wasm one" },
   { crate = "axum", wrappers = ["{{app}}"], reason = "the HTTP frame belongs to the binary crate; domain, api and kit stay free of it" },
   { crate = "axum-core", wrappers = ["{{app}}", "axum"], reason = "the HTTP frame belongs to the binary crate" },
-  { crate = "hyper", wrappers = ["{{app}}", "axum"], reason = "the HTTP server and client belong to the binary crate" },
-  { crate = "http-body", wrappers = ["{{app}}", "axum", "axum-core", "http-body-util", "hyper"], reason = "the request frame belongs to the binary crate" },
-  { crate = "http-body-util", wrappers = ["{{app}}", "axum", "axum-core"], reason = "the request frame belongs to the binary crate" },
-  { crate = "tower", wrappers = ["{{app}}", "axum"], reason = "the request frame belongs to the binary crate" },
-  { crate = "tower-layer", wrappers = ["{{app}}", "axum", "axum-core", "tower"], reason = "the request frame belongs to the binary crate" },
-  { crate = "tower-service", wrappers = ["{{app}}", "axum", "axum-core", "tower"], reason = "the request frame belongs to the binary crate" },
+  { crate = "hyper", wrappers = ["{{app}}", "axum", "hyper-rustls", "hyper-util", "reqwest"], reason = "the HTTP server and client belong to the binary crate" },
+  { crate = "hyper-util", wrappers = ["{{app}}", "axum", "hyper-rustls", "reqwest"], reason = "the HTTP server and client belong to the binary crate" },
+  { crate = "http-body", wrappers = ["{{app}}", "axum", "axum-core", "http-body-util", "hyper", "hyper-util", "reqwest", "tower-http"], reason = "the request frame belongs to the binary crate" },
+  { crate = "http-body-util", wrappers = ["{{app}}", "axum", "axum-core", "reqwest", "tower-http"], reason = "the request frame belongs to the binary crate" },
+  { crate = "tower", wrappers = ["{{app}}", "axum", "reqwest", "tower-http"], reason = "the request frame belongs to the binary crate" },
+  { crate = "tower-layer", wrappers = ["{{app}}", "axum", "axum-core", "hyper-util", "tower", "tower-http"], reason = "the request frame belongs to the binary crate" },
+  { crate = "tower-service", wrappers = ["{{app}}", "axum", "axum-core", "hyper-rustls", "hyper-util", "reqwest", "tower", "tower-http"], reason = "the request frame belongs to the binary crate" },
+  { crate = "tower-http", wrappers = ["{{app}}", "reqwest"], reason = "the request frame belongs to the binary crate" },
+  { crate = "reqwest", wrappers = ["{{app}}"], reason = "the HTTP server and client belong to the binary crate" },
 ]
 # product: accepted duplicates, { crate = "name@version", reason = "..." }
 skip = []

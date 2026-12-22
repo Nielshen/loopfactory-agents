@@ -63,7 +63,7 @@ export async function checkHostSeam(
   files?: readonly string[],
   projects?: readonly ProjectConfig[],
 ): Promise<RuleResult> {
-  // Native Rust projects have no wasmCloud/WASI host boundary (ADR 0028).
+  // Native Rust projects have no wasmCloud/WASI host boundary.
   if (
     projects !== undefined &&
     projects.some((project) => project.path === '.') &&
