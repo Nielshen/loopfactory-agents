@@ -8,6 +8,10 @@
  * action or reusable workflow pinned to a full commit SHA, in workflows and
  * in composite actions (a local `./` path and a `docker://` image by digest
  * pass).
+ *
+ * Forgejo's folders are read too: it takes its workflows from the first of
+ * `.forgejo/`, `.gitea/` and `.github/` that exists, with every subfolder.
+ * It does not support `permissions`, so its files need no such block.
  */
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,8 +19,10 @@ import { isRecord } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'workflows';
-const WORKFLOW_DIR = '.github/workflows';
-const ACTION_DIR = '.github/actions';
+const GITHUB_DIR = '.github';
+/** The folders only Forgejo reads; each holds `workflows/` and `actions/`, as `.github/` does. */
+const FORGEJO_DIRS = ['.forgejo', '.gitea'];
+const FORGEJO_FILE = /^\.(?:forgejo|gitea)\//;
 const UNSAFE_TRIGGERS = ['pull_request_target', 'workflow_run'];
 const GATE_TRIGGER = 'pull_request_target';
 /** A gate's `run` line: an `echo` of fixed words or an `exit`, nothing the shell expands or chains. */
@@ -56,21 +62,34 @@ const PINNED = /^[^@\s]+@[0-9a-f]{40}$/;
 const PINNED_IMAGE = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/;
 
 export async function checkWorkflows(root: string): Promise<RuleResult> {
-  const workflows = await yamlFiles(join(root, WORKFLOW_DIR), false);
-  const actions = await yamlFiles(join(root, ACTION_DIR), true);
+  const findings = await Promise.all(
+    [GITHUB_DIR, ...FORGEJO_DIRS].map(async (dir) => dirFindings(root, dir)),
+  );
+  return { rule: RULE, findings: findings.flat(), notices: [] };
+}
+
+/** The findings of one host folder's `workflows/` and `actions/`. */
+async function dirFindings(root: string, dir: string): Promise<Finding[]> {
+  const workflowDir = `${dir}/workflows`;
+  const actionDir = `${dir}/actions`;
+  const workflows = await yamlFiles(
+    join(root, workflowDir),
+    dir !== GITHUB_DIR,
+  );
+  const actions = await yamlFiles(join(root, actionDir), true);
   const findings = await Promise.all([
     ...workflows.map(async (name) => {
-      const path = `${WORKFLOW_DIR}/${name}`;
+      const path = `${workflowDir}/${name}`;
       return checkWorkflow(path, await Bun.file(join(root, path)).text());
     }),
     ...actions
       .filter((name) => /(?:^|\/)action\.ya?ml$/.test(name))
       .map(async (name) => {
-        const path = `${ACTION_DIR}/${name}`;
+        const path = `${actionDir}/${name}`;
         return checkAction(path, await Bun.file(join(root, path)).text());
       }),
   ]);
-  return { rule: RULE, findings: findings.flat(), notices: [] };
+  return findings.flat();
 }
 
 export function checkWorkflow(file: string, text: string): Finding[] {
@@ -80,7 +99,7 @@ export function checkWorkflow(file: string, text: string): Finding[] {
   if (isGate(parsed)) return gateFindings(file, parsed, lines);
   return [
     ...triggerFindings(file, parsed, lines),
-    ...permissionFindings(file, parsed, lines),
+    ...(FORGEJO_FILE.test(file) ? [] : permissionFindings(file, parsed, lines)),
     ...pinFindings(file, workflowUses(parsed), lines),
   ];
 }

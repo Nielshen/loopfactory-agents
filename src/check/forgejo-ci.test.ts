@@ -12,9 +12,13 @@ import { testTempDir } from '../machine/test-temp.ts';
 import { agentPullRequest } from '../toolchains/runner.ts';
 import { branchName } from './branch.ts';
 import { checkFrozen } from './frozen.ts';
+import { checkPins } from './pins.ts';
 import { prBody } from './pr-body.ts';
 import { checkPrTitle, prTitle } from './pr-title.ts';
 import { baseCommit, exec } from './shared.ts';
+import { checkWorkflows } from './workflows.ts';
+
+const SHA = 'c0ffee0'.padEnd(40, '1');
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
@@ -218,6 +222,104 @@ describe('the pull request of a Forgejo event', () => {
     const title = await prTitle({ env: github, root });
     expect(title).toBe('WIP: feat: x');
     expect(checkPrTitle(title).findings).toHaveLength(1);
+  });
+});
+
+describe('workflows of Forgejo', () => {
+  const step = (uses: string): string =>
+    `on: pull_request\njobs:\n  check:\n    steps:\n      - uses: ${uses}\n`;
+
+  test('are held to pins and triggers in every subfolder, without a permissions block', async () => {
+    const root = await testTempDir('forgejo-workflows-');
+    const pinned = `https://code.example.org/actions/checkout@${SHA}`;
+    await put(root, '.forgejo/workflows/check.yml', step(pinned));
+    expect((await checkWorkflows(root)).findings).toEqual([]);
+
+    await put(root, '.forgejo/workflows/deep/a.yml', step('a/b@v1'));
+    await put(
+      root,
+      '.gitea/workflows/b.yaml',
+      'on: [push, pull_request_target]\njobs: {}\n',
+    );
+    await put(
+      root,
+      '.forgejo/actions/setup/action.yml',
+      'runs:\n  steps:\n    - uses: c/d@main\n',
+    );
+    const { findings } = await checkWorkflows(root);
+    expect(findings.map((finding) => finding.file)).toEqual([
+      '.forgejo/workflows/deep/a.yml',
+      '.forgejo/actions/setup/action.yml',
+      '.gitea/workflows/b.yaml',
+    ]);
+    expect(findings[2]?.message).toStartWith('pull_request_target runs with');
+  });
+
+  test("on GitHub's side the permissions block stays required", async () => {
+    const root = await testTempDir('forgejo-workflows-');
+    await put(root, '.github/workflows/check.yml', step(`a/b@${SHA}`));
+    expect((await checkWorkflows(root)).findings).toHaveLength(1);
+  });
+});
+
+describe('pins of a product on Forgejo', () => {
+  const REPO = 'octo/harness';
+  const OWN = 'jobs:\n  check:\n    steps:\n      - run: bun run check\n';
+  const calls = (sha: string, host = ''): string =>
+    `jobs:\n  check:\n    uses: ${host}${REPO}/.github/workflows/check.yml@${sha} # v0.2.0\n`;
+
+  async function messages(files: Record<string, string>): Promise<string[]> {
+    const root = await testTempDir('forgejo-pins-');
+    const source = { source: 'github', repo: REPO, ref: 'v0.2.0' };
+    const product = {
+      'package.json': JSON.stringify({
+        devDependencies: { '@nielshen/loopfactory': '0.2.0' },
+      }),
+      '.claude/settings.json': JSON.stringify({
+        extraKnownMarketplaces: { loopfactory: { source } },
+      }),
+      'renovate.json': JSON.stringify({
+        extends: [`github>${REPO}//renovate/default#v0.2.0`],
+      }),
+    };
+    for (const [file, text] of Object.entries({ ...product, ...files }))
+      await put(root, file, text);
+    const result = await checkPins(root, {
+      harness: { repo: REPO, version: '0.2.0' },
+      resolveTag: async () => Promise.resolve(SHA),
+    });
+    return result.findings.map(
+      (finding) => `${finding.file ?? ''}: ${finding.message}`,
+    );
+  }
+
+  test('a check workflow that runs the installed harness needs no workflow pin', async () => {
+    expect(await messages({ '.forgejo/workflows/check.yml': OWN })).toEqual([]);
+  });
+
+  test("one that calls the harness's workflow is held to the same release", async () => {
+    const other = 'a'.repeat(40);
+    const file = '.forgejo/workflows/check.yml';
+    const host = 'https://code.example.org/';
+    expect(await messages({ [file]: calls(SHA, host) })).toEqual([]);
+    expect(await messages({ [file]: calls(other, host) })).toEqual([
+      `${file}: the Forgejo workflow pin aaaaaaaaaaaa is not the commit of v0.2.0 (c0ffee011111)`,
+    ]);
+  });
+
+  test("GitHub's workflow keeps its pin beside Forgejo's, and is missed without either", async () => {
+    const github = '.github/workflows/check.yml';
+    const missing = `${github}: no workflow pin on a vX.Y.Z tag or a full commit SHA of the harness`;
+    expect(
+      await messages({ [github]: OWN, '.forgejo/workflows/check.yml': OWN }),
+    ).toEqual([missing]);
+    expect(await messages({})).toEqual([missing]);
+    expect(
+      await messages({
+        [github]: calls(SHA),
+        '.forgejo/workflows/check.yml': OWN,
+      }),
+    ).toEqual([]);
   });
 });
 

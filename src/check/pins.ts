@@ -9,7 +9,10 @@
  * - workflow pin: `uses: <owner>/loopfactory-agents/.github/workflows/check.yml@<sha> # vX.Y.Z`
  *   in `.github/workflows/check.yml`: a full commit SHA, and the commit the
  *   tag resolves to (the harness's own git, else `git ls-remote`; offline,
- *   unchecked);
+ *   unchecked). A `.forgejo/workflows/check.yml` that calls it, by its full
+ *   address or not, is held to the same; one that runs the installed harness
+ *   itself needs no pin, and without a GitHub workflow beside it none is
+ *   asked for;
  * - preset tag: `github><owner>/loopfactory-agents//renovate/default#vX.Y.Z` in `renovate.json`.
  *
  * Before the harness has its first tag, a product pins a full commit SHA
@@ -41,12 +44,16 @@ const RULE = 'pins';
 /** The marketplace and plugin name, and the package's name before the registry. */
 const PLUGIN = 'loopfactory';
 const WORKFLOW = '.github/workflows/check.yml';
+const FORGEJO_WORKFLOW = '.forgejo/workflows/check.yml';
 const TAG = /^v(\d+\.\d+\.\d+)$/;
 const PACKAGE_PIN = /^github:([\w.-]+\/[\w.-]+)#(\S+)$/;
 const REGISTRY_PIN = /^(\d+\.\d+\.\d+)$/;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const WORKFLOW_PIN =
   /uses:\s*([\w.-]+\/[\w.-]+)\/\.github\/workflows\/check\.yml@([0-9a-f]+)(?:[ \t]*#[ \t]*(v\S+))?/;
+/** Forgejo also takes a workflow of another host, by its full address. */
+const FORGEJO_WORKFLOW_PIN =
+  /uses:\s*(?:https:\/\/[^\s/]+\/)?([\w.-]+\/[\w.-]+)\/\.github\/workflows\/check\.yml@([0-9a-f]+)(?:[ \t]*#[ \t]*(v\S+))?/;
 const PRESET = /^github>([\w.-]+\/[\w.-]+)\/\/renovate\/default#(\S+)$/;
 /** The lock names the package as its manifest does: the scoped name, or `loopfactory` on a commit before it. */
 const LOCKED_COMMIT = new RegExp(
@@ -123,12 +130,12 @@ export function pinFindings(
       pins.plugin?.repo,
       pins.plugin?.ref,
     ],
-    [
-      WORKFLOW,
-      'workflow pin',
-      pins.workflow?.repo,
-      pins.workflow?.tag ?? pins.workflow?.sha,
-    ],
+    ...workflowPins(pins).map(({ file, what, pin }): (typeof named)[number] => [
+      file,
+      what,
+      pin?.repo,
+      pin?.tag ?? pin?.sha,
+    ]),
     ['renovate.json', 'preset tag', pins.preset?.repo, pins.preset?.ref],
   ];
   const findings: Finding[] = [];
@@ -178,8 +185,29 @@ export function pinFindings(
     };
   }
   findings.push(...versionFindings(versions, harness.version));
-  const { findings: shaFindings, notices } = shaCheck(pins, tagCommit);
-  return { rule: RULE, findings: [...findings, ...shaFindings], notices };
+  const checked = workflowPins(pins).map((named) =>
+    shaCheck(named, pins.lockedCommit, tagCommit),
+  );
+  return {
+    rule: RULE,
+    findings: [...findings, ...checked.flatMap((entry) => entry.findings)],
+    notices: [...new Set(checked.flatMap((entry) => entry.notices))],
+  };
+}
+
+/** The workflow pins a repo must have (GitHub's, unless only Forgejo runs its check) or has (Forgejo's). */
+function workflowPins(pins: Pins): NamedWorkflowPin[] {
+  const { workflow, forgejo } = pins;
+  const named: NamedWorkflowPin[] = [];
+  if (forgejo?.only !== true)
+    named.push({ file: WORKFLOW, what: 'workflow pin', pin: workflow });
+  if (forgejo?.pin !== undefined)
+    named.push({
+      file: FORGEJO_WORKFLOW,
+      what: 'Forgejo workflow pin',
+      pin: forgejo.pin,
+    });
+  return named;
 }
 
 /** Pins on a commit: one SHA in every pin, the one bun.lock installed. */
@@ -238,19 +266,20 @@ function versionFindings(
   return [];
 }
 
-/** The workflow SHA: full length, and the tag's commit (else the locked one). */
+/** The SHA of a workflow pin: full length, and the tag's commit (else the locked one). */
 function shaCheck(
-  pins: Pins,
+  { file, what, pin }: NamedWorkflowPin,
+  lockedCommit: string | undefined,
   tagCommit: string | undefined,
 ): { findings: Finding[]; notices: string[] } {
-  const sha = pins.workflow?.sha;
-  if (sha === undefined) return { findings: [], notices: [] };
+  if (pin === undefined) return { findings: [], notices: [] };
+  const { sha } = pin;
   if (sha.length !== 40)
     return {
       findings: [
         {
-          file: WORKFLOW,
-          message: 'the workflow pin must be a full 40-character commit SHA',
+          file,
+          message: `the ${what} must be a full 40-character commit SHA`,
         },
       ],
       notices: [],
@@ -261,26 +290,26 @@ function shaCheck(
       : {
           findings: [
             {
-              file: WORKFLOW,
-              message: `the workflow pin ${sha.slice(0, 12)} is not the commit of ${pins.workflow?.tag ?? 'its tag'} (${tagCommit.slice(0, 12)})`,
+              file,
+              message: `the ${what} ${sha.slice(0, 12)} is not the commit of ${pin.tag ?? 'its tag'} (${tagCommit.slice(0, 12)})`,
             },
           ],
           notices: [],
         };
-  if (pins.lockedCommit === undefined)
+  if (lockedCommit === undefined)
     return {
       findings: [],
       notices: [
         'the harness tag does not resolve here and bun.lock records no commit: workflow SHA unchecked',
       ],
     };
-  return sha.startsWith(pins.lockedCommit)
+  return sha.startsWith(lockedCommit)
     ? { findings: [], notices: [] }
     : {
         findings: [
           {
-            file: WORKFLOW,
-            message: `the workflow pin ${sha.slice(0, 12)} is not the locked harness commit ${pins.lockedCommit}`,
+            file,
+            message: `the ${what} ${sha.slice(0, 12)} is not the locked harness commit ${lockedCommit}`,
           },
         ],
         notices: [],
@@ -289,18 +318,21 @@ function shaCheck(
 
 /** The four pins and the locked commit, as the repo states them. */
 export async function readPins(root: string): Promise<Pins> {
-  const [manifest, settings, renovate, workflow, lock] = await Promise.all([
-    readJson(join(root, 'package.json')),
-    readJson(join(root, '.claude', 'settings.json')),
-    readJson(join(root, 'renovate.json')),
-    readWorkflowPin(root),
-    readText(join(root, 'bun.lock')),
-  ]);
+  const [manifest, settings, renovate, workflow, forgejo, lock] =
+    await Promise.all([
+      readJson(join(root, 'package.json')),
+      readJson(join(root, '.claude', 'settings.json')),
+      readJson(join(root, 'renovate.json')),
+      readWorkflowPin(root),
+      readForgejoPin(root),
+      readText(join(root, 'bun.lock')),
+    ]);
   return {
     packagePin: dependency(manifest, HARNESS_PACKAGE),
     legacyPackage: dependency(manifest, PLUGIN) !== undefined,
     plugin: marketplacePin(settings),
     workflow,
+    ...(forgejo === undefined ? {} : { forgejo }),
     preset: presetPin(renovate),
     bunVersion: bunOf(manifest),
     lockedCommit:
@@ -312,8 +344,24 @@ export async function readPins(root: string): Promise<Pins> {
 export async function readWorkflowPin(
   root: string,
 ): Promise<WorkflowPin | undefined> {
-  const text = await readText(join(root, WORKFLOW));
-  const match = text === undefined ? undefined : WORKFLOW_PIN.exec(text);
+  return workflowPin(await readText(join(root, WORKFLOW)), WORKFLOW_PIN);
+}
+
+/** Forgejo's check workflow, with its pin if it calls the harness's; undefined without the file. */
+async function readForgejoPin(root: string): Promise<Pins['forgejo']> {
+  const text = await readText(join(root, FORGEJO_WORKFLOW));
+  if (text === undefined) return undefined;
+  return {
+    pin: workflowPin(text, FORGEJO_WORKFLOW_PIN),
+    only: !(await Bun.file(join(root, WORKFLOW)).exists()),
+  };
+}
+
+function workflowPin(
+  text: string | undefined,
+  pattern: RegExp,
+): WorkflowPin | undefined {
+  const match = text === undefined ? undefined : pattern.exec(text);
   if (match === null || match === undefined) return undefined;
   const [, repo = '', sha = '', tag] = match;
   return { repo, sha, tag };
@@ -411,11 +459,22 @@ export interface Pins {
   readonly legacyPackage?: boolean;
   readonly plugin: RepoRef | undefined;
   readonly workflow: WorkflowPin | undefined;
+  /** Forgejo's check workflow, when there is one; `only` without one for GitHub. */
+  readonly forgejo?: {
+    readonly pin: WorkflowPin | undefined;
+    readonly only: boolean;
+  };
   readonly preset: RepoRef | undefined;
   /** The harness commit bun.lock resolved the package pin to, possibly abbreviated. */
   readonly lockedCommit: string | undefined;
   /** The Bun of the product's `packageManager`. */
   readonly bunVersion?: string | undefined;
+}
+
+interface NamedWorkflowPin {
+  readonly file: string;
+  readonly what: string;
+  readonly pin: WorkflowPin | undefined;
 }
 
 export interface WorkflowPin {
