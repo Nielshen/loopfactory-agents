@@ -357,6 +357,8 @@ describe('the gh calls of stack and sweep', () => {
         view('1'),
         view('1'),
         pushes('a'),
+        // Once more, right before: what changed since stops the merge.
+        view('1'),
         `pr merge 1 --squash --match-head-commit ${heads[0] ?? ''}`,
         view('1'),
         // The restack of the PR above, then its stack section.

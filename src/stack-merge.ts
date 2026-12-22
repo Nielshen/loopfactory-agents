@@ -16,8 +16,9 @@
  * squash-merge it only when at least one check ran, all are green, GitHub
  * calls it clean, a trusted user pushed its head and, when another PR merged
  * since its base, `check` passes on its head merged into `origin/main`
- * (`src/stack/merge-check.ts`; `gh pr merge --squash --match-head-commit`),
- * and restack the PR above it in its own worktree, by merge only:
+ * (`src/stack/merge-check.ts`), and the PR, read once more, is still so
+ * (`gh pr merge --squash --match-head-commit`);
+ * then restack the PR above it in its own worktree, by merge only:
  *
  *   1. the merged PR's last head is merged in unless it is already there;
  *   2. `main` up to the squash commit (`<squash>^`) is merged in;
@@ -336,6 +337,17 @@ class MergeRun {
       commands: this.mergeCheck,
       log: (line) => this.io.log(line),
     });
+    // That check can take minutes, and the host merges into whatever base the
+    // PR has now, whatever its checks say: the PR is judged as it is now.
+    const now = await this.settled(
+      number,
+      (view) => view.mergeStateStatus !== 'UNKNOWN',
+    );
+    if (now.headRefOid !== head)
+      throw new StackStop(
+        `#${number} got another head, ${now.headRefOid.slice(0, 12)}, during its check; run again`,
+      );
+    this.mergeable(now, true);
     const answer = await orStop(
       this.host.mergePullRequest(number, head, this.mergeTimeoutMs),
       ({ command, detail }) =>
