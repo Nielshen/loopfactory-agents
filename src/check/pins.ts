@@ -88,9 +88,17 @@ export async function checkPins(
   const resolve = options.resolveTag ?? resolveHarnessTag;
   const result = pinFindings(pins, harness, await resolve(harness));
   const bun = bunNotice(pins.bunVersion, harness.bunVersion);
-  return bun === undefined
-    ? result
-    : { ...result, notices: [...result.notices, bun] };
+  const forgejo = (pins.forgejo?.notices ?? []).map(
+    (notice) => `${FORGEJO_WORKFLOW}: ${notice}`,
+  );
+  return {
+    ...result,
+    notices: [
+      ...result.notices,
+      ...forgejo,
+      ...(bun === undefined ? [] : [bun]),
+    ],
+  };
 }
 
 /** A notice when the product's Bun is older than the harness's; undefined otherwise. */

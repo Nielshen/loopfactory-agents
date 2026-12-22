@@ -43,6 +43,7 @@ seam:** `issues sync`, the `review` sweep, reading reviews and comments.
   base is the merge base with `origin/$GITHUB_BASE_REF`. That needs the full history
   (`fetch-depth: 0`). A pull request run without a base is a finding of the rule `base`, on GitHub
   too, where `fetch-depth: 2` is enough; before, the rules that compare only noted that they skipped.
+  The harness's own workflow takes the full history when the server is not `https://github.com`.
 - **Pull request or not:** a job checks a pull request when `GITHUB_BASE_REF` is set. The event name
   does not decide, because Forgejo names it `workflow_call` inside a called workflow. For the event
   `review_requested` Forgejo leaves the branch empty; the base is then the one with `main`.
@@ -56,7 +57,8 @@ seam:** `issues sync`, the `review` sweep, reading reviews and comments.
   `.github/workflows/` is not read, as GitHub does not run it.
 - **`pins`:** `.forgejo/workflows/check.yml` may run the installed harness itself and then needs no
   workflow pin; each job that calls the harness's workflow is held to the same release. The file is
-  read as YAML; a call that cannot be read and a file that runs no check are findings.
+  read as YAML; a call that cannot be read is a finding, and so is a file without `run check` or
+  `loopfactory check` in a step. A workflow or action of the repo itself is not followed: a notice.
 
 A real run must show that a checkout with `fetch-depth: 0` brings `origin/<target branch>`, that the
 event file has the shape the tests build from Forgejo's source, and that taking `WIP:` off a title

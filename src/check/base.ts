@@ -28,7 +28,7 @@ function checkoutFix(
 ): string | undefined {
   const target = forgejoBaseBranch(env);
   if (target !== undefined)
-    return `check out the full history (fetch-depth: 0) with origin/${target}`;
+    return `check out the full history (fetch-depth: 0) with origin/${target}; if the harness's check workflow ran this, move its pin to a release that does so`;
   return ciHost(env) === 'github' && env.GITHUB_EVENT_NAME === 'pull_request'
     ? 'check out the merge commit with its parents (fetch-depth: 2)'
     : undefined;

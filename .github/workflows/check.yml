@@ -84,11 +84,12 @@ jobs:
       contents: read
       packages: read
     steps:
-      # Depth 2: the frozen-file rule compares the merge commit with its first parent.
+      # Depth 2: the frozen-file rule compares the merge commit with its first parent. Forgejo
+      # checks out the pull request's head, whose base takes the full history (docs/specs/forgejo.md).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.server_url == 'https://github.com' && 2 || 0 }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: ${{ inputs.bun-version-file }}
@@ -161,11 +162,11 @@ jobs:
       EVENT: ${{ github.event_name }}
       LOOPFACTORY_AGENT_PR: ${{ needs.plan.outputs.agent }}
     steps:
-      # Depth 2: `--skip-unaffected` compares the merge commit with its first parent.
+      # Depth 2: `--skip-unaffected` compares the merge commit with its first parent; on Forgejo as above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.server_url == 'https://github.com' && 2 || 0 }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: ${{ inputs.bun-version-file }}

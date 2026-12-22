@@ -15,22 +15,36 @@ import { isRecord } from './shared.ts';
 const CALL =
   /^(?:https?:\/\/[^\s@]+\/)?([\w.-]+\/[\w.-]+)\/\.(?:github|forgejo|gitea)\/workflows\/([^\s@]+)@(\S+)$/;
 const CHECK_FILE = /^check\.ya?ml$/;
+/** `bun run check`, `bunx loopfactory check`, flags of the runner between; no `check-types` or `check:fast`. */
+const RUNS_CHECK =
+  /(?:^|[\s/])(?:loopfactory|run(?:\s+-\S+)*)\s+check(?![\w:.-])/;
 
 export function forgejoPins(text: string): ForgejoPins {
   const jobs = jobsOf(text);
   if (jobs === undefined)
-    return { calls: [], problems: ['cannot be read: no mapping of jobs'] };
+    return {
+      calls: [],
+      problems: ['cannot be read: no mapping of jobs'],
+      notices: [],
+    };
   const calls: ForgejoCall[] = [];
   const problems: string[] = [];
+  const local: string[] = [];
   let checks = false;
   for (const [job, value] of Object.entries(jobs)) {
     if (!isRecord(value)) continue;
     const { uses, steps } = value;
-    if (Array.isArray(steps) && steps.some(runsCheck)) checks = true;
+    if (Array.isArray(steps)) {
+      if (steps.some(runsCheck)) checks = true;
+      local.push(...steps.flatMap(localAction));
+    }
     if (uses === undefined) continue;
     const name = typeof uses === 'string' ? uses : JSON.stringify(uses);
     // A workflow of the same repo holds no pin of its own here.
-    if (name.startsWith('./')) continue;
+    if (name.startsWith('./')) {
+      local.push(name);
+      continue;
+    }
     const call = CALL.exec(name);
     if (call === null) {
       problems.push(
@@ -42,11 +56,18 @@ export function forgejoPins(text: string): ForgejoPins {
     if (CHECK_FILE.test(file))
       calls.push({ job, pin: { repo, sha, tag: tagAfter(text, name) } });
   }
-  if (!checks && calls.length === 0 && problems.length === 0)
+  const seen = checks || calls.length > 0 || problems.length > 0;
+  if (!seen && local.length === 0)
     problems.push(
-      "runs no check: call the harness's check workflow, or run `bun run check` in a step",
+      "runs no check that can be seen: call the harness's check workflow, or write `bun run check` in a step",
     );
-  return { calls, problems };
+  const notices =
+    seen || local.length === 0
+      ? []
+      : [
+          `whether ${[...new Set(local)].join(' and ')} runs \`bun run check\` is not read here`,
+        ];
+  return { calls, problems, notices };
 }
 
 function jobsOf(text: string): Record<string, unknown> | undefined {
@@ -60,15 +81,24 @@ function jobsOf(text: string): Record<string, unknown> | undefined {
   return isRecord(jobs) ? jobs : undefined;
 }
 
-/** Whether a step's script names a `check` outside a comment (`bun run check`, `loopfactory check`). */
+/** Whether a step's script runs the harness's check, outside a comment. */
 function runsCheck(step: unknown): boolean {
   return (
     isRecord(step) &&
     typeof step.run === 'string' &&
     step.run
       .split('\n')
-      .some((line) => /(?:^|\s)check\b/.test(line.replace(/(?:^|\s)#.*/, '')))
+      .some((line) => RUNS_CHECK.test(line.replace(/(?:^|\s)#.*/, '')))
   );
+}
+
+/** The action of the same repo that a step uses, if it does. */
+function localAction(step: unknown): string[] {
+  return isRecord(step) &&
+    typeof step.uses === 'string' &&
+    step.uses.startsWith('./')
+    ? [step.uses]
+    : [];
 }
 
 /** The tag in the comment after a call, which the parsed YAML no longer has. */
@@ -85,6 +115,8 @@ export interface ForgejoPins {
   readonly calls: readonly ForgejoCall[];
   /** What is wrong with the file itself, as the end of a sentence about it. */
   readonly problems: readonly string[];
+  /** What is not known about it, in the same words. */
+  readonly notices: readonly string[];
 }
 
 interface ForgejoCall {
