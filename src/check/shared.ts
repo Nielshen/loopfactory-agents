@@ -7,10 +7,6 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-/**
- * Environment variables that hold the private names list. Only
- * `privateNames()` reads them; `exec` never passes them to a child process.
- */
 /** The exit code of a command `exec` stopped at its time limit, as `timeout(1)` uses. */
 export const TIMED_OUT = 124;
 /** A `gh` call that hangs (a prompt, a slow GraphQL lookup) must not hold a command: killed after this long. */
@@ -18,6 +14,18 @@ export const GH_TIMEOUT_MS = 30_000;
 /** A paginated `gh` call reads page after page: its limit is longer. */
 const GH_PAGINATE_TIMEOUT_MS = 300_000;
 
+/**
+ * Environment variables that hold the private names list. `check` deletes
+ * them before it loads any repo code and only `privateNames()` gets them;
+ * `exec` never passes them to a child process.
+ *
+ * That guards against a leak by accident and is no boundary. The process
+ * keeps the environment it started with: on Linux `/proc/self/environ`, and
+ * `/proc/<pid>/environ` for a child, still show the values, and `Bun.spawn`
+ * without `env` passes them on even after `delete process.env.X`. So a spawn
+ * on the check path names its `env`. Code that runs before `check` (a
+ * `bunfig.toml` preload, the `check` script itself) sees them too.
+ */
 const PRIVATE_ENV = [
   'LOOPFACTORY_PRIVATE_NAMES',
   'LOOPFACTORY_PRIVATE_NAMES_FILE',

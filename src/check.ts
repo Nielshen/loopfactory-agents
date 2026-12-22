@@ -137,6 +137,8 @@ export async function check(
     io.error(USAGE);
     return 2;
   }
+  // Taken out before any repo code runs (`harness.config.ts`, tests, tools).
+  // Not a boundary: see `PRIVATE_ENV` in `src/check/shared.ts`.
   const privateEnv: Env = {
     LOOPFACTORY_PRIVATE_NAMES: env.LOOPFACTORY_PRIVATE_NAMES,
     LOOPFACTORY_PRIVATE_NAMES_FILE: env.LOOPFACTORY_PRIVATE_NAMES_FILE,

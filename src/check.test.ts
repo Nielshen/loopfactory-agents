@@ -220,6 +220,51 @@ describe('safely', () => {
 });
 
 describe('LOOPFACTORY_PRIVATE_NAMES scrubbing', () => {
+  test('a child process that the check starts does not see the names', async () => {
+    const base = await testTempDir('check-private-child-');
+    const repo = join(base, 'repo');
+    const observed = join(base, 'observed.json');
+    await mkdir(repo);
+    await exec(['git', 'init', '-q', '-b', 'feat/1-test'], { cwd: repo });
+    await writeFile(
+      join(repo, 'child.test.ts'),
+      [
+        "import { expect, test } from 'bun:test';",
+        "test('child', async () => {",
+        '  const names = Object.keys(process.env).filter((key) => key.startsWith("LOOPFACTORY_PRIVATE"));',
+        `  await Bun.write(${JSON.stringify(observed)}, JSON.stringify({ names, marker: process.env.CHILD_MARKER }));`,
+        '  expect(1).toBe(1);',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    // A process of its own: `Bun.spawn` without `env` passes on the
+    // environment the process started with, whatever it deleted since.
+    Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, '..', 'bin', 'loopfactory'),
+        'check',
+        '--only',
+        'tests',
+        '--no-cache',
+      ],
+      {
+        cwd: repo,
+        env: {
+          ...process.env,
+          CHILD_MARKER: 'passed on',
+          LOOPFACTORY_PRIVATE_NAMES: 'ZirconiaSecretCorp',
+          LOOPFACTORY_PRIVATE_NAMES_FILE: join(base, 'names.txt'),
+        },
+      },
+    );
+    expect(JSON.parse(await readFile(observed, 'utf8'))).toEqual({
+      names: [],
+      marker: 'passed on',
+    });
+  }, 30_000);
+
   test('deletes LOOPFACTORY_PRIVATE_NAMES before importing harness.config.ts while still enforcing it in private', async () => {
     const base = await testTempDir('check-private-env-');
     const repo = join(base, 'repo');
