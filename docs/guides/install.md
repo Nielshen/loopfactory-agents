@@ -24,7 +24,8 @@ release renders them.
   ```
 
 - `.github/workflows/check.yml` grants its job `packages: read`. The reusable check then installs
-  with `NPM_TOKEN` set to the run's own `GITHUB_TOKEN`; no secret to store.
+  with `NPM_TOKEN` set to the run's own `GITHUB_TOKEN`; no secret to store. On a Forgejo server the
+  file is another one and the token is a secret ([a product on Forgejo](forgejo.md)).
 
 `package.json` pins the exact release, the same version as the plugin, workflow and preset pins
 (rule `pins`):

@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { checkPins } from './check/pins.ts';
 import { checkStubs } from './check/stubs.ts';
+import { checkWorkflows } from './check/workflows.ts';
 import { harnessFacts } from './harness-facts.ts';
 import { testTempDir } from './machine/test-temp.ts';
 import { project, shape } from './shape.ts';
@@ -288,6 +289,44 @@ describe('stubs and the stubs rule', () => {
     expect(only([...pins.notices])).toContain('a release is preferred');
   });
 
+  test('--forgejo writes the CI stub of Forgejo, which then is the one to keep', async () => {
+    const root = await productRepo();
+    const stub = join(root, '.forgejo/workflows/check.yml');
+    const drift = async (): Promise<string[]> =>
+      (await checkStubs(root)).findings.map((finding) => finding.message);
+    expect(await Bun.file(stub).exists()).toBe(false);
+    const { io, lines } = collect();
+    expect(await stubs(['--write', '--forgejo'], io, root)).toBe(0);
+    expect(lines.at(-1)).toContain('delete it unless the product is on GitHub');
+    expect(await drift()).toEqual([]);
+
+    // Both are kept while both are there; with Forgejo's alone no commit is named.
+    const text = await readFile(stub, 'utf8');
+    await writeFile(stub, text.replace('bun run check', 'true'));
+    expect(only(await drift())).toStartWith('.forgejo/workflows/check.yml:');
+    await rm(join(root, '.github/workflows/check.yml'));
+    expect(await stubs(['--write'], collect().io, root)).toBe(0);
+    expect(await readFile(stub, 'utf8')).toBe(text);
+    expect(await drift()).toEqual([]);
+    expect((await checkWorkflows(root)).findings).toEqual([]);
+    const pins = await checkPins(root, {
+      resolveTag: () => Promise.resolve(SHA),
+    });
+    expect(pins).toMatchObject({ findings: [], notices: [] });
+    await rm(stub);
+    expect(only(await drift())).toContain('names no harness commit');
+  });
+
+  test('the CI stub of Forgejo checks out with the action the harness pins', async () => {
+    const dir = join(import.meta.dir, '..');
+    const checkout = /actions\/checkout@[0-9a-f]{40} # v\S+/g;
+    const pinsOf = async (path: string): Promise<Set<string>> =>
+      new Set((await readFile(join(dir, path), 'utf8')).match(checkout));
+    expect(await pinsOf('shapes/base/.forgejo/workflows/check.yml')).toEqual(
+      await pinsOf('.github/workflows/check.yml'),
+    );
+  });
+
   test('the harness itself is no product: the rule passes with a notice', async () => {
     const result = await checkStubs(join(import.meta.dir, '..'));
     expect(result.findings).toEqual([]);
@@ -301,6 +340,11 @@ describe('stubs and the stubs rule', () => {
       sha: SHA,
     });
     expect(parseStubsArgs(['--sha', SHA])).toBeUndefined();
+    expect(parseStubsArgs(['--write', '--forgejo'])).toEqual({
+      write: true,
+      forgejo: true,
+    });
+    expect(parseStubsArgs(['--forgejo'])).toBeUndefined();
     expect(parseStubsArgs(['--write', '--sha', 'abc'])).toBeUndefined();
   });
 });

@@ -22,7 +22,8 @@ has not been tried yet, and what a real run must show is named with each step.
 | `check`, every rule, in Forgejo Actions | 1, built |
 | `handoff` in every mode; `pr-body` and `pr-title` locally | 3, built |
 | `stack open`, `stack ready`, `stack merge`, `stack delete-branch`, `sweep`; `handoff --body` | 4, built |
-| `stubs` writes `.forgejo/workflows/check.yml`; the skills name `loopfactory` commands only | 5 |
+| `stubs` writes `.forgejo/workflows/check.yml` | 5, built |
+| the skills name `loopfactory` commands only | 5, open |
 
 Three small commands replace what agents do with raw `gh` today, on both hosts: `stack open`
 without a slug (the current branch, the body from a file), `stack ready <pr>`, and
@@ -62,8 +63,7 @@ seam:** `issues sync`, the `review` sweep, reading reviews and comments.
 
 A real run must show that a checkout with `fetch-depth: 0` brings `origin/<target branch>`, that the
 event file has the shape the tests build from Forgejo's source, and that taking `WIP:` off a title
-starts a run (event type `edited`, which the workflow must name). Until step 5, `stubs` still asks a
-product for GitHub's CI stub.
+starts a run (event type `edited`, which the workflow must name).
 
 ## Step 2: the seam (built)
 
@@ -187,10 +187,26 @@ the whole `CodeHost`.
   of Forgejo Actions is ended there as a runner would end it. The fake answers from real bare repositories. The deploy key, the deleted account, the rerun of
   a job, two workflows of the same names and the hidden activity were tried by hand on 15.0.13.
 
-## Next step
+## Step 5: the CI stub (built) and the skill text (open)
 
-5. **Stub and skill text.** *Proof:* stub tests and one run on a real runner. The context budget
-   must not grow: no new skill, no text per host.
+- **The stub** (`shapes/base/.forgejo/workflows/check.yml`) is one job of its own: checkout with the
+  full history, `bun install --frozen-lockfile`, `bun run check`. The workflow GitHub's stub calls does
+  not fit: it asks for GitHub's runner labels, reads GitHub Packages with the run's own token and
+  installs gitleaks for x64. Bun and gitleaks come from the runner's image. The job's names give the
+  status `check / check (pull_request)`.
+- **Which stub a product has** is told by its files, not by asking a server: Forgejo's once it exists,
+  GitHub's when it exists or neither does. `stubs --write --forgejo` writes Forgejo's for the first
+  time. A new app gets GitHub's.
+- **The runner's label** is `docker`, or the variable `CHECK_RUNNER`. **A draft** is skipped; taking
+  `WIP:` off the title starts the run.
+- **The guide** is [a product on Forgejo](../guides/forgejo.md).
+- **Proof:** `stubs.test.ts`; on a local Forgejo 15.0.13 without a runner: the server takes the file,
+  fills in the label from the variable, gives the event `draft: true` while the title has `WIP:`, and
+  starts a run of type `edited` when it goes. **Open:** one run on a real runner.
+- **Skill text, open:** the handoff skill still names two `gh` calls, which `handoff --body` replaces on
+  both hosts. A change of a skill needs a case that fails before it and passes after it
+  ([evals](../plan/evals.md)). The other skills name only GitHub's own commands (`new-app --github`,
+  `issues sync`) and stay. The context budget must not grow: no new skill, no text per host.
 
 ## What differs in Forgejo's API
 
