@@ -30,7 +30,7 @@ import { join, relative } from 'node:path';
 import type { Io } from './check.ts';
 import { readPins, readWorkflowPin } from './check/pins.ts';
 import { isRecord } from './check/shared.ts';
-import { CI_STUBS, appBlockProblem, lostBy } from './ci-stub.ts';
+import { CI_STUBS, appBlockProblem, lostBy, namesakes } from './ci-stub.ts';
 import type { Server } from './ci-stub.ts';
 import {
   HARNESS_PACKAGE,
@@ -179,7 +179,8 @@ export async function generatedFiles(
 
 /**
  * One line per generated file that is missing or differs outside its app
- * block, or is a CI stub whose app block does more than add jobs.
+ * block, is a CI stub whose app block does more than add jobs, or shares the
+ * name of its status with another workflow.
  */
 export async function stubDrift(
   root: string,
@@ -205,6 +206,9 @@ export async function stubDrift(
         );
     }
   }
+  for (const server of ['github', 'forgejo'] as const)
+    if (generated.has(CI_STUBS[server]))
+      drift.push(...(await namesakes(root, server)));
   return drift;
 }
 

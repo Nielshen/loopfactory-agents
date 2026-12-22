@@ -202,6 +202,7 @@ the whole `CodeHost`.
   below the top of its stack, as in GitHub's workflow. It is no wall against code in the job.
 - **The app block** stands before the job `check`, so none of its lines can belong to that job, and the
   rule `stubs` reads both CI stubs as YAML: the job and everything outside `jobs` must be as generated.
+  No other job, of the block or of another workflow file, may give a status the check's name.
 - **The runner's label** is `docker`, or the variable `CHECK_RUNNER`. **A draft** is skipped; taking
   `WIP:` off the title starts the run.
 - **The guide** is [a product on Forgejo](../guides/forgejo.md).
