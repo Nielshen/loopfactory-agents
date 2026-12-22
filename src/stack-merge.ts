@@ -345,11 +345,11 @@ class MergeRun {
       number,
       (view) => view.mergeStateStatus !== 'UNKNOWN',
     );
+    this.mergeable(now, true);
     if (now.headRefOid !== head)
       throw new StackStop(
         `#${number} got another head, ${now.headRefOid.slice(0, 12)}, during its check; run again`,
       );
-    this.mergeable(now, true);
     const answer = await orStop(
       this.host.mergePullRequest(number, head, this.mergeTimeoutMs),
       ({ command, detail }) =>
