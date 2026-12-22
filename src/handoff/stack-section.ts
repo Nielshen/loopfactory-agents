@@ -17,6 +17,18 @@ const STACK_SECTION = 'stack';
 
 const HANDOFF_START = /^<!-- handoff:start -->\r?$/m;
 
+/**
+ * The numbers of `pr`'s stack section, unless it does not name `pr` itself:
+ * then it was copied from the body of another stack.
+ */
+export function ownStack(pr: {
+  readonly number: number;
+  readonly body: string;
+}): number[] {
+  const listed = listedStack(pr.body);
+  return listed.includes(pr.number) ? listed : [];
+}
+
 /** PR numbers listed in a body's stack section, in their order. */
 export function listedStack(body: string): number[] {
   let section: string | undefined;

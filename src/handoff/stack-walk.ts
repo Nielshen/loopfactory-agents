@@ -8,8 +8,8 @@ import type { Description, DescriptionHost } from '../host/code-host.ts';
 import { BodyError } from './sections.ts';
 import {
   issueOf,
-  listedStack,
   mergeStackOrder,
+  ownStack,
   sameIssue,
 } from './stack-section.ts';
 
@@ -72,7 +72,7 @@ export async function stackOf(
  */
 export function stackOrder(open: readonly Description[]): number[] {
   let order: number[] = [];
-  for (const pr of open) order = mergeStackOrder(order, listedStack(pr.body));
+  for (const pr of open) order = mergeStackOrder(order, ownStack(pr));
   return mergeStackOrder(
     order,
     open.map((pr) => pr.number),

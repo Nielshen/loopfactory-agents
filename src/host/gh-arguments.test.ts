@@ -126,7 +126,7 @@ async function handoffCalls(...args: string[]): Promise<string[]> {
 describe('the gh calls of handoff', () => {
   const view = (ref: string): string => `pr view ${ref} --json ${DESCRIPTION}`;
   const onto = (base: string): string =>
-    `pr list --base ${base} --state open --json ${DESCRIPTION}`;
+    `pr list --base ${base} --state open --limit 1000 --json ${DESCRIPTION}`;
   const patch = (number: number): string =>
     `api -X PATCH ${REPO}/pulls/${number} -F body=@…/body.md --silent`;
 
@@ -202,7 +202,7 @@ describe('the gh calls of the pull request rules', () => {
       expect(lines(await gh.calls())).toEqual([
         'pr view --json title --jq .title',
         'pr view --json body,headRefName,state',
-        `pr list --base feat/a --state open --json ${DESCRIPTION}`,
+        `pr list --base feat/a --state open --limit 1000 --json ${DESCRIPTION}`,
       ]);
     },
     SLOW,
@@ -298,7 +298,7 @@ describe('the gh calls of stack and sweep', () => {
     'delete-branch asks for the default branch, the stacked PRs and the own base',
     async () => {
       const onto = (base: string): string =>
-        `pr list --base ${base} --state open --json ${DESCRIPTION}`;
+        `pr list --base ${base} --state open --limit 1000 --json ${DESCRIPTION}`;
       const { gh, repos } = await pair();
       const remove = async (branch: string): Promise<number> =>
         stack(
@@ -312,7 +312,7 @@ describe('the gh calls of stack and sweep', () => {
       expect(lines(await gh.calls())).toEqual([
         `api ${REPO}`,
         onto('feat/a'),
-        'pr list --head feat/a --state all --json number,baseRefName',
+        'pr list --head feat/a --state all --limit 1000 --json number,baseRefName',
         `api ${REPO}`,
         onto('feat/b'),
         `api -X DELETE ${REPO}/git/refs/heads/feat/b --silent`,
@@ -348,20 +348,20 @@ describe('the gh calls of stack and sweep', () => {
       expect(lines(await gh.calls())).toEqual([
         // The plan: the chain, the PR above, who may be merged for.
         view('1'),
-        'pr list --base feat/a --state open --json number',
+        'pr list --base feat/a --state open --limit 1000 --json number',
         view('2'),
         `api ${REPO}`,
         `api ${REPO}/pulls/1`,
         pushes('b'),
-        // The merge, once GitHub shows the head and finished checks.
-        view('1'),
-        view('1'),
-        pushes('a'),
         // The stack lists, which alone name the PRs once #1 is merged.
         view('1'),
         view('2'),
         `api -X PATCH ${REPO}/pulls/1 -F body=@…/body.md --silent`,
         `api -X PATCH ${REPO}/pulls/2 -F body=@…/body.md --silent`,
+        // The merge, once GitHub shows the head and finished checks.
+        view('1'),
+        view('1'),
+        pushes('a'),
         // Once more, right before: what changed since stops the merge.
         view('1'),
         `pr merge 1 --squash --match-head-commit ${heads[0] ?? ''}`,
@@ -372,7 +372,7 @@ describe('the gh calls of stack and sweep', () => {
         view('2'),
         describe('2'),
         describe('main'),
-        `pr list --base feat/b --state open --json ${DESCRIPTION}`,
+        `pr list --base feat/b --state open --limit 1000 --json ${DESCRIPTION}`,
       ]);
       expect(await repos()).toEqual(new Set(['octo/app']));
     },
@@ -385,7 +385,7 @@ describe('the gh calls of stack and sweep', () => {
       const { gh } = await pair();
       expect(await sweep([], SILENT, gh.repo, gh.env)).toBe(0);
       expect(lines(await gh.calls())).toEqual([
-        'pr list --head feat/b --state all --json number,headRefName,headRefOid,state',
+        'pr list --head feat/b --state all --limit 1000 --json number,headRefName,headRefOid,state',
       ]);
     },
     SLOW,

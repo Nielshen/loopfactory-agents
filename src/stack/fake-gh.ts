@@ -17,6 +17,7 @@ const GREEN_CHECK = {
   status: 'COMPLETED',
   conclusion: 'SUCCESS',
 };
+const PENDING_CHECK = { name: 'check / check', status: 'IN_PROGRESS' };
 const args = process.argv.slice(2);
 // The wrapper starts Bun in `/` (fast) and names the caller's directory.
 if (process.env.FAKE_GH_CWD !== undefined)
@@ -44,6 +45,10 @@ async function view(state: FakeState): Promise<number> {
   const pr = find(state, ref);
   if (pr === undefined)
     return fail(`no pull requests found for branch "${ref}"`);
+  if (pr.viewsSinceEdit !== undefined) {
+    pr.viewsSinceEdit += 1;
+    await save(state);
+  }
   console.log(JSON.stringify(await describe(state, pr)));
   return 0;
 }
@@ -58,7 +63,11 @@ async function list(state: FakeState): Promise<number> {
       (head === undefined || pr.headRefName === head) &&
       (wanted === 'all' || pr.state === wanted.toUpperCase()),
   );
-  const described = await Promise.all(prs.map((pr) => describe(state, pr)));
+  // Newest first and 30 unless told otherwise, as `gh` does.
+  const shown = prs
+    .toSorted((a, b) => b.number - a.number)
+    .slice(0, Number(flag('--limit') ?? 30));
+  const described = await Promise.all(shown.map((pr) => describe(state, pr)));
   console.log(JSON.stringify(described));
   return 0;
 }
@@ -158,6 +167,7 @@ async function patch(state: FakeState): Promise<number> {
   if (field?.startsWith('body=@') !== true)
     return fail('fake gh: PATCH takes -F body=@<file>');
   pr.body = await readFile(field.slice('body=@'.length), 'utf8');
+  if (state.recheck !== undefined) pr.viewsSinceEdit = 0;
   await save(state);
   return 0;
 }
@@ -214,6 +224,9 @@ async function describe(
         `refs/heads/${pr.headRefName}`,
       ]).catch(() => '')
     : (pr.mergedHead ?? '');
+  const { after, views } = state.recheck ?? { after: 0, views: 0 };
+  const seen = pr.viewsSinceEdit ?? 0;
+  const isRechecking = seen > after && seen <= after + views;
   return {
     number: pr.number,
     url: `https://github.invalid/example/app/pull/${pr.number}`,
@@ -226,8 +239,12 @@ async function describe(
     headRefName: pr.headRefName,
     headRefOid,
     mergeable: 'MERGEABLE',
-    mergeStateStatus: pr.mergeStateStatus ?? 'CLEAN',
-    statusCheckRollup: pr.checks ?? [GREEN_CHECK],
+    mergeStateStatus: isRechecking
+      ? 'BLOCKED'
+      : (pr.mergeStateStatus ?? 'CLEAN'),
+    statusCheckRollup: isRechecking
+      ? [PENDING_CHECK]
+      : (pr.checks ?? [GREEN_CHECK]),
     ...(pr.mergeCommit === undefined
       ? {}
       : { mergeCommit: { oid: pr.mergeCommit } }),
@@ -285,6 +302,8 @@ export interface FakeState {
   readonly prs: FakePr[];
   /** Whether a merge retargets the PRs stacked on it to `main`. */
   readonly retarget?: boolean;
+  /** A new body starts the check again: pending for `views` views, `after` some that still show the old one. */
+  readonly recheck?: { readonly after: number; readonly views: number };
   /** The repo's default branch; default `main`. */
   readonly defaultBranch?: string;
   /** The repo owner; default `octo`, ID 1001. */
@@ -313,6 +332,8 @@ export interface FakePr {
   readonly pushedBy?: FakeUser;
   /** `statusCheckRollup` entries; default one green check. */
   readonly checks?: readonly Record<string, string>[];
+  /** How often it was viewed since its body changed, with `recheck`. */
+  viewsSinceEdit?: number;
   mergeCommit?: string;
   mergedHead?: string;
 }
