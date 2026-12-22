@@ -94,6 +94,7 @@ export function fakeForgejo(
       pulls: [],
       statuses: [],
       jobs: [],
+      runs: [],
       hasWorkflow: false,
       required: new Map(),
     };
@@ -185,14 +186,25 @@ export function fakeForgejo(
     if (kind === 'collaborators') return empty(204);
     if (kind === 'forks') return newRepo(user, { name: name.split('/')[1] });
     if (kind === 'actions') {
-      const { entries } = cut(repo.jobs, call.query);
+      const runs = repo.runs
+        .filter(({ sha }) => sha === call.query.get('head_sha'))
+        .map(({ shown, status }) => ({ ...shown, status }));
+      const { entries } = cut(key === 'runs' ? runs : repo.jobs, call.query);
       return Response.json({ total_count: 0, workflow_runs: entries });
     }
     if (kind === 'activities')
       return page(repo.git.pushes().toReversed(), call.query, pushShown);
     if (kind === 'issues') {
       const { events = [] } = repo.pulls[Number(key) - 1] ?? {};
-      return page(events, call.query, (event) => event);
+      if (call.method === 'POST') {
+        events.push({ id: (ids += 1), type: 'comment', user });
+        return Response.json({}, { status: 201 });
+      }
+      // Its total is the page's own, and past the end it says nothing.
+      const { entries } = cut(events, call.query);
+      return Response.json(entries.length === 0 ? NOTHING : entries, {
+        headers: { 'x-total-count': String(entries.length) },
+      });
     }
     if (kind === 'commits') {
       const pull = repo.pulls.find((entry) => entry.squash === key);
@@ -248,7 +260,7 @@ export function fakeForgejo(
         body: String(text),
       });
       follow(repo, pull, branches);
-      if (repo.hasWorkflow) runJob(repo, pull.sha, 'pending');
+      if (repo.hasWorkflow) startRun(repo, pull, call.user);
       return Response.json(shown(pull), { status: 201 });
     }
     if (key === '') {
@@ -277,7 +289,8 @@ export function fakeForgejo(
       if (typeof title === 'string') pull.title = title;
       if (typeof text === 'string') pull.body = text;
       if (typeof base === 'string') pull.base = base;
-      if (state === 'closed') pull.state = state;
+      if (state === 'closed' || state === 'open') pull.state = state;
+      if (state === 'open' && repo.hasWorkflow) startRun(repo, pull, call.user);
       return Response.json(shown(pull), { status: 201 });
     }
     return Response.json(shown(pull));
@@ -296,17 +309,40 @@ export function fakeForgejo(
     return posted;
   }
 
-  /** What Actions say of the job on `sha`, which is run 1 there. */
-  function runJob(repo: Repo, sha: string, status: string): void {
+  /** A run of the one workflow for `pull`, with its job, that waits for a runner. */
+  function startRun(repo: Repo, pull: Pull, by: Account): void {
+    const { number, sha, base } = pull;
+    const run: Run = { number: repo.runs.length + 1, sha, status: 'waiting' };
+    const payload = { number, pull_request: { base: { ref: base } } };
+    repo.runs.unshift(run);
+    run.shown = {
+      index_in_repo: run.number,
+      workflow_id: 'check.yml',
+      trigger_event: JOB.event,
+      event_payload: JSON.stringify(payload),
+      trigger_user: by,
+      commit_sha: sha,
+    };
+    say(repo, run, 'pending');
+  }
+
+  /** What Actions post of the job of `run`. */
+  function say(repo: Repo, { sha, number }: Run, status: string): void {
     const { name, event } = JOB;
     post(repo, sha, `${name} / ${name} (${event})`, status, {
       creator: NOTHING,
-      address: '/x/app/actions/runs/1/jobs/0',
+      address: `/x/app/actions/runs/${number}/jobs/0`,
     });
-    const at = { created_at: new Date().toISOString(), run_number: 1 };
-    // A job is listed once a runner has it.
-    if (status !== 'pending')
-      repo.jobs.unshift({ ...at, name, event, head_sha: sha, status });
+  }
+
+  /** The run that waits longest ends with `status`. */
+  function endRun(repo: Repo, status: string): void {
+    const run = repo.runs.findLast((entry) => entry.status === 'waiting');
+    if (run === undefined) throw new Error('fake forgejo: no job waits');
+    run.status = status;
+    const at = { created_at: new Date().toISOString(), run_number: run.number };
+    repo.jobs.unshift({ ...at, ...JOB, head_sha: run.sha, status });
+    say(repo, run, status);
   }
 
   function page<T>(
@@ -339,10 +375,9 @@ export function fakeForgejo(
       if (repo === undefined) throw new Error(`fake forgejo: no repo ${name}`);
       newPull(repo, pull);
     },
-    runJobs: (name, status) => {
+    endRun: (name, status) => {
       const repo = repos.get(name);
-      const sha = repo?.pulls.at(-1)?.sha;
-      if (repo !== undefined && sha !== undefined) runJob(repo, sha, status);
+      if (repo !== undefined) endRun(repo, status);
     },
     setAuthor: (name, number, foreign) => {
       const pull = repos.get(name)?.pulls[number - 1];
@@ -469,6 +504,7 @@ function settings(name: string, repo: Repo): unknown {
     private: repo.isPrivate,
     default_branch: 'main',
     default_delete_branch_after_merge: repo.deletesBranch,
+    has_actions: true,
   };
 }
 
@@ -537,8 +573,8 @@ export interface FakeForgejo {
     pull: Pick<Pull, 'head' | 'base'> &
       Partial<Pick<Pull, 'title' | 'state' | 'fork'>>,
   ) => void;
-  /** Ends the job on the newest PR's head, in a repo with a workflow. */
-  readonly runJobs: (repo: string, status: string) => void;
+  /** Ends the run that waits longest, in a repo with a workflow. */
+  readonly endRun: (repo: string, status: string) => void;
   /** Says that someone outside the organisation opened a PR, or the user did. */
   readonly setAuthor: (repo: string, number: number, foreign: boolean) => void;
   /** The body of a shell script `git` that fetches from and pushes to these repos. */
@@ -569,6 +605,8 @@ interface Repo {
   readonly statuses: Status[];
   /** The jobs a runner took, the newest first. */
   readonly jobs: unknown[];
+  /** The runs of the workflow, the newest first. */
+  readonly runs: Run[];
   hasWorkflow: boolean;
   /** The checks that the protection of a branch requires. */
   readonly required: Map<string, readonly string[]>;
@@ -589,6 +627,14 @@ interface Pull {
   readonly fork?: boolean;
   /** The commit of a merged PR. */
   squash?: string;
+}
+
+interface Run {
+  readonly number: number;
+  readonly sha: string;
+  status: string;
+  /** What else the API says of it. */
+  shown?: object;
 }
 
 interface Status {

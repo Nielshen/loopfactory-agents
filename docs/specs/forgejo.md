@@ -126,10 +126,15 @@ the whole `CodeHost`.
   commit the head of the branch, for up to 30 seconds, since it can lag. Every pusher it names must
   pass the rule for authors; without one the run stops. A deploy key pushes in the name of the
   repository's owner: for an organisation that is refused, for a user's own repository it looks like
-  that user, so give no deploy key there write access.
+  that user, so give no deploy key there write access. **Limits:** the activity of a member who hides
+  it is shown only to that member's token and an admin's, so with any other token the run stops. And
+  only the pusher of the head counts: when a member updates a branch on top of a stranger's commit,
+  that commit lands with it, as if the member had reviewed it.
 - **Scheduled merges:** "merge when checks succeed" survives a push, and Forgejo would then merge
   without any of this. When the timeline shows one, the run stops and says how to cancel it. If
   Forgejo knows of none to cancel, its own merge failed: schedule it once more and cancel that.
+  Forgejo leaves comments on code, and mentions the token may not see, out of a page after cutting it,
+  so whole pages can be empty: reading ends at three in a row, and one behind more is not seen.
 - **Checks** (`src/host/forgejo-checks.ts`): every status of the head must be a success, and every
   name that the protection of the target branch requires must be among them. A pending or missing
   one, or no status at all, stops or waits; any other word is red; an answer or a pattern that cannot
@@ -142,6 +147,19 @@ the whole `CodeHost`.
   deleted account; so a success without one needs a job of that name, run and commit in the list of
   Actions' jobs that ended well. A job skipped together with the one it needs has no such entry: it
   holds nothing up, but does not count as a required check either.
+- **Which run counts:** a run hangs on the commit, and anyone who may write can bring the same commit
+  to a branch and a base of their own. So only these runs on the head count: of `pull_request` for
+  this pull request; of `pull_request_target` for it, with the base it has now, since its workflow is
+  the base's; and of `push` to its branch. The last is on purpose: a required name that only a push
+  run gives is met by the push that made the head, not by one of the same commit to another branch.
+  A run that somebody started whose work may not land does not count, nor does any other event. Of
+  one workflow file and event the newest run counts, of several files the worst, by the state of the
+  run itself, so a rerun is waited for. A `pull_request` run counts whatever base it had, since a
+  stack is retargeted after its push.
+- **GitHub** has checks on the commit too, so a green run for another pull request can meet a required
+  name there; but the harness reads all check runs that GitHub lists for the head, and a red one among
+  them stops. A commit status there is the newest of its name, whoever posted it. Read from the code,
+  not tried.
 - **Merge:** state, base, draft mark, head and checks are read and judged once more right before, on
   GitHub too, since the check of the merge result can take minutes. What changes between that and
   the merge itself is not seen, except the head: the server refuses when it moved (409). It deletes the
@@ -153,9 +171,10 @@ the whole `CodeHost`.
 - **Proof:** `forgejo-stack.test.ts` runs the whole loop on the fake and, when asked, on a real
   server: two stacked pull requests, a stale head, a missing, a pending and a red required status, the
   merge with the branch deleted and the child retargeted; and with a second user who may write but is
-  no member: a forged commit, a posted success, a scheduled merge, a pull request from a fork. A job
-  of Forgejo Actions is ended there as a runner would end it. The fake answers from real bare
-  repositories. The deploy key and the deleted account were tried by hand on 15.0.13.
+  no member: a forged commit, a posted success, a scheduled merge, a pull request from a fork, one of
+  the same commit onto their own base. A job of Forgejo Actions is ended there as a runner would end
+  it. The fake answers from real bare repositories. The deploy key, the deleted account, the rerun of
+  a job, two workflows of the same names and the hidden activity were tried by hand on 15.0.13.
 
 ## Next step
 

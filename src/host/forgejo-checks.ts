@@ -8,47 +8,51 @@
  */
 import { isRecord } from '../check/shared.ts';
 import { HostError } from './code-host.ts';
-import type { Checks, Landing, User } from './code-host.ts';
-import { jobsOf } from './forgejo-activity.ts';
-import type { Job } from './forgejo-activity.ts';
+import type { Checks, Landing, PullRequest, User } from './code-host.ts';
+import { jobsOf, runsOf } from './forgejo-activity.ts';
+import type { Job, Run } from './forgejo-activity.ts';
 import { everyPage, ok, request, userOf } from './forgejo-api.ts';
 import type { Server } from './forgejo-api.ts';
 
-/** The ends of a job whose status is a success. */
+/** The ends of a job, and of a run, whose status is a success. */
 const PASSED: ReadonlySet<string> = new Set(['success', 'skipped']);
-/** What Forgejo Actions says of a job that waits for another one. */
-const NOT_STARTED = 'Blocked by required conditions';
+/** The address of a job, which its statuses carry. */
+const RUN = /\/actions\/runs\/(\d+)\/jobs\/\d+$/;
+/** A run in one of these has not ended. */
+const RUNNING: ReadonlySet<string> = new Set(['waiting', 'running', 'blocked']);
 
 /**
- * The statuses of `sha` in one word, those `base` requires included, and how
- * many names have one that counts. A success that does not count stops where
- * nothing else speaks for its name; elsewhere it is left out.
+ * The checks of the head of `pr` in one word, those its base requires
+ * included, and how many names have a status that counts. A success that does
+ * not count stops where nothing else speaks for its name; elsewhere it is left
+ * out.
  */
 export async function checksOf(
   server: Server,
-  sha: string,
-  base: string,
-  { refusal }: Landing,
+  pr: PullRequest,
+  { refusal, hasActions }: Landing,
 ): Promise<Judged> {
+  const { headRefOid: sha, baseRefName: base } = pr;
   const path = `repos/${server.repo}/commits/${sha}/statuses`;
   const statuses = await statusesOf(server, path);
   const required = await requiredBy(server, base);
+  const runs = hasActions ? await runsOf(server, sha) : [];
+  const own = runsFor(pr, runs, refusal);
   const judge = (jobs?: readonly Job[]): Judged => {
-    const found = [...Map.groupBy(statuses, ({ context }) => context).values()]
-      .map((ofName) => wordsOn(ofName, refusal, jobs))
-      .reduce(
-        (all, words) => ({
-          counted: [...all.counted, ...words.counted],
-          ignored: [...all.ignored, ...words.ignored],
-        }),
-        { counted: [], ignored: [] },
-      );
+    const counted: Status[] = [];
+    const ignored: Ignored[] = [];
+    for (const status of newestOfEach(statuses)) {
+      const why = objection(status, { refusal, runs, own, jobs });
+      if (why === undefined) counted.push(status);
+      else if (status.state === 'success')
+        ignored.push({ context: status.context, why });
+    }
     const missing = required.filter(
-      (pattern) => !found.counted.some(({ context }) => pattern.test(context)),
+      (pattern) => !counted.some(({ context }) => pattern.test(context)),
     );
-    const alone = found.ignored.find(
+    const alone = ignored.find(
       ({ context }) =>
-        found.counted.length === 0 ||
+        counted.length === 0 ||
         missing.some((pattern) => pattern.test(context)),
     );
     if (alone !== undefined)
@@ -56,17 +60,18 @@ export async function checksOf(
         `GET ${path}`,
         `the success of "${alone.context}" does not count: ${alone.why}`,
       );
-    const is = (word: string): boolean =>
-      found.counted.some(({ state }) => state === word);
-    const red = found.counted.some(
-      ({ state }) => state !== 'success' && state !== 'pending',
-    );
-    // No status at all is not a green one: the runner may not have started.
+    // A run speaks for itself too: a status can be posted over its own.
+    const words = [
+      ...counted.map(({ state }) => state),
+      ...own.map(({ status }) => wordOf(status)),
+    ];
+    const red = words.some((word) => word !== 'success' && word !== 'pending');
     const waiting =
-      found.counted.length === 0 || missing.length > 0 || is('pending');
+      // No status at all is not a green one: the runner may not have started.
+      counted.length === 0 || missing.length > 0 || words.includes('pending');
     return {
       checks: red ? 'failure' : waiting ? 'pending' : 'success',
-      checkCount: new Set(found.counted.map(({ context }) => context)).size,
+      checkCount: new Set(counted.map(({ context }) => context)).size,
     };
   };
   const first = judge();
@@ -81,68 +86,83 @@ export async function checksOf(
 }
 
 /**
- * What the statuses of one name say, the newest first. The newest of each
- * poster counts, so a green one takes back only a red one of the same poster.
- * One of an account whose work may not land counts only against the merge.
+ * The runs that speak for `pr`. A run hangs on a commit, and anyone who may
+ * write can bring the same commit to a branch and a base of their own. So only
+ * a run of this pull request counts, or of a push to its branch; one of
+ * `pull_request_target`, whose workflow is the base's, only for the base it has
+ * now; and none that somebody started whose work may not land. Of the runs of
+ * one workflow file for one event the newest counts.
  */
-function wordsOn(
-  statuses: readonly Status[],
+function runsFor(
+  pr: PullRequest,
+  runs: readonly Run[],
   refusal: Landing['refusal'],
-  jobs: readonly Job[] | undefined,
-): Words {
-  const counted: Status[] = [];
-  const ignored: Ignored[] = [];
-  const byPoster = Map.groupBy(statuses, ({ poster }) => poster?.id);
-  for (const [id, own] of byPoster) {
-    const [newest] = own;
-    if (newest === undefined) continue;
-    const { context, poster } = newest;
-    if (id === undefined) {
-      const word = wordOfActions(own, jobs);
-      if (word !== undefined) counted.push(word);
-      if (word !== newest)
-        ignored.push({ context, why: 'no job of Forgejo Actions shows it' });
-      continue;
-    }
-    const why = poster === undefined ? undefined : refusal(poster);
-    if (why === undefined || newest.state !== 'success') counted.push(newest);
-    else
-      ignored.push({
-        context,
-        why: `${poster?.login ?? ''} (user ID ${id}) posted it, who ${why}`,
-      });
+): Run[] {
+  const isFor = ({ event, ref, pull, base }: Run): boolean => {
+    if (event === 'push') return ref === `refs/heads/${pr.headRefName}`;
+    if (pull !== pr.number) return false;
+    return (
+      event === 'pull_request' ||
+      (event === 'pull_request_target' && base === pr.baseRefName)
+    );
+  };
+  const newest = new Map<string, Run>();
+  for (const run of runs) {
+    if (!isFor(run) || refusal(run.by) !== undefined) continue;
+    const key = `${run.event} ${run.file}`;
+    const known = newest.get(key);
+    if (known === undefined || Number(known.number) < Number(run.number))
+      newest.set(key, run);
   }
-  return { counted, ignored };
+  return [...newest.values()];
 }
 
 /**
- * Of the statuses without a poster the newest that Forgejo Actions posted.
- * Those of an account that is gone look the same, and it could choose every
- * word of them, so a success needs a job that ended so. Without `jobs` each is
- * taken at its word.
+ * The newest status of each name by each poster, so a green one takes back
+ * only a red one of the same poster. Without a poster, each run is one.
  */
-function wordOfActions(
-  statuses: readonly Status[],
-  jobs: readonly Job[] | undefined,
-): Status | undefined {
-  const isShown = (status: Status): boolean =>
-    jobs === undefined || PASSED.has(jobBehind(status, jobs)?.status ?? '');
-  const [newest] = statuses;
-  // A job that is skipped with the one it needs never starts: no job shows it.
-  const isSkipped = newest?.state === 'success' && !isShown(newest);
-  return statuses.find((status) =>
-    status.state === 'success'
-      ? isShown(status)
-      : !isSkipped || status.description !== NOT_STARTED,
+function newestOfEach(statuses: readonly Status[]): readonly Status[] {
+  const byPoster = Map.groupBy(statuses, ({ context, poster, run }) =>
+    JSON.stringify([context, poster?.id ?? `run ${run ?? ''}`]),
   );
+  return [...byPoster.values()].flatMap(([newest]) => newest ?? []);
 }
 
-/** The newest job a status can stem from; of two names that fit, the longer. */
-function jobBehind(status: Status, jobs: readonly Job[]): Job | undefined {
-  const run = /\/actions\/runs\/(\d+)\/jobs\/\d+$/.exec(status.address)?.[1];
-  return jobs
-    .filter((job) => job.run === run && status.context.endsWith(job.name))
-    .toSorted((a, b) => b.name.length - a.name.length)[0];
+/**
+ * Why `status` does not count; undefined when it does. One of an account whose
+ * work may not land counts only against the merge. One without a poster is of
+ * Forgejo Actions or of an account that is gone, which could choose every word
+ * of it: so a success needs a job that ended so, once `jobs` are known.
+ */
+function objection(status: Status, known: Known): string | undefined {
+  const { poster, state, run: number } = status;
+  const isGreen = state === 'success';
+  if (poster !== undefined) {
+    const why = known.refusal(poster);
+    return why === undefined || !isGreen
+      ? undefined
+      : `${poster.login} (user ID ${poster.id}) posted it, who ${why}`;
+  }
+  if (known.own.some((run) => run.number === number))
+    return !isGreen || known.jobs === undefined || isShown(status, known.jobs)
+      ? undefined
+      : 'no job of Forgejo Actions shows it';
+  if (known.runs.some((run) => run.number === number))
+    return `run ${number ?? ''} of Forgejo Actions is not the newest one for this pull request by someone whose work may land`;
+  return isGreen ? 'no run of Forgejo Actions shows it' : undefined;
+}
+
+/** Whether the newest job that `status` can stem from passed; of two names that fit, the longer is meant. */
+function isShown({ context, run }: Status, jobs: readonly Job[]): boolean {
+  const [job] = jobs
+    .filter((entry) => entry.run === run && context.endsWith(entry.name))
+    .toSorted((a, b) => b.name.length - a.name.length);
+  return PASSED.has(job?.status ?? '');
+}
+
+function wordOf(status: string): string {
+  if (PASSED.has(status)) return 'success';
+  return RUNNING.has(status) ? 'pending' : status;
 }
 
 /** Every status of a commit, the newest first. */
@@ -167,8 +187,7 @@ async function statusesOf(server: Server, path: string): Promise<Status[]> {
         id,
         context,
         state: status,
-        description: String(entry.description),
-        address: String(entry.target_url),
+        run: RUN.exec(String(entry.target_url))?.[1],
         posted,
         poster: isNothing(creator) ? undefined : userOf(path, creator),
       };
@@ -210,12 +229,15 @@ interface Judged {
   readonly checkCount: number;
 }
 
-interface Words {
-  readonly counted: readonly Status[];
-  /** Successes that do not count. */
-  readonly ignored: readonly Ignored[];
+interface Known {
+  readonly refusal: Landing['refusal'];
+  /** Every run on the commit, and those that speak for the pull request. */
+  readonly runs: readonly Run[];
+  readonly own: readonly Run[];
+  readonly jobs: readonly Job[] | undefined;
 }
 
+/** A success that does not count. */
 interface Ignored {
   readonly context: string;
   readonly why: string;
@@ -226,8 +248,8 @@ interface Status {
   readonly id: number;
   readonly context: string;
   readonly state: string;
-  readonly description: string;
-  readonly address: string;
+  /** The number of the run its address names. */
+  readonly run: string | undefined;
   /** When, in milliseconds. */
   readonly posted: number;
   /** Undefined for Forgejo Actions, and for an account that is gone. */

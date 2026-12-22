@@ -461,6 +461,9 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
     'a merge that someone scheduled stops the run until it is cancelled',
     async () => {
       await post(6, 'pending');
+      // Comments must not hide it: Forgejo counts the timeline page by page.
+      for (let count = 0; count < 51; count += 1)
+        await api('POST', `repos/${repo}/issues/6/comments`, { body: 'x' });
       const later = { Do: 'squash', merge_when_checks_succeed: true };
       await until(async () => apiOfOther('POST', `${pulls}/6/merge`, later));
       expect(await merge(6)).toStartWith(
@@ -497,7 +500,32 @@ describe.each(forgejoServers())('the loop on Forgejo, %s', (_name, start) => {
       expect(await merge(7)).toStartWith(blocked);
       await post(7, 'success', CHECK, apiOfOther);
       expect(await merge(7)).toStartWith(blocked);
-      await server.runJob(repo);
+      await server.runJob(repo, 'failure');
+      const red = '1 stack merge: a check of #7 failed';
+      expect(await merge(7)).toStartWith(red);
+      // The same commit for a pull request of someone else, onto their base.
+      const dir = worktree('f');
+      for (const ref of [
+        'origin/main:refs/heads/own',
+        'HEAD:refs/heads/theirs',
+      ])
+        await git(['push', '-q', 'origin', ref], dir, envOfOther);
+      const theirs = { head: 'theirs', base: 'own', title: 'feat: f' };
+      const { number } = await until(async () =>
+        apiOfOther('POST', pulls, theirs),
+      );
+      expect(number).toBe(8);
+      await until(async () => server.runJob(repo, 'success'));
+      expect(await headOf(8)).toBe(await headOf(7));
+      expect(await merge(7)).toStartWith(red);
+      // Nor does a run count that they start for this one.
+      await apiOfOther('PATCH', `${pulls}/7`, { state: 'closed' });
+      await apiOfOther('PATCH', `${pulls}/7`, { state: 'open' });
+      await until(async () => server.runJob(repo, 'success'));
+      expect(await merge(7)).toStartWith(red);
+      await api('PATCH', `${pulls}/7`, { state: 'closed' });
+      await api('PATCH', `${pulls}/7`, { state: 'open' });
+      await until(async () => server.runJob(repo, 'success'));
       expect(await merge(7)).toStartWith('0 ');
     },
     SLOW,

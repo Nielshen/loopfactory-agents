@@ -95,6 +95,15 @@ function statuses(...states: unknown[]): Response {
   );
 }
 
+/** `first` as the first page of a list without a total, then empty ones. */
+function pages(first: object): () => unknown {
+  let asked = 0;
+  return () => {
+    asked += 1;
+    return asked === 1 ? first : { workflow_runs: [] };
+  };
+}
+
 function list(entries: readonly unknown[]): Response {
   return Response.json(entries, {
     headers: { 'x-total-count': String(entries.length) },
@@ -107,7 +116,7 @@ async function judged(
   trustedAccounts?: readonly number[],
 ): Promise<string> {
   const all = {
-    '': REPO,
+    '': { ...REPO, has_actions: '/actions/runs' in answers },
     '/orgs/octo': {},
     '/orgs/octo/members': () => list([OWNER, BOT]),
     '/pulls/1': PULL,
@@ -234,6 +243,9 @@ describe('the checks of a head on Forgejo', () => {
         target_url: '/octo/app/actions/runs/4/jobs/0',
         ...more,
       });
+    const at = (number: number): object => ({
+      target_url: `/octo/app/actions/runs/${number}/jobs/0`,
+    });
     const ran = (word: string, more: object = {}): object => ({
       name: 'check',
       event: 'push',
@@ -243,20 +255,51 @@ describe('the checks of a head on Forgejo', () => {
       created_at: '2026-01-02T00:00:01Z',
       ...more,
     });
-    const other = status(9, 'success');
-    const ofJobs = async (
-      jobs: readonly object[],
-      ...states: object[]
-    ): Promise<string> =>
-      judged({
-        [STATUS]: () => statuses(...states),
-        '/actions/tasks': { workflow_runs: [...jobs, OLD_JOB] },
-      });
     /** Older than the first status, where reading stops. */
     const OLD_JOB = ran('success', {
       created_at: '2026-01-01T00:00:00Z',
       head_sha: 'ef'.repeat(20),
     });
+    const push = (word: string, more: object = {}, ref = 'feat/a'): object => ({
+      index_in_repo: 4,
+      workflow_id: 'ci.yml',
+      trigger_event: 'push',
+      event_payload: JSON.stringify({ ref: `refs/heads/${ref}` }),
+      trigger_user: OWNER,
+      commit_sha: HEAD,
+      status: word,
+      ...more,
+    });
+    const pulled = (
+      number: number,
+      word: string,
+      more: object = {},
+      base = 'main',
+    ): object =>
+      push(word, {
+        index_in_repo: number,
+        trigger_event: 'pull_request',
+        event_payload: JSON.stringify({
+          number: 1,
+          pull_request: { base: { ref: base } },
+        }),
+        ...more,
+      });
+    const other = status(9, 'success');
+    const ofRuns = async (
+      runs: readonly object[],
+      jobs: readonly object[],
+      ...states: object[]
+    ): Promise<string> =>
+      judged({
+        [STATUS]: () => statuses(...states),
+        '/actions/runs': pages({ workflow_runs: runs }),
+        '/actions/tasks': { workflow_runs: [...jobs, OLD_JOB] },
+      });
+    const ofJobs = async (
+      jobs: readonly object[],
+      ...states: object[]
+    ): Promise<string> => ofRuns([push('success')], jobs, ...states);
 
     test('a success needs a job of that name, run and commit that ended so', async () => {
       expect(await ofJobs([ran('success')], job(1, 'success'))).toBe(GREEN);
@@ -275,7 +318,7 @@ describe('the checks of a head on Forgejo', () => {
         );
       expect(
         await ofJobs([ran('success')], job(1, 'success', { target_url: '' })),
-      ).toContain('does not count');
+      ).toContain('does not count: no run of Forgejo Actions shows it');
       const longer = [ran('success'), ran('failure', { name: 'a / check' })];
       const context = { context: 'ci / a / check (push)' };
       expect(await ofJobs(longer, other, job(1, 'success', context))).toBe(
@@ -286,30 +329,91 @@ describe('the checks of a head on Forgejo', () => {
       );
     });
 
-    test('a success that no job shows takes back nothing', async () => {
-      const [first, last] = [job(1, 'failure'), job(2, 'success')];
-      expect(await ofJobs([ran('failure')], other, first, last)).toBe(RED);
-      expect(await ofJobs([], other, job(1, 'pending'), last)).toBe(PENDING);
-      expect(await ofJobs([ran('success')], other, first, last)).toBe(GREEN);
+    test('a run speaks for itself, whatever is posted over its statuses', async () => {
+      const states = [other, job(1, 'failure'), job(2, 'success')] as const;
+      const jobs = [ran('success')];
+      expect(await ofRuns([push('failure')], jobs, ...states)).toBe(RED);
+      expect(await ofRuns([push('cancelled')], jobs, ...states)).toBe(RED);
+      // Its job runs again: the old one is green, or red, until then.
+      for (const word of ['waiting', 'blocked', 'running'])
+        expect(await ofRuns([push(word)], jobs, ...states)).toBe(PENDING);
+      expect(await ofRuns([push('success')], jobs, ...states)).toBe(GREEN);
+      // A run without a status yet.
+      expect(await ofRuns([push('waiting')], [], other)).toBe(PENDING);
+      // One that is not listed: only against the merge.
+      expect(await ofRuns([], [], other, job(1, 'failure'))).toBe(RED);
     });
 
     test('a job skipped with the one it needs never ran, and holds nothing up', async () => {
-      const description = 'Blocked by required conditions';
-      const waits = job(1, 'pending', { description });
-      expect(await ofJobs([], other, waits)).toBe(PENDING);
+      const waits = job(1, 'pending');
       expect(await ofJobs([], other, waits, job(2, 'success'))).toBe(GREEN);
-      // Nor does it take back what came before.
-      const red = job(0, 'failure');
-      expect(await ofJobs([], other, red, waits, job(2, 'success'))).toBe(RED);
     });
 
-    test('its jobs are asked for only once they decide', async () => {
-      const answers = { [STATUS]: () => statuses(job(1, 'pending')) };
-      expect(await judged(answers)).toBe(PENDING);
-      const green = { [STATUS]: () => statuses(job(1, 'success')) };
+    test('only a run for this pull request counts, by someone whose work may land', async () => {
+      const jobs = [ran('success')];
+      for (const run of [
+        push('success', {}, 'copy'),
+        push('success', { trigger_user: MALLORY }),
+        push('success', { trigger_event: 'workflow_dispatch' }),
+        push('success', { event_payload: '' }),
+        pulled(4, 'success', { event_payload: '{"number":2}' }),
+        pulled(4, 'success', { trigger_event: 'pull_request_target' }, 'own'),
+      ])
+        expect(await ofRuns([run], jobs, job(1, 'success'))).toContain(
+          'does not count: run 4 of Forgejo Actions is not the newest one for this pull request',
+        );
+      for (const run of [
+        pulled(4, 'success', {}, 'feat/below'),
+        pulled(4, 'success', { trigger_event: 'pull_request_target' }),
+      ])
+        expect(await ofRuns([run], jobs, job(1, 'success'))).toBe(GREEN);
+      // Nor does a foreign run count against it.
+      const foreign = push('failure', { index_in_repo: 5 }, 'copy');
+      const runs = [foreign, push('success')];
+      expect(
+        await ofRuns(runs, jobs, job(1, 'success'), job(2, 'failure', at(5))),
+      ).toBe(GREEN);
+    });
+
+    test('of one workflow file the newest run counts, of several the worst', async () => {
+      const event = 'pull_request';
+      const context = { context: 'ci / check (pull_request)' };
+      const jobs = [4, 5].map((run) =>
+        ran('success', { run_number: run, event }),
+      );
+      const states = [4, 5].map((run) =>
+        job(run, 'success', { ...context, ...at(run) }),
+      );
+      const both = async (...runs: object[]): Promise<string> =>
+        ofRuns(runs, jobs, ...states);
+      const twin = { workflow_id: 'twin.yml' };
+      expect(await both(pulled(4, 'failure'), pulled(5, 'success'))).toBe(
+        GREEN,
+      );
+      expect(await both(pulled(5, 'failure'), pulled(4, 'success'))).toBe(RED);
+      expect(await both(pulled(5, 'success', twin), pulled(4, 'failure'))).toBe(
+        RED,
+      );
+      expect(await both(pulled(5, 'success', twin), pulled(4, 'success'))).toBe(
+        GREEN,
+      );
+    });
+
+    test('its jobs are asked for only once they decide, nothing where Actions are off', async () => {
+      const runs = (): Answers => ({
+        '/actions/runs': pages({ workflow_runs: [push('success')] }),
+      });
+      const waits = { ...runs(), [STATUS]: () => statuses(job(1, 'pending')) };
+      expect(await judged(waits)).toBe(PENDING);
+      const green = { ...runs(), [STATUS]: () => statuses(job(1, 'success')) };
       expect(await judged(green)).toStartWith(
         'GET repos/octo/app/actions/tasks: 404',
       );
+      expect(await of('success')).toBe(GREEN);
+      const on = { '': { ...REPO, has_actions: true } };
+      expect(
+        await judged({ ...on, [STATUS]: () => statuses('success') }),
+      ).toStartWith('GET repos/octo/app/actions/runs: 404');
     });
   });
 
@@ -327,6 +431,26 @@ describe('the checks of a head on Forgejo', () => {
     expect(await judged({ ...green, '/pulls/1': never })).toBe(
       'DIRTY CONFLICTING failure',
     );
+  });
+
+  test('a scheduled merge is found behind pages the server left empty', async () => {
+    const entry = { id: 7, type: 'pull_scheduled_merge', user: MALLORY };
+    const said = [[{ id: 1, type: 'comment' }], NOTHING, NOTHING, [entry]];
+    let asked = 0;
+    const timeline = (): Response => {
+      const page = said[asked] ?? NOTHING;
+      asked += 1;
+      const total = Array.isArray(page) ? page.length : 0;
+      return Response.json(page, {
+        headers: { 'x-total-count': String(total) },
+      });
+    };
+    const by = await withServer(
+      { '/issues/1/timeline': timeline },
+      async (host) => host.scheduledBy(1),
+    );
+    expect(by).toEqual(MALLORY);
+    expect(asked).toBe(7);
   });
 
   test('a PR without a branch (AGit) counts as one from a fork', async () => {

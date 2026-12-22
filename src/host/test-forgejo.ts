@@ -3,7 +3,7 @@
  * when `LOOPFACTORY_FORGEJO_TEST_URL` and `LOOPFACTORY_FORGEJO_TEST_TOKEN`
  * name one to try it on, a real one too: then the fake cannot drift. The token
  * needs `write:repository`, `write:user`, `write:organization` and
- * `read:issue`, and so does the one of a second user,
+ * `write:issue`, and so does the one of a second user,
  * `LOOPFACTORY_FORGEJO_TEST_OTHER_TOKEN`; each run makes repos of its own and
  * deletes them.
  */
@@ -32,8 +32,8 @@ export function forgejoServers(): [string, () => TestServer][] {
       'the fake',
       () => {
         const fake = fakeForgejo(TOKEN, undefined, OTHER_TOKEN);
-        const runJob = async (repo: string): Promise<void> => {
-          fake.runJobs(repo, 'success');
+        const runJob = async (repo: string, end: JobEnd): Promise<void> => {
+          fake.endRun(repo, end);
           return Promise.resolve();
         };
         return { ...served(fake.url, TOKEN, OTHER_TOKEN), fake, runJob };
@@ -52,7 +52,7 @@ function served(url: string, token: string, other: string): TestServer {
     fake: undefined,
     api,
     apiOfOther: apiAs(url, other),
-    runJob: async (repo) => runJob(url, api, repo),
+    runJob: async (repo, end) => runJob(url, api, repo, end),
   };
 }
 
@@ -74,8 +74,13 @@ function apiAs(url: string, token: string): Api {
   };
 }
 
-/** Takes the next job of `repo` as a runner would and says that it went well, without running it. */
-async function runJob(url: string, api: Api, repo: string): Promise<void> {
+/** Takes the job of `repo` that waits longest as a runner would and says how it ended, without running it. */
+async function runJob(
+  url: string,
+  api: Api,
+  repo: string,
+  end: JobEnd,
+): Promise<void> {
   const say = async (
     call: string,
     body: unknown,
@@ -105,7 +110,8 @@ async function runJob(url: string, api: Api, repo: string): Promise<void> {
   if (!isRecord(task)) throw new Error('no job waits');
   const now = new Date().toISOString();
   const times = { startedAt: now, stoppedAt: now };
-  const state = { id: task.id, result: 'RESULT_SUCCESS', ...times };
+  const result = `RESULT_${end.toUpperCase()}`;
+  const state = { id: task.id, result, ...times };
   await say('UpdateTask', { state }, login);
 }
 
@@ -119,9 +125,11 @@ export interface TestServer {
   /** A request that must succeed. */
   readonly api: Api;
   readonly apiOfOther: Api;
-  /** Ends the job that waits in `repo` with success. */
-  readonly runJob: (repo: string) => Promise<void>;
+  /** Ends the job of `repo` that waits longest. */
+  readonly runJob: (repo: string, end: JobEnd) => Promise<void>;
 }
+
+type JobEnd = 'success' | 'failure';
 
 type Api = (
   method: string,

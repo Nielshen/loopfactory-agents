@@ -165,8 +165,7 @@ async function judged(
   // Its base may even be gone, and with it what that requires.
   if (pr.state !== 'OPEN' || unsure())
     return { ...pr, checks: 'failure', mergeStateStatus: 'DIRTY' };
-  const { headRefOid: head, baseRefName: base } = pr;
-  const found = await checksOf(server, head, base, await land());
+  const found = await checksOf(server, pr, await land());
   const clean = found.checks === 'success' && !pr.isDraft;
   return { ...pr, ...found, mergeStateStatus: clean ? 'CLEAN' : 'BLOCKED' };
 }
@@ -262,7 +261,7 @@ function described(path: string, value: unknown): PullRequest {
  * its owner alone, and of them only `trustedAccounts` when it names anyone.
  */
 async function landing(server: Server): Promise<Landing> {
-  const { isPrivate, owner } = await repoSettings(server);
+  const { isPrivate, hasActions, owner } = await repoSettings(server);
   const org = `orgs/${encodeURIComponent(owner.login)}`;
   const answer = await request(server, 'GET', org);
   const ofUser = answer.status === 404;
@@ -273,6 +272,7 @@ async function landing(server: Server): Promise<Landing> {
   const { trustedAccounts = [] } = server;
   return {
     isPrivate,
+    hasActions,
     refusal: ({ id }) => {
       if (!ids.has(id))
         return 'is no member of the organisation that owns the repo';
@@ -292,6 +292,7 @@ async function repoSettings(server: Server): Promise<RepoSettings> {
     defaultBranch: body.default_branch,
     deletesBranch: body.default_delete_branch_after_merge === true,
     isPrivate: body.private === true,
+    hasActions: body.has_actions === true,
     owner: userOf(path, body.owner),
   };
 }
@@ -314,5 +315,6 @@ interface RepoSettings {
   /** The repo's setting that a merge deletes the head branch. */
   readonly deletesBranch: boolean;
   readonly isPrivate: boolean;
+  readonly hasActions: boolean;
   readonly owner: User;
 }

@@ -181,7 +181,7 @@ async function polled<T>(
 
 function unknownPusher(host: Host, { number, branch, head }: Push): StackStop {
   return new StackStop(
-    `${host.name}'s activity of ${branch} does not say who pushed ${head.slice(0, 12)}, the head of #${number}; run again later`,
+    `${host.name}'s activity of ${branch} does not say who pushed ${head.slice(0, 12)}, the head of #${number}; run again later${host.name === 'Forgejo' ? ". The activity of a member who hides it is shown only to that member's token and an admin's" : ''}`,
   );
 }
 

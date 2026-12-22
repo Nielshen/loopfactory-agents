@@ -43,6 +43,8 @@ export interface ForgejoHost extends CodeHost {
 /** What decides on Forgejo whose work may land in a repo. */
 export interface Landing {
   readonly isPrivate: boolean;
+  /** Forgejo Actions are on in the repo. */
+  readonly hasActions: boolean;
   /** Why an account's work may not land, after "who"; undefined when it may. */
   readonly refusal: (user: User) => string | undefined;
 }
