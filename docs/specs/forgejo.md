@@ -85,16 +85,19 @@ and the words and exit code of a failure; it is green on the code before the mov
 client of the right server; `src/host/forgejo.ts` is Forgejo's, over REST with `fetch`.
 
 - **Host:** in CI as in step 1, with `FORGEJO_API_URL`. Locally the host of `origin`: `github.com`
-  (an alias of the SSH configuration too), the host in `GH_HOST`, and a repo without a server go to
+  (an alias of the SSH configuration too), `*.ghe.com`, the host in `GH_HOST`, and a repo without a server go to
   `gh`; any other host is Forgejo only when `FORGEJO_URL` names the same one. Otherwise the call
   stops and says so. No server is probed. So a checkout whose `origin` is elsewhere no longer gets
   an answer of `gh` from another remote.
 - **Token:** `FORGEJO_TOKEN`, sent only to the server of `origin`, and locally only over https or to
-  this machine. No program that `exec` starts gets it in its environment, no message shows it, and
-  redirects are not followed. Forgejo repeats an unknown token in its refusal (401), so every
+  this machine, never over plain http through a proxy. No child process gets it in its environment,
+  not even a command that `slot` runs; no message shows it, and redirects are not followed. Forgejo repeats an unknown token in its refusal (401), so every
   answer is cleaned before it is shown.
-- **Lists:** the API filters by state only, so a verb reads all open pull requests once, and the
-  closed ones only when no open one has the branch. Pull requests from forks are left out.
+- **Lists:** the API filters by state only, so a verb reads all open pull requests once. The closed
+  ones are read only when no open one has the branch and a closed one counts, newest first up to the
+  first match. A list that needs more than 40 requests is an error. Pull requests from forks are
+  left out; of several open ones of a branch the newest is taken, and the verb says so.
+- **Rules:** `pr-body` and `pr-title` skip when the server cannot be asked, and their notice says why.
 - **Proof:** `forgejo-contract.test.ts` runs against a fake in `check`, and against a real server when
   `LOOPFACTORY_FORGEJO_TEST_URL` and `LOOPFACTORY_FORGEJO_TEST_TOKEN` are set, so the fake cannot
   drift. Another test searches all output, and the environment of every child, for the token.

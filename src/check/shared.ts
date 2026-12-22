@@ -33,7 +33,7 @@ const PRIVATE_ENV = [
   'LOOPFACTORY_PRIVATE_NAMES',
   'LOOPFACTORY_PRIVATE_NAMES_FILE',
 ];
-/** Forgejo's token: `src/host/forgejo.ts` sends it itself, so no command `exec` starts gets it. */
+/** Forgejo's token: `src/host/forgejo-api.ts` sends it itself, so no child process gets it (`withoutToken`). */
 export const FORGEJO_TOKEN = 'FORGEJO_TOKEN';
 
 /**
@@ -159,7 +159,7 @@ export async function exec(
       ...(signal === undefined || group ? {} : { signal }),
       ...(group ? { detached: true } : {}),
       cwd: options.cwd,
-      env: { ...withoutPrivateNames(env), [FORGEJO_TOKEN]: undefined },
+      env: childEnv(env),
       stdin:
         options.stdin === undefined
           ? 'ignore'
@@ -242,6 +242,20 @@ async function readOutput(path: string): Promise<string> {
   } catch {
     return '';
   }
+}
+
+/** The environment of a child process: without the private names and Forgejo's token. */
+export function childEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  return withoutToken(withoutPrivateNames(env));
+}
+
+/** `env` without Forgejo's token, for a child that may see the private names. */
+export function withoutToken(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  return { ...env, [FORGEJO_TOKEN]: undefined };
 }
 
 export function withoutPrivateNames(

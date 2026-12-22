@@ -12,6 +12,7 @@ export interface DescriptionHost extends Pick<
   readonly pullRequest: <F extends keyof Description>(
     ref: number | string | undefined,
     fields: readonly F[],
+    only?: 'open',
   ) => Promise<Pick<Description, F> | undefined>;
   readonly pullRequestsOnto: <F extends keyof Description>(
     branch: string,
@@ -22,11 +23,13 @@ export interface DescriptionHost extends Pick<
 export interface CodeHost {
   /**
    * The PR of a number, the newest of a head branch, or without `ref` the one
-   * of the checked-out branch; undefined when there is none.
+   * of the checked-out branch; undefined when there is none. With `only`, a
+   * host need not look for a branch's PR that is no longer open.
    */
   readonly pullRequest: <F extends Field>(
     ref: number | string | undefined,
     fields: readonly F[],
+    only?: 'open',
   ) => Promise<Pick<PullRequest, F> | undefined>;
   /** The title of the checked-out branch's PR; undefined when it cannot be read. */
   readonly currentTitle: () => Promise<string | undefined>;
@@ -78,6 +81,11 @@ export class HostError extends Error {
     super(`${command}: ${detail}`);
     this.command = command;
     this.detail = detail;
+  }
+
+  /** Whether `gh` failed, not the choice of the host or another one. */
+  get isOfGh(): boolean {
+    return this.command.startsWith('gh ');
   }
 }
 

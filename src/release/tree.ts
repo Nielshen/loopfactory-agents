@@ -8,7 +8,7 @@
  * notes, and the list itself is the subject of the artifact attestation.
  */
 import { createHash } from 'node:crypto';
-import { exec } from '../check/shared.ts';
+import { exec, withoutToken } from '../check/shared.ts';
 
 /** The asset name of the list. */
 export const TREE_FILE = 'plugin-tree.sha256';
@@ -67,6 +67,7 @@ async function blobContents(
 ): Promise<Uint8Array[]> {
   const child = Bun.spawn(['git', 'cat-file', '--batch'], {
     cwd: root,
+    env: withoutToken(process.env),
     stdin: new TextEncoder().encode(
       objects.map((object) => `${object}\n`).join(''),
     ),

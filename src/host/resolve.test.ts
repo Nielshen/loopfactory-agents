@@ -2,11 +2,15 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { exec } from '../check/shared.ts';
+import { checkPrBody } from '../check/pr-body.ts';
+import { checkTitle, prTitle } from '../check/pr-title.ts';
+import { childEnv, exec } from '../check/shared.ts';
 import { handoff } from '../handoff.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 import { DESCRIPTION } from './code-host.ts';
+import type { DescriptionHost } from './code-host.ts';
 import { fakeForgejo } from './fake-forgejo.ts';
+import { request } from './forgejo-api.ts';
 import { codeHost } from './resolve.ts';
 
 const TOKEN = 'fa'.repeat(20);
@@ -70,15 +74,23 @@ async function outcome(
 
 describe('the server of a checkout', () => {
   test('is GitHub for github.com, its SSH aliases, GH_HOST and a repo without a server', async () => {
-    for (const origin of [
+    const origins = [
       'https://github.com/octo/app.git',
       'git@github.com:octo/app.git',
       'work:octo/app.git',
       'ssh://git@ssh.github.com:443/octo/app.git',
+      'git+ssh://git@github.com/octo/app.git',
+      'git://github.com/octo/app.git',
+      'https://octo.ghe.com/octo/app.git',
+      'file:///srv/git/app.git',
       '/srv/git/app.git',
       undefined,
-    ])
-      expect(await outcome(origin, { FORGEJO_URL: fake.url })).toBe('gh');
+    ];
+    // At once: each starts several programs, and a busy machine is slow at that.
+    const outcomes = await Promise.all(
+      origins.map(async (origin) => outcome(origin, { FORGEJO_URL: fake.url })),
+    );
+    expect(outcomes).toEqual(origins.map(() => 'gh'));
     const own = 'https://github.example.org/octo/app';
     expect(await outcome(own, { GH_HOST: 'github.example.org' })).toBe('gh');
     const ci = { GITHUB_ACTIONS: 'true' };
@@ -100,6 +112,10 @@ describe('the server of a checkout', () => {
     ).toBe(
       'FORGEJO_URL: it names code.example.org, but origin is on code.example.org:8443',
     );
+    for (const scheme of ['git', 'git+ssh', 'ssh'])
+      expect(
+        await outcome(`${scheme}://code.example.org:29418/octo/app`),
+      ).toStartWith('the server of origin: code.example.org is not github.com');
   });
 
   test('takes only a safe address', async () => {
@@ -114,6 +130,32 @@ describe('the server of a checkout', () => {
     expect(await outcome(origin, { FORGEJO_URL: 'code' })).toContain(
       'not an http address',
     );
+  });
+
+  test('is not asked over plain http through a proxy', async () => {
+    const vars = { FORGEJO_URL: fake.url, HTTP_PROXY: 'http://127.0.0.1:9' };
+    const origin = `${fake.url}/octo/none`;
+    expect(await outcome(origin, vars)).toStartWith(
+      'HTTP_PROXY: the token would go to the proxy in the clear',
+    );
+    const direct = { ...vars, NO_PROXY: 'example.org, 127.0.0.1' };
+    expect(await outcome(origin, direct)).toStartWith(
+      'GET repos/octo/none: 404',
+    );
+  });
+
+  test('is named by the rules that skip because of it', async () => {
+    const { cwd, env } = await checkout('https://code.example.org/octo/app');
+    const reason = 'code.example.org is not github.com';
+    const rules = { headings: [], handoff: false };
+    const body = (await checkPrBody(cwd, rules, env)).notices;
+    expect(body).toHaveLength(2);
+    expect(body[0]).toContain(reason);
+    expect(body[1]).toBe('no pull request body: skipped');
+    const title = (await checkTitle(prTitle({ env, root: cwd }))).notices;
+    expect(title).toHaveLength(2);
+    expect(title[0]).toContain(reason);
+    expect(title[1]).toBe('no pull request title: skipped');
   });
 
   test('in Forgejo Actions is the one of the runner, if origin is on it too', async () => {
@@ -133,10 +175,39 @@ describe('the server of a checkout', () => {
   });
 });
 
+describe('a child process', () => {
+  test('is started without the token everywhere in the CLI', async () => {
+    const source = join(import.meta.dir, '..');
+    const starts: string[] = [];
+    for (const file of new Bun.Glob('**/*.ts').scanSync(source)) {
+      if (/\.test\.ts$|\/fake-|test-preload/.test(file)) continue;
+      const text = await readFile(join(source, file), 'utf8');
+      for (const [call] of text.matchAll(
+        /^.*Bun\.spawn(?:Sync)?\([\s\S]*?^ *\}\);?$/gm,
+      ))
+        starts.push(
+          /env: (?:childEnv|withoutToken)\(|\.\.\.withoutToken\(/.test(call)
+            ? 'without'
+            : file,
+        );
+    }
+    // The review sandbox passes a list of names of its own, without this one.
+    expect(starts.filter((start) => start !== 'without')).toEqual([
+      'review-external/sandbox.ts',
+    ]);
+    expect(starts.length).toBeGreaterThan(10);
+    expect(childEnv({ A: '1', FORGEJO_TOKEN: TOKEN })).toEqual({ A: '1' });
+  });
+});
+
 describe('the Forgejo client', () => {
-  const api = async (path: string, body: unknown): Promise<Response> =>
+  const api = async (
+    path: string,
+    body: unknown,
+    method = 'POST',
+  ): Promise<Response> =>
     fetch(`${fake.url}/api/v1/${path}`, {
-      method: 'POST',
+      method,
       headers: { authorization: `token ${TOKEN}` },
       body: JSON.stringify(body),
     });
@@ -161,6 +232,73 @@ describe('the Forgejo client', () => {
         (page) => `GET repos/octo/paged/pulls?state=open&limit=50&page=${page}`,
       ),
     );
+  });
+
+  /** A repo with one PR per title from `feat/a`, the first `closed` of them closed. */
+  async function repoWith(
+    name: string,
+    titles: readonly string[],
+    closed = 0,
+  ): Promise<{ host: DescriptionHost; warned: string[] }> {
+    await api('user/repos', { name });
+    for (const [index, title] of titles.entries()) {
+      const head = title === 'other' ? 'feat/other' : 'feat/a';
+      const pr = { head, base: 'main', title, body: '' };
+      await api(`repos/octo/${name}/pulls`, pr);
+      if (index < closed)
+        await api(
+          `repos/octo/${name}/pulls/${index + 1}`,
+          { state: 'closed' },
+          'PATCH',
+        );
+    }
+    const { cwd, env } = await checkout(`${fake.url}/octo/${name}`);
+    const warned: string[] = [];
+    const host = codeHost({
+      cwd,
+      env: { ...env, FORGEJO_URL: fake.url },
+      warn: (line) => warned.push(line),
+    });
+    return { host, warned };
+  }
+
+  test('takes the newest of several open PRs and says so; a hole in the list hides none', async () => {
+    const { host, warned } = await repoWith('several', ['x', 'broken', 'x']);
+    expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(3);
+    expect(warned).toEqual(['feat/a has several open PRs; taking #3, not #1']);
+  });
+
+  test('stops at the first closed PR of a branch, asks for none when only an open one counts', async () => {
+    const { host } = await repoWith('closed', ['x', 'x', 'other'], 3);
+    let from = fake.requests.length;
+    expect(
+      await host.pullRequest(undefined, DESCRIPTION, 'open'),
+    ).toBeUndefined();
+    expect(fake.requests.slice(from)).toEqual([
+      'GET repos/octo/closed/pulls?state=open&limit=50&page=1',
+    ]);
+    from = fake.requests.length;
+    expect((await host.pullRequest('feat/a', DESCRIPTION))?.number).toBe(2);
+    expect(fake.requests.slice(from)).toEqual([
+      'GET repos/octo/closed/pulls?state=closed&limit=50&page=1',
+      'GET repos/octo/closed/pulls?state=closed&limit=50&page=2',
+    ]);
+  });
+
+  test('ends a list that takes too many requests with an error', async () => {
+    const titles = Array.from({ length: 41 }, () => 'other');
+    const { host } = await repoWith('long', titles);
+    expect(host.pullRequestsOnto('main', DESCRIPTION)).rejects.toThrow(
+      'the list is not read to its end after 40 pages',
+    );
+  });
+
+  test('prints nothing of an answer that is not from Forgejo', async () => {
+    const env = { FORGEJO_TOKEN: TOKEN };
+    const server = { cwd: '/', env, api: `${fake.url}/api/v1`, repo: 'x/y' };
+    const answer = await request(server, 'GET', 'repos/octo/proxied');
+    expect(answer.status).toBe(502);
+    expect(answer.message).toBe('an answer that is not from Forgejo');
   });
 
   test('gives the token to no child process, and says when there is none', async () => {

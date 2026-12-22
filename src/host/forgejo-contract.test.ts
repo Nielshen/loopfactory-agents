@@ -202,6 +202,20 @@ describe.each(servers)('Forgejo, %s', (_name, start) => {
     expect(await host.pullRequestsForCommit('0'.repeat(40))).toEqual([]);
   });
 
+  test('a list has the newest first', async () => {
+    const response = await fetch(
+      `${url}/api/v1/repos/${repo}/pulls?state=all`,
+      {
+        headers: { authorization: `token ${token}` },
+      },
+    );
+    const entries: unknown = await response.json();
+    const numbers = Array.isArray(entries)
+      ? entries.map((entry: unknown) => (isRecord(entry) ? entry.number : 0))
+      : [];
+    expect(numbers).toEqual([3, 2, 1]);
+  });
+
   test('a body comes back as it was written', async () => {
     const body = 'Größe `$HOME` "x"\r\n\n<!-- a --> 🤖\n';
     await host.editPullRequest(3, { body });

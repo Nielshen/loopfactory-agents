@@ -26,7 +26,7 @@ import type {
   BrowserType,
   Page,
 } from 'playwright-core';
-import { isRecord } from '../check/shared.ts';
+import { isRecord, withoutToken } from '../check/shared.ts';
 import { harnessFacts } from '../harness-facts.ts';
 import type { Adapter, AdapterFactory, TestRef } from './adapter.ts';
 import { SetupFailure } from './suite.ts';
@@ -270,7 +270,7 @@ export async function startServer(
   let proc: Subprocess;
   try {
     proc = Bun.spawn(command, {
-      env: { ...process.env, PORT: String(port) },
+      env: { ...withoutToken(process.env), PORT: String(port) },
       stdin: 'ignore',
       stdout: log,
       stderr: log,

@@ -25,15 +25,9 @@ export function codeHost(where: Where): DescriptionHost {
     return found;
   };
   return {
-    pullRequest: async (ref, fields) => (await host()).pullRequest(ref, fields),
-    currentTitle: async () => {
-      try {
-        return await (await host()).currentTitle();
-      } catch (error) {
-        if (error instanceof HostError) return undefined;
-        throw error;
-      }
-    },
+    pullRequest: async (ref, fields, only) =>
+      (await host()).pullRequest(ref, fields, only),
+    currentTitle: async () => (await host()).currentTitle(),
     pullRequestsOnto: async (branch, fields) =>
       (await host()).pullRequestsOnto(branch, fields),
     pullRequestsForCommit: async (sha) =>
@@ -78,7 +72,7 @@ async function resolveHost(where: Where): Promise<DescriptionHost> {
 
 /** Forgejo at `api`, if that is the server of `origin`: the token goes nowhere else. */
 function forgejoAt(
-  { cwd, env }: Where,
+  { cwd, env, warn }: Where,
   at: {
     origin: Origin | undefined;
     api: string;
@@ -89,7 +83,7 @@ function forgejoAt(
 ): DescriptionHost {
   const { origin, api, name, repo } = at;
   const server = parsed(api, name);
-  const host = origin?.ssh === true ? server.hostname : server.host;
+  const host = origin?.web === true ? server.host : server.hostname;
   if (origin?.host !== host)
     throw new HostError(
       name,
@@ -97,7 +91,7 @@ function forgejoAt(
     );
   if (repo === undefined || !/^[\w.-]+\/[\w.-]+$/.test(repo))
     throw new HostError('the server of origin', 'origin names no owner/repo');
-  return forgejoHost({ cwd, env, api, repo });
+  return forgejoHost({ cwd, env, api, repo, warn });
 }
 
 function parsed(url: string, name: string): URL {
@@ -110,7 +104,12 @@ function parsed(url: string, name: string): URL {
 }
 
 function isGithub(origin: Origin, env: Env): boolean {
-  return GITHUB.has(origin.host) || origin.host === env.GH_HOST?.toLowerCase();
+  const { host } = origin;
+  return (
+    GITHUB.has(host) ||
+    host.endsWith('.ghe.com') ||
+    host === env.GH_HOST?.toLowerCase()
+  );
 }
 
 /** The server and repo of the remote `origin`; undefined for none and for a local path. */
@@ -124,19 +123,25 @@ async function originOf(cwd: string, env: Env): Promise<Origin | undefined> {
   if (address !== undefined && /^https?:$/.test(address.protocol))
     return {
       host: address.host,
-      ssh: false,
+      web: true,
       repo: ownerAndName(address.pathname),
     };
-  const scp = SCP.exec(url);
-  const [name, path] =
-    address?.protocol === 'ssh:'
-      ? [address.hostname, address.pathname]
-      : [scp?.[1], scp?.[2] ?? ''];
-  if (name === undefined) return undefined;
+  // `ssh:`, `git+ssh:`, `git:` and the like name a host too; `file:` has none.
+  const named = address !== undefined && address.hostname !== '';
+  const scp = named ? undefined : SCP.exec(url);
+  const name = named ? address.hostname : scp?.[1];
+  if (name === undefined || address?.protocol === 'file:') return undefined;
   // The name may be an alias of the user's SSH configuration.
-  const config = await exec(['ssh', '-G', '--', name], { cwd, env });
-  const real = /^hostname (\S+)$/m.exec(config.stdout)?.[1] ?? name;
-  return { host: real.toLowerCase(), ssh: true, repo: ownerAndName(path) };
+  const ssh = !named || address.protocol.includes('ssh');
+  const config = ssh
+    ? await exec(['ssh', '-G', '--', name], { cwd, env })
+    : undefined;
+  const real = /^hostname (\S+)$/m.exec(config?.stdout ?? '')?.[1] ?? name;
+  return {
+    host: real.toLowerCase(),
+    web: false,
+    repo: ownerAndName(named ? address.pathname : (scp?.[2] ?? '')),
+  };
 }
 
 /** The last two parts of a path, without `.git`; a server may live under a path of its host. */
@@ -154,13 +159,16 @@ interface Where {
   readonly env: Env;
   /** `owner/name`, instead of the repo of `origin`. */
   readonly repo?: string | undefined;
+  /** Hears what a caller should know of the choice of a PR. */
+  readonly warn?: ((line: string) => void) | undefined;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 interface Origin {
-  /** With its port, except for SSH, whose port is another one than the web's. */
+  /** With its port on http, which is the web's; the port of another address is not. */
   readonly host: string;
-  readonly ssh: boolean;
+  /** An http address. */
+  readonly web: boolean;
   readonly repo: string | undefined;
 }

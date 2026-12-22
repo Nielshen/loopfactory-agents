@@ -22,6 +22,10 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
       const url = new URL(request.url);
       const path = url.pathname.replace('/api/v1/', '');
       requests.push(`${request.method} ${path}${url.search}`);
+      if (path === 'repos/octo/proxied')
+        return new Response('<html>\u001b[2Jbad gateway</html>', {
+          status: 502,
+        });
       const sent = request.headers.get('authorization')?.replace('token ', '');
       if (sent !== token)
         return failed(401, `access token does not exist [sha: ${sent ?? ''}]`);
@@ -135,7 +139,11 @@ export function fakeForgejo(token: string, pageCap = 50): FakeForgejo {
       .toReversed();
     const size = Math.min(Number(query.get('limit') ?? 30), pageCap);
     const from = (Number(query.get('page') ?? 1) - 1) * size;
-    return Response.json(all.slice(from, from + size).map(shown), {
+    const entries = all
+      .slice(from, from + size)
+      // What Forgejo lists for a PR it cannot load.
+      .map((pull) => (pull.title === 'broken' ? undefined : shown(pull)));
+    return Response.json(entries, {
       headers: { 'x-total-count': String(all.length) },
     });
   }

@@ -78,7 +78,7 @@ import { checkLoosened } from './check/loosened.ts';
 import { checkManifestNames } from './check/manifest-names.ts';
 import { checkPins } from './check/pins.ts';
 import { checkPrBody } from './check/pr-body.ts';
-import { checkPrTitle, prTitle } from './check/pr-title.ts';
+import { checkTitle, prTitle, titleOrNone } from './check/pr-title.ts';
 import { checkPrivate, privateNames } from './check/private.ts';
 import { checkPromptTdd } from './check/prompt-tdd.ts';
 import {
@@ -395,9 +395,11 @@ async function runRules(
       checkBranch(await branchName(root, env), await pinnedBranch(root, env)),
     ),
     safely('base', async () => checkBase(root, env)),
-    safely('pr-title', async () => checkPrTitle(await title)),
+    safely('pr-title', async () => checkTitle(title)),
     safely('pr-body', async () => checkPrBody(root, config.prBody, env)),
-    safely('caused-by', async () => checkCausedBy(await title, root, env)),
+    safely('caused-by', async () =>
+      checkCausedBy(await titleOrNone(title), root, env),
+    ),
     safely('workflows', async () => checkWorkflows(root)),
     safely('private', async () =>
       checkPrivate(root, {

@@ -17,7 +17,7 @@ import { mkdtemp, realpath, rm, rmdir, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import type { Io } from './check.ts';
-import { exec, toolBin, withoutPrivateNames } from './check/shared.ts';
+import { childEnv, exec, toolBin } from './check/shared.ts';
 import { classify, normalize, withoutPaths } from './red/classify.ts';
 import type { RunnerOutput } from './red/classify.ts';
 import { appendRedRecord, formatForPr, toRecord } from './red/record.ts';
@@ -201,7 +201,7 @@ async function spawn(
 ): Promise<SpawnResult> {
   const child = Bun.spawn([...command], {
     cwd,
-    env: withoutPrivateNames(env),
+    env: childEnv(env),
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

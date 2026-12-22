@@ -34,7 +34,11 @@ export async function stackOf(
   const below: Description[] = [];
   let current = start;
   while (current.baseRefName !== '' && seen.size < MAX_STACK) {
-    const parent = await host.pullRequest(current.baseRefName, DESCRIPTION);
+    const parent = await host.pullRequest(
+      current.baseRefName,
+      DESCRIPTION,
+      'open',
+    );
     if (parent?.state !== 'OPEN' || seen.has(parent.number) || !inIssue(parent))
       break;
     seen.add(parent.number);

@@ -109,6 +109,9 @@ export async function handoff(
       cwd,
       env,
       repo: options.repo,
+      warn: (line) => {
+        io.error(`handoff: warning: ${line}`);
+      },
     }),
     rules: agentRules(
       (await readHarnessConfig(await repoRoot(cwd, env))).prBody,

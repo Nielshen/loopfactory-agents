@@ -34,7 +34,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Io } from './check.ts';
-import { isRecord } from './check/shared.ts';
+import { isRecord, withoutToken } from './check/shared.ts';
 import { repoResolver } from './usage/repo.ts';
 import { statePath } from './usage/state.ts';
 
@@ -99,7 +99,7 @@ export async function slot(
   }
   const child = Bun.spawn([...options.command], {
     cwd,
-    env,
+    env: withoutToken(env),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
   const forward = (signal: NodeJS.Signals): void => {
@@ -298,6 +298,7 @@ function alive(owner: Owner): boolean {
 /** The start time `ps` reports for a process; undefined when it cannot tell. */
 function startTime(pid: number): string | undefined {
   const result = Bun.spawnSync(['ps', '-o', 'lstart=', '-p', String(pid)], {
+    env: withoutToken(process.env),
     stdout: 'pipe',
     stderr: 'ignore',
   });
