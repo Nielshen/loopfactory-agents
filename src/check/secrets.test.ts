@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmod, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import {
@@ -66,7 +66,7 @@ describe('checkSecrets', () => {
     SCANS_TIMEOUT_MS,
   );
 
-  test('scans only the staged changes in staged mode', async () => {
+  test('scans only the staged files in staged mode', async () => {
     const root = await repoWith(
       'config.ts',
       `export const token = '${FAKE_TOKEN}';\n`,
@@ -74,6 +74,100 @@ describe('checkSecrets', () => {
     expect((await checkSecrets(root, 'staged')).findings).toEqual([]);
     await exec(['git', 'add', 'config.ts'], { cwd: root });
     expect((await checkSecrets(root, 'staged')).findings).toHaveLength(1);
+  });
+});
+
+describe('the staged files, whatever git makes of their diff', () => {
+  const LEAK = `const t = '${FAKE_TOKEN}';\n`;
+  const git = async (root: string, ...args: string[]): Promise<void> => {
+    const { code, stderr } = await exec(['git', ...args], { cwd: root });
+    if (code !== 0) throw new Error(stderr);
+  };
+  const stagedIn = async (root: string): Promise<string[]> =>
+    (await checkSecrets(root, 'staged')).findings.map(
+      ({ file, message }) => `${file ?? ''}: ${message}`,
+    );
+  const FOUND = ['config.ts: possible secret (github-pat), redacted'];
+
+  test.each([
+    ['color.ui', 'always'],
+    ['color.diff', 'always'],
+    ['diff.noprefix', 'true'],
+    ['diff.mnemonicPrefix', 'true'],
+    ['diff.external', 'true'],
+    ['diff.hide.textconv', 'true'],
+    ['diff.hide.command', 'true'],
+  ])('%s = %s', async (key, value) => {
+    const root = await repoWith('config.ts', LEAK);
+    await writeFile(join(root, '.git/info/attributes'), '*.ts diff=hide\n');
+    await git(root, 'config', key, value);
+    await git(root, 'add', 'config.ts');
+    expect(await stagedIn(root)).toEqual(FOUND);
+  });
+
+  test('a binary attribute and a NUL byte', async () => {
+    const marked = await repoWith('config.ts', LEAK);
+    await writeFile(join(marked, '.gitattributes'), '*.ts binary\n');
+    await git(marked, 'add', '.');
+    expect(await stagedIn(marked)).toEqual(FOUND);
+    const nul = await repoWith('config.ts', `\u0000\u0001\n${LEAK}`);
+    await git(nul, 'add', '.');
+    expect(await stagedIn(nul)).toEqual(FOUND);
+  });
+
+  test('as the index holds them, not the work tree', async () => {
+    const root = await repoWith('config.ts', LEAK);
+    await git(root, 'add', '.');
+    await writeFile(join(root, 'config.ts'), 'clean\n');
+    await writeFile(join(root, 'other.ts'), LEAK);
+    expect(await stagedIn(root)).toEqual(FOUND);
+    await git(root, 'add', 'config.ts');
+    expect(await stagedIn(root)).toEqual([]);
+  });
+
+  test('in a folder, with a name of other letters, beside a deletion and a link', async () => {
+    const root = await repoWith('gone.ts', LEAK);
+    await git(root, 'add', '.');
+    const id = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
+    await git(root, ...id, 'commit', '-q', '-m', 'init');
+    await git(root, 'rm', '-q', 'gone.ts');
+    await mkdir(join(root, 'größe "x"'));
+    await writeFile(join(root, 'größe "x"/ü.ts'), LEAK);
+    await symlink('nowhere', join(root, 'link'));
+    await git(root, 'add', '.');
+    expect(await stagedIn(root)).toEqual([
+      'größe "x"/ü.ts: possible secret (github-pat), redacted',
+    ]);
+  });
+
+  test("keep the repo's .gitleaksignore", async () => {
+    const root = await repoWith('config.ts', LEAK);
+    await git(root, 'add', '.');
+    await writeFile(join(root, '.gitleaksignore'), 'config.ts:github-pat:1\n');
+    expect(await stagedIn(root)).toEqual([]);
+    expect((await checkSecrets(root, 'files')).findings).toEqual([]);
+  });
+});
+
+describe('files that hide from the scan', () => {
+  test('a file that cannot be read is a finding', async () => {
+    const root = await repoWith('locked.ts', 'x\n');
+    await chmod(join(root, 'locked.ts'), 0);
+    expect((await checkSecrets(root, 'files')).findings).toEqual([
+      {
+        file: 'locked.ts',
+        message: 'cannot be read, so not scanned for secrets',
+      },
+    ]);
+  });
+
+  test('a name in decomposed letters keeps its leak', async () => {
+    const name = 'prüf.ts'.normalize('NFD');
+    const root = await repoWith(name, `const t = '${FAKE_TOKEN}';\n`);
+    const { findings } = await checkSecrets(root, 'files');
+    expect(findings.map(({ file }) => file?.normalize())).toEqual([
+      'prüf.ts'.normalize(),
+    ]);
   });
 });
 
@@ -159,7 +253,7 @@ describe('a scan that fails is a finding, never a pass', () => {
       'staged',
     );
     expect(findings).toHaveLength(1);
-    expect(findings[0]?.message).toContain('git diff --staged');
+    expect(findings[0]?.message).toContain('git diff failed');
   });
 
   test(

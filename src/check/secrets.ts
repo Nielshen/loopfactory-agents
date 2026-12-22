@@ -1,17 +1,21 @@
 /**
  * Secret rule (docs/plan/open-source.md, section 13): gitleaks at a pinned version with the
  * harness's `.gitleaks.toml`. `files` scans the repo's files (ignored ones
- * are dropped from the result); `staged` scans only the staged changes and
- * is the one local hook (ADR 0005). Secrets are redacted in every message.
+ * are dropped from the result); `staged` scans only the staged files, whole
+ * and as the index holds them, and is the one local hook (ADR 0005). Secrets are redacted in every message.
  *
  * gitleaks is a pinned binary, not an npm package: CI installs the release
  * archive and checks its SHA-256; CONTRIBUTING.md says how to install it
  * locally. A missing or other version is a finding, never a silent pass, and
  * so is a scan that failed or whose report cannot be read.
  */
+import { access, constants, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exec, isRecord, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
+import { writeStagedFiles } from './staged-files.ts';
 
 export const GITLEAKS_VERSION = '8.30.1';
 const RULE = 'secrets';
@@ -35,28 +39,65 @@ export async function checkSecrets(
         };
   if (versionFinding !== undefined)
     return { rule: RULE, findings: [versionFinding], notices: [] };
-  const failed = (reason: string): RuleResult => ({
-    rule: RULE,
-    findings: [{ message: `gitleaks failed: ${reason}` }],
-    notices: [],
-  });
-  if (mode === 'staged') {
-    // gitleaks reads the diff from this command and reports no leaks when it fails.
-    const diff = await exec(
-      ['git', 'diff', '-U0', '--no-ext-diff', '--staged', '.'],
-      { cwd: root },
-    );
-    if (diff.code !== 0)
-      return failed(`git diff --staged: ${diff.stderr.trim()}`);
+  const scanner = { binary, config, root };
+  try {
+    const findings =
+      mode === 'staged' ? await stagedLeaks(scanner) : await leaksIn(scanner);
+    return { rule: RULE, findings, notices: [] };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      rule: RULE,
+      findings: [{ message: `the scan for secrets failed: ${reason}` }],
+      notices: [],
+    };
   }
-  const target =
-    mode === 'staged' ? ['git', '--pre-commit', '--staged'] : ['dir'];
-  const scan = await exec(
+}
+
+/** The leaks of the staged files, scanned as plain files in a directory of their own. */
+async function stagedLeaks(scanner: Scanner): Promise<Finding[]> {
+  const dir = await mkdtemp(join(tmpdir(), 'loopfactory-staged-'));
+  try {
+    return await scan(scanner, await writeStagedFiles(scanner.root, dir));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** The leaks in the repo's files, and a finding for each file nobody could scan. */
+async function leaksIn(scanner: Scanner): Promise<Finding[]> {
+  const leaks = await scan(scanner, scanner.root);
+  const files = await repoFiles(scanner.root);
+  // gitleaks spells a name as the disk does, git on macOS composed (`ü` as one letter).
+  const names = new Map(files.map((file) => [file.normalize(), file]));
+  const unread = await Promise.all(
+    files.map(async (file) =>
+      access(join(scanner.root, file), constants.R_OK).then(
+        () => [],
+        () => [{ file, message: 'cannot be read, so not scanned for secrets' }],
+      ),
+    ),
+  );
+  return [
+    ...leaks.flatMap((leak) => {
+      if (leak.file === undefined) return [leak];
+      const file = names.get(leak.file.normalize());
+      return file === undefined ? [] : [{ ...leak, file }];
+    }),
+    ...unread.flat(),
+  ];
+}
+
+/** The leaks gitleaks reports below `dir`; throws when it could not scan. */
+async function scan(scanner: Scanner, dir: string): Promise<Finding[]> {
+  const result = await exec(
     [
-      binary,
-      ...target,
+      scanner.binary,
+      'dir',
       '--config',
-      config,
+      scanner.config,
+      '--gitleaks-ignore-path',
+      scanner.root,
       '--exit-code',
       String(LEAKS_FOUND),
       '--no-banner',
@@ -67,23 +108,16 @@ export async function checkSecrets(
       '-',
       '.',
     ],
-    { cwd: root },
+    { cwd: dir },
   );
-  if (scan.code !== 0 && scan.code !== LEAKS_FOUND)
-    return failed(scan.stderr.trim() || `exit ${scan.code}`);
-  const leaks = parseReport(scan.stdout);
-  if (leaks === undefined) return failed('it wrote no report that can be read');
-  if (scan.code === LEAKS_FOUND && leaks.length === 0)
-    return failed('it found leaks, and its report names none');
-  if (mode === 'staged') return { rule: RULE, findings: leaks, notices: [] };
-  const files = new Set(await repoFiles(root));
-  return {
-    rule: RULE,
-    findings: leaks.filter(
-      (leak) => leak.file === undefined || files.has(leak.file),
-    ),
-    notices: [],
-  };
+  if (result.code !== 0 && result.code !== LEAKS_FOUND)
+    throw new Error(result.stderr.trim() || `exit ${result.code}`);
+  const leaks = parseReport(result.stdout);
+  if (leaks === undefined)
+    throw new Error('it wrote no report that can be read');
+  if (result.code === LEAKS_FOUND && leaks.length === 0)
+    throw new Error('it found leaks, and its report names none');
+  return leaks;
 }
 
 export function gitleaksVersionFinding(output: string): Finding | undefined {
@@ -117,3 +151,9 @@ function parseReport(stdout: string): Finding[] | undefined {
 }
 
 type ScanMode = 'files' | 'staged';
+
+interface Scanner {
+  readonly binary: string;
+  readonly config: string;
+  readonly root: string;
+}

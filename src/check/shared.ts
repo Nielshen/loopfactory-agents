@@ -103,6 +103,18 @@ export async function gitFile(
 }
 
 /**
+ * The paths a git command lists, as they are: without `-z` git quotes and
+ * escapes a name with other than ASCII letters. Throws when git fails.
+ */
+export async function gitPaths(
+  root: string,
+  [command = '', ...args]: readonly string[],
+): Promise<string[]> {
+  const listed = await gitOutput(root, [command, '-z', ...args]);
+  return listed.split('\0').filter((path) => path !== '');
+}
+
+/**
  * What a git command prints; throws when git fails, so that a rule which
  * reads a list of files never takes a failure for an empty list.
  */
@@ -113,9 +125,14 @@ export async function gitOutput(
   const result = await exec(['git', ...args], { cwd: root });
   if (result.code !== 0)
     throw new Error(
-      `git ${args[0] ?? ''} failed: ${result.stderr.trim() || `exit ${result.code}`}`,
+      `git ${args[0] ?? ''} failed: ${firstLines(result.stderr) || `exit ${result.code}`}`,
     );
   return result.stdout;
+}
+
+/** What went wrong, without the page of usage git prints after it. */
+function firstLines(text: string): string {
+  return text.trim().split('\n').slice(0, 3).join('\n');
 }
 
 /**
