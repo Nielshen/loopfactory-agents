@@ -21,7 +21,12 @@
     "skills/process/",
     "src/",
     "!**/*.test.ts",
-    "!src/machine/test-preload.ts",
+    "!src/lint-rules/harness.ts",
+    "!src/machine/test-{git,preload,temp}.ts",
+    "!src/placement/test-repos.ts",
+    "!src/quality/test-repo.ts",
+    "!src/stack/{fake-gh,fake-github,test-repo}.ts",
+    "!src/toolchains/test-rust-wasm.ts",
     "!src/**/fixtures/"
   ],
   "type": "module",

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { exec, isRecord, repoFiles } from './check/shared.ts';
 import {
   HARNESS_PACKAGE,
@@ -128,5 +128,18 @@ describe('the published package', () => {
         path === 'evals/history.jsonl',
     );
     expect(unwanted).toEqual([]);
+
+    // The test helpers stay out too, and no packed file misses one.
+    expect(files).not.toContain('src/stack/fake-gh.ts');
+    expect(files).not.toContain('src/machine/test-temp.ts');
+    const missing: string[] = [];
+    for (const path of files) {
+      if (!path.endsWith('.ts')) continue;
+      const text = await Bun.file(join(ROOT, path)).text();
+      for (const [, target = ''] of text.matchAll(/ from '(\.{1,2}\/[^']+)'/g))
+        if (!files.has(join(dirname(path), target)))
+          missing.push(`${path}: ${target}`);
+    }
+    expect(missing).toEqual([]);
   }, 30_000);
 });
