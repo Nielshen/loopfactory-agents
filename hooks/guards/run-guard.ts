@@ -512,20 +512,6 @@ function hasPackage(
   return false;
 }
 
-/** A directory and those around it, as long as there is time. */
-function* upwards(from: string, state: State): Generator<string> {
-  for (let dir = from; ; dir = dirname(dir)) {
-    inTime(state);
-    yield dir;
-    if (dirname(dir) === dir) return;
-  }
-}
-
-/** Ends the reading of a line that takes too long. */
-function inTime({ deadline }: State): void {
-  if (performance.now() > deadline) throw new Error('out of time');
-}
-
 function satisfies(manifest: string, range: string): boolean {
   if (!existsSync(manifest)) return false;
   const found: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
@@ -590,6 +576,20 @@ function hasScript(name: string, place: Place): boolean {
     }
   }
   return false;
+}
+
+/** A directory and those around it, as long as there is time. */
+function* upwards(from: string, state: State): Generator<string> {
+  for (let dir = from; ; dir = dirname(dir)) {
+    inTime(state);
+    yield dir;
+    if (dirname(dir) === dir) return;
+  }
+}
+
+/** Ends the reading of a line that takes too long. */
+function inTime({ deadline }: State): void {
+  if (performance.now() > deadline) throw new Error('out of time');
 }
 
 /** The answer for `npm create` and its like, which have no option against the download. */
