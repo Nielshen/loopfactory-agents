@@ -85,14 +85,14 @@ and the words and exit code of a failure; it is green on the code before the mov
 client of the right server; `src/host/forgejo.ts` is Forgejo's, over REST with `fetch`.
 
 - **Host:** in CI as in step 1, with `FORGEJO_API_URL`. Locally the host of `origin`: `github.com`
-  (an alias of the SSH configuration too), `*.ghe.com`, the host in `GH_HOST`, and a repo without a server go to
-  `gh`; any other host is Forgejo only when `FORGEJO_URL` names the same one. Otherwise the call
-  stops and says so. No server is probed. So a checkout whose `origin` is elsewhere no longer gets
-  an answer of `gh` from another remote.
+  (an alias of the SSH configuration too), `*.ghe.com`, the host in `GH_HOST`, and a repo without a
+  server go to `gh`; any other host is Forgejo only when `FORGEJO_URL` names the same one. Otherwise
+  the call stops and says so. No server is probed. So a checkout whose `origin` is elsewhere no
+  longer gets an answer of `gh` from another remote.
 - **Token:** `FORGEJO_TOKEN`, sent only to the server of `origin`, and locally only over https or to
   this machine, never over plain http through a proxy. No child process gets it in its environment,
-  not even a command that `slot` runs; no message shows it, and redirects are not followed. Forgejo repeats an unknown token in its refusal (401), so every
-  answer is cleaned before it is shown.
+  not even a command that `slot` runs; no message shows it, and redirects are not followed. Forgejo
+  repeats an unknown token in its refusal (401), so every answer is cleaned before it is shown.
 - **Lists:** the API filters by state only, so a verb reads all open pull requests once. The closed
   ones are read only when no open one has the branch and a closed one counts, newest first up to the
   first match. A list that needs more than 40 requests is an error. Pull requests from forks are
