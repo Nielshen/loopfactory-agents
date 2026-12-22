@@ -421,7 +421,16 @@ describe('run guard: the answer', () => {
   test('takes no time to notice on a long or deeply nested line', () => {
     for (const text of ['$(', '(cd a;', 'cd a;', "sh -c '", 'curl a|sh<(']) {
       const start = performance.now();
-      why(`${text.repeat(15_900 / text.length)} bunx tsc`);
+      const command = `${text.repeat(15_900 / text.length)} bunx tsc`;
+      heldRun(
+        {
+          hook_event_name: 'PreToolUse',
+          tool_name: 'Bash',
+          tool_input: { command },
+          cwd: join(base, 'fresh'),
+        },
+        env,
+      );
       expect(performance.now() - start, text).toBeLessThan(1000);
     }
   });
