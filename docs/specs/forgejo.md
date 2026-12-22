@@ -35,11 +35,14 @@ seam:** `issues sync`, the `review` sweep, reading reviews and comments.
 ## Step 1: `check` in Forgejo Actions (built)
 
 - **Which host runs the job** (`src/host/ci.ts`): the runner sets every `GITHUB_*` variable again as
-  `FORGEJO_*`, so `FORGEJO_ACTIONS=true` is asked before `GITHUB_ACTIONS=true`.
+  `FORGEJO_*`, so `FORGEJO_ACTIONS=true` is asked before `GITHUB_ACTIONS=true`. It is not believed
+  when `GITHUB_SERVER_URL` is `https://github.com`, and the CLI starts without the repo's `.env`
+  file, which a pull request could use to name another host, title or secret scanner.
 - **Base commit** (`baseCommit`): a pull request job checks out the pull request's head
   (`refs/pull/<n>/head`), not a merge commit, so `HEAD^1` would compare only the last commit. The
   base is the merge base with `origin/$GITHUB_BASE_REF`. That needs the full history
-  (`fetch-depth: 0`); without it there is no base, and the rules say so, as on GitHub.
+  (`fetch-depth: 0`). A pull request run without a base is a finding of the rule `base`, on GitHub
+  too, where `fetch-depth: 2` is enough; before, the rules that compare only noted that they skipped.
 - **Pull request or not:** a job checks a pull request when `GITHUB_BASE_REF` is set. The event name
   does not decide, because Forgejo names it `workflow_call` inside a called workflow. For the event
   `review_requested` Forgejo leaves the branch empty; the base is then the one with `main`.
@@ -52,7 +55,8 @@ seam:** `issues sync`, the `review` sweep, reading reviews and comments.
   `permissions`, so no such block is asked for in the first two. A subfolder of
   `.github/workflows/` is not read, as GitHub does not run it.
 - **`pins`:** `.forgejo/workflows/check.yml` may run the installed harness itself and then needs no
-  workflow pin; when it calls the harness's workflow, that pin is held to the same release.
+  workflow pin; each job that calls the harness's workflow is held to the same release. The file is
+  read as YAML; a call that cannot be read and a file that runs no check are findings.
 
 A real run must show that a checkout with `fetch-depth: 0` brings `origin/<target branch>`, that the
 event file has the shape the tests build from Forgejo's source, and that taking `WIP:` off a title
@@ -64,7 +68,7 @@ product for GitHub's CI stub.
 `CodeHost` (`src/host/code-host.ts`) is what the verbs know of the server; `src/host/github.ts`
 implements it with `gh`. Its users are `handoff`, `stack`, `sweep` and the rules `pr-body` and
 `pr-title`. `src/host/gh-arguments.test.ts` pins the exact arguments of every `gh` call they make
-and the words of a failure; it was written and green before the calls moved.
+and the words and exit code of a failure; it is green on the code before the move too.
 
 - There is one `PullRequest` type. A caller names the fields it reads and gets only those, so the
   GitHub side asks for no more than before; another host may fetch everything. `currentTitle` and

@@ -15,6 +15,7 @@ import { stack } from '../stack.ts';
 import { fakeGithub } from '../stack/fake-github.ts';
 import type { FakeGithub } from '../stack/fake-github.ts';
 import { tempRepo } from '../stack/test-repo.ts';
+import type { TempRepo } from '../stack/test-repo.ts';
 import { sweep } from '../sweep.ts';
 
 /** Git fixtures and fake `gh` calls take seconds; more under load. */
@@ -33,22 +34,7 @@ const SILENT = {
 /** `feat/a` (PR #1) under `feat/b` (PR #2), which is checked out in the worktree `b`. */
 async function pair(): Promise<Pair> {
   const gh = await fakeGithub('lf-gh-arguments-');
-  // The fake logs arguments only: note the repo each call names in GH_REPO,
-  // and fail the calls that match the pattern GH_FAILS.
-  const bin = join(gh.root, 'bin');
-  const log = join(gh.root, 'gh-repos');
-  await rename(join(bin, 'gh'), join(bin, 'fake'));
-  await writeFile(
-    join(bin, 'gh'),
-    [
-      '#!/bin/sh',
-      `echo "$GH_REPO" >> "${log}"`,
-      'case "$*" in $GH_FAILS) echo boom >&2; exit 1;; esac',
-      `exec "${join(bin, 'fake')}" "$@"`,
-      '',
-    ].join('\n'),
-  );
-  await chmod(join(bin, 'gh'), 0o755);
+  const log = await wrapGh(gh.root);
   const worktree = join(gh.root, 'b');
   for (const [branch, base] of [
     ['feat/a', 'main'],
@@ -74,6 +60,51 @@ async function pair(): Promise<Pair> {
     repos: async () =>
       new Set((await readFile(log, 'utf8')).split('\n').slice(0, -1)),
   };
+}
+
+/**
+ * Puts a script before the fake `gh` of `root`, which logs arguments only: it
+ * notes the repo each call names in GH_REPO, in the file it returns, and fails
+ * the calls that match the pattern GH_FAILS with the words of GH_SAYS.
+ */
+async function wrapGh(root: string): Promise<string> {
+  const bin = join(root, 'bin');
+  const log = join(root, 'gh-repos');
+  await rename(join(bin, 'gh'), join(bin, 'fake'));
+  await writeFile(
+    join(bin, 'gh'),
+    [
+      '#!/bin/sh',
+      `echo "$GH_REPO" >> "${log}"`,
+      'case "$*" in $GH_FAILS) echo "${GH_SAYS:-boom}" >&2; exit 1;; esac',
+      `exec "${join(bin, 'fake')}" "$@"`,
+      '',
+    ].join('\n'),
+  );
+  await chmod(join(bin, 'gh'), 0o755);
+  return log;
+}
+
+/** A repo with the plan `shop`, whose task T1 has a branch with a commit. */
+async function planned(): Promise<TempRepo> {
+  const repo = await tempRepo('lf-gh-arguments-');
+  const specs = join(repo.repo, 'docs', 'specs');
+  await mkdir(specs, { recursive: true });
+  await writeFile(
+    join(specs, 'shop.md'),
+    '---\ntype: spec\ntitle: "Shop"\n---\n\n# Shop\n\n- AC-1: A cart.\n',
+  );
+  await writeFile(
+    join(specs, 'shop.plan.yaml'),
+    'tasks:\n  - id: T1\n    goal: A cart\n    files: [src/cart.ts]\n    interface: "add(): void"\n    covers: [AC-1]\n',
+  );
+  await repo.git(['add', '.']);
+  await repo.git(['commit', '--quiet', '-m', 'docs: plan']);
+  await repo.git(['push', '--quiet', 'origin', 'main']);
+  await stack(['init', 'shop'], SILENT, repo.repo, repo.env);
+  const worktree = `${repo.repo}.worktrees/shop-t1`;
+  await repo.git(['commit', '--quiet', '--allow-empty', '-m', 'x'], worktree);
+  return repo;
 }
 
 /** The calls as lines: an argument with a space is quoted, a temp file has no folder. */
@@ -198,26 +229,7 @@ describe('the gh calls of stack and sweep', () => {
   test(
     'open looks for an open PR, then creates a draft; --repo goes to both',
     async () => {
-      const repo = await tempRepo('lf-gh-arguments-');
-      const specs = join(repo.repo, 'docs', 'specs');
-      await mkdir(specs, { recursive: true });
-      await writeFile(
-        join(specs, 'shop.md'),
-        '---\ntype: spec\ntitle: "Shop"\n---\n\n# Shop\n\n- AC-1: A cart.\n',
-      );
-      await writeFile(
-        join(specs, 'shop.plan.yaml'),
-        'tasks:\n  - id: T1\n    goal: A cart\n    files: [src/cart.ts]\n    interface: "add(): void"\n    covers: [AC-1]\n',
-      );
-      await repo.git(['add', '.']);
-      await repo.git(['commit', '--quiet', '-m', 'docs: plan']);
-      await repo.git(['push', '--quiet', 'origin', 'main']);
-      await stack(['init', 'shop'], SILENT, repo.repo, repo.env);
-      const worktree = `${repo.repo}.worktrees/shop-t1`;
-      await repo.git(
-        ['commit', '--quiet', '--allow-empty', '-m', 'x'],
-        worktree,
-      );
+      const repo = await planned();
       const args = ['open', 'shop', 'T1', '--repo', 'octo/app'];
       expect(await stack(args, SILENT, repo.repo, repo.env)).toBe(0);
       const calls = await repo.ghCalls();
@@ -324,7 +336,7 @@ describe('the gh calls of stack and sweep', () => {
 });
 
 describe('a failing gh call', () => {
-  /** The error lines of `run` on a fresh pair whose `gh` fails on `fails`. */
+  /** The exit code and error lines of `run` on a fresh pair whose `gh` fails on `fails`. */
   async function errors(
     fails: string,
     run: (gh: FakeGithub, io: Io, env: FakeGithub['env']) => Promise<number>,
@@ -335,8 +347,8 @@ describe('a failing gh call', () => {
       log: (): void => undefined,
       error: (l: string) => lines.push(l),
     };
-    await run(gh, io, { ...gh.env, GH_FAILS: fails });
-    return lines.join('\n');
+    const code = await run(gh, io, { ...gh.env, GH_FAILS: fails });
+    return `${code} ${lines.join('\n')}`;
   }
 
   const handoffOn =
@@ -361,17 +373,61 @@ describe('a failing gh call', () => {
     'keeps the words of handoff',
     async () => {
       expect(await errors('pr view*', handoffOn())).toBe(
-        'handoff: gh pr view feat/a: boom',
+        '1 handoff: gh pr view feat/a: boom',
       );
       expect(await errors('pr list*', handoffOn('--check'))).toBe(
-        'handoff: gh pr list: boom',
+        '1 handoff: gh pr list: boom',
       );
       expect(await errors('*PATCH*', handoffOn('--stack'))).toBe(
-        'handoff: gh api -X: boom',
+        '1 handoff: gh api -X: boom',
       );
       expect(await errors('*commits*', handoffOn('--line', 'a.ts:1'))).toBe(
-        'handoff: gh api: boom',
+        '1 handoff: gh api: boom',
       );
+    },
+    SLOW,
+  );
+
+  test(
+    'a commit GitHub does not know has no pull request',
+    async () => {
+      const { gh } = await pair();
+      const said: string[] = [];
+      const io = { ...SILENT, log: (line: string) => said.push(line) };
+      const env = {
+        ...gh.env,
+        GH_FAILS: '*commits*',
+        GH_SAYS: 'gh: No commit found for SHA: c0ffee0 (HTTP 422)',
+      };
+      expect(await handoff(['--line', 'a.ts:1'], io, gh.repo, env)).toBe(0);
+      const sha = (await gh.git(['rev-parse', 'feat/a'])).slice(0, 7);
+      expect(said).toEqual([
+        `Commit ${sha} feat: feat/a`,
+        `No PR found for commit ${sha}.`,
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
+    'keeps the words of stack open',
+    async () => {
+      const repo = await planned();
+      await wrapGh(repo.root);
+      const said: string[] = [];
+      const io = { ...SILENT, error: (line: string) => said.push(line) };
+      for (const call of ['list', 'create']) {
+        const env = { ...repo.env, GH_FAILS: `pr ${call}*` };
+        said.push(
+          String(await stack(['open', 'shop', 'T1'], io, repo.repo, env)),
+        );
+      }
+      expect(said).toEqual([
+        'stack open: T1: gh pr list: boom',
+        '1',
+        'stack open: T1: gh pr create: boom',
+        '1',
+      ]);
     },
     SLOW,
   );
@@ -380,16 +436,16 @@ describe('a failing gh call', () => {
     'keeps the words of stack merge',
     async () => {
       expect(await errors('pr view*', mergeOn)).toStartWith(
-        'stack merge: gh pr view 1 failed:\nboom\n',
+        '1 stack merge: gh pr view 1 failed:\nboom\n',
       );
       expect(await errors('pr list*', mergeOn)).toStartWith(
-        'stack merge: gh pr list: boom\n',
+        '1 stack merge: gh pr list: boom\n',
       );
       expect(await errors('pr merge*', mergeOn)).toStartWith(
-        'stack merge: gh pr merge 1 failed (required checks or reviews may be pending; run again once they pass):\nboom\nStopped at: merge #1',
+        '1 stack merge: gh pr merge 1 failed (required checks or reviews may be pending; run again once they pass):\nboom\nStopped at: merge #1',
       );
       expect(await errors('pr edit*', mergeOn)).toStartWith(
-        'stack merge: #2 is pushed, but its base is not main\nStopped at: restack #2',
+        '1 stack merge: #2 is pushed, but its base is not main\nStopped at: restack #2',
       );
     },
     SLOW,
@@ -399,16 +455,16 @@ describe('a failing gh call', () => {
     'keeps the words of delete-branch and sweep',
     async () => {
       expect(await errors('api repos*', removeOn)).toBe(
-        'stack delete-branch: gh api repos/{owner}/{repo}: no default branch (boom)',
+        '1 stack delete-branch: gh api repos/{owner}/{repo}: no default branch (boom)',
       );
       expect(await errors('*DELETE*', removeOn)).toBe(
-        'stack delete-branch: gh api -X: boom',
+        '1 stack delete-branch: gh api -X: boom',
       );
       const swept = await errors('pr list*', async (gh, io, env) =>
         sweep([], io, gh.repo, env),
       );
       expect(swept).toBe(
-        'sweep: no PR list (boom): only idle worktrees are judged',
+        '0 sweep: no PR list (boom): only idle worktrees are judged',
       );
     },
     SLOW,

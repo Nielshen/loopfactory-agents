@@ -1,2 +1,4 @@
 #!/usr/bin/env -S bun --no-env-file
+// Without the `.env` of the folder it runs in: in a pull request that file is
+// the change's own (src/env-file.test.ts). A start that names bun passes the flag itself.
 import '../src/cli.ts';

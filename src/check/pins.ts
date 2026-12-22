@@ -138,12 +138,10 @@ export function pinFindings(
     ]),
     ['renovate.json', 'preset tag', pins.preset?.repo, pins.preset?.ref],
   ];
-  const findings: Finding[] = (pins.forgejo?.problems ?? []).map(
-    (problem) => ({
-      file: FORGEJO_WORKFLOW,
-      message: `the check workflow ${problem}`,
-    }),
-  );
+  const findings: Finding[] = (pins.forgejo?.problems ?? []).map((problem) => ({
+    file: FORGEJO_WORKFLOW,
+    message: `the check workflow ${problem}`,
+  }));
   if (packagePin.gitTag !== undefined)
     findings.push({
       file: 'package.json',

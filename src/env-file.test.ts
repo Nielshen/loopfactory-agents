@@ -27,10 +27,7 @@ async function product(): Promise<Product> {
   );
   const bin = join(root, 'node_modules', '.bin');
   await mkdir(bin, { recursive: true });
-  await symlink(
-    join(HARNESS, 'bin', 'loopfactory'),
-    join(bin, 'loopfactory'),
-  );
+  await symlink(join(HARNESS, 'bin', 'loopfactory'), join(bin, 'loopfactory'));
   return { root, scanner, scanned: async () => Bun.file(ran).exists() };
 }
 

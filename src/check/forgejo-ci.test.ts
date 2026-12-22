@@ -188,9 +188,9 @@ describe('the base commit of a pull request on Forgejo', () => {
     };
     expect((await red(github)).join('\n')).toContain('fetch-depth: 2');
     expect(await red({ ...github, GITHUB_EVENT_NAME: 'push' })).toEqual([]);
-    expect(
-      await red({ ...github, GITHUB_EVENT_NAME: 'merge_group' }),
-    ).toEqual([]);
+    expect(await red({ ...github, GITHUB_EVENT_NAME: 'merge_group' })).toEqual(
+      [],
+    );
     expect(await red({})).toEqual([]);
   });
 
@@ -357,12 +357,14 @@ describe('pins of a product on Forgejo', () => {
       expect(await messages({ [file]: text })).toEqual([
         `${file}: the Forgejo workflow pin (job check) aaaaaaaaaaaa is not the commit of v0.2.0 (c0ffee011111)`,
       ]);
-      expect(
-        await messages({ [file]: text.replaceAll(other, SHA) }),
-      ).toEqual([]);
+      expect(await messages({ [file]: text.replaceAll(other, SHA) })).toEqual(
+        [],
+      );
     }
     const second = `${calls(SHA)}  again:\n    uses: ${path}@${other} # v0.2.0\n`;
-    expect((await messages({ [file]: second })).join()).toContain('(job again)');
+    expect((await messages({ [file]: second })).join()).toContain(
+      '(job again)',
+    );
     const branch = `jobs:\n  check:\n    uses: ${path}@main\n`;
     expect((await messages({ [file]: branch })).join()).toContain(
       'full 40-character commit SHA',
