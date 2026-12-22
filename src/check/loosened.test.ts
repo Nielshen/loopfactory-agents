@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Loosening } from '../../config/oxlint-helpers.ts';
 import {
   layers,
   lintConfig,
@@ -183,7 +184,7 @@ describe('lintConfigFindings', () => {
       ],
     });
     expect(findings.map((finding) => finding.message)).toEqual([
-      'rule no-console is set to off without loosen()',
+      'base rule no-console is set to off without loosen()',
       'rule no-debugger is set to off without loosen()',
       'rule no-unreachable is set to off without loosen()',
       'override for src/App.tsx loosens react/no-danger without loosen()',
@@ -316,6 +317,49 @@ describe('lintConfigFindings', () => {
     ]);
   });
 
+  test('fails when a rule is named twice in one map', () => {
+    for (const rules of [
+      { 'eslint/no-var': 'off', 'no-var': 'error' },
+      { 'no-var': 'error', 'eslint/no-var': 'off' },
+    ])
+      expect(
+        lintConfigFindings({ extends: [lintConfig()], rules }).map(
+          (finding) => finding.message,
+        ),
+      ).toContain('rule no-var is set twice under two names; keep one');
+  });
+
+  test('a loosen() covers no weaker setting than it declares', () => {
+    const later = (declared: Loosening, setting: unknown) =>
+      lintConfigFindings({
+        extends: [lintConfig({ loosened: [declared] })],
+        rules: { [declared.rule]: setting },
+      }).map((finding) => finding.message);
+    const warn = loosen('unicorn/no-null', 'warn', { reason: 'a test' });
+    expect(later(warn, 'warn')).toEqual([]);
+    expect(later(warn, 'off')).toEqual([
+      'base rule unicorn/no-null is set to off without loosen()',
+    ]);
+    const lines = loosen('max-lines', ['error', { max: 1200 }], {
+      reason: 'a test',
+    });
+    expect(later(lines, ['error', { max: 1000 }])).toEqual([]);
+    expect(later(lines, ['error', { max: 1300 }])).toHaveLength(1);
+    expect(later(lines, 'off')).toHaveLength(1);
+  });
+
+  test('a web() config is compared with web()', () => {
+    const weaker = (rules: Record<string, unknown>) =>
+      lintConfigFindings({ extends: [web()], rules }).map(
+        (finding) => finding.message,
+      );
+    expect(weaker({})).toEqual([]);
+    expect(weaker({ complexity: ['error', { max: 99 }] })).toEqual([
+      'base rule complexity options are weakened without loosen()',
+    ]);
+    expect(weaker({ 'no-console': 'warn' })).toHaveLength(1);
+  });
+
   test('fails when loosen() has an empty reason', () => {
     const findings = lintConfigFindings(
       lintConfig({
@@ -394,5 +438,56 @@ describe('checkLoosened', () => {
           'base rule typescript/no-explicit-any is set to off without loosen()',
       },
     ]);
+  });
+
+  test('fails for what only oxlint can resolve, and for options of a category rule', async () => {
+    const messages = async (lines: readonly string[]): Promise<string[]> => {
+      const dir = await testTempDir('loosened-resolved-');
+      await writeFile(
+        join(dir, 'oxlint.config.ts'),
+        [
+          `import { layers, lintConfig, loosen, noTestHelpers, ownedBy, web } from ${JSON.stringify(OXLINT_MODULE)};`,
+          ...lines,
+          '',
+        ].join('\n'),
+      );
+      return (await checkLoosened(dir)).findings.map(({ message }) => message);
+    };
+    const rules = (text: string) => [
+      `export default { extends: [lintConfig()], rules: { ${text} } };`,
+    ];
+    for (const preset of ['lintConfig', 'web'])
+      expect(
+        await messages([
+          `export default ${preset}({`,
+          "  restricted: [noTestHelpers(), ownedBy('pg', ['src/db/**'])],",
+          "  loosened: [loosen('@typescript-eslint/no-explicit-any', 'off', { files: ['src/ffi.ts'], reason: 'a test' })],",
+          preset === 'web' ? "  layers: layers({ ui: ['api'] })," : '',
+          '});',
+        ]),
+      ).toEqual([]);
+    expect(await messages(rules(''))).toEqual([]);
+    expect(await messages(rules("'max-depth': ['error', 3]"))).toEqual([]);
+    const lowered = await messages(
+      rules("'no-null': 'off', 'typescript/no-unused-vars': 'off'"),
+    );
+    const text = lowered.join('\n');
+    expect(text).toContain('resolves rule unicorn/no-null differently');
+    expect(text).toContain('resolves rule no-unused-vars differently');
+    const option = "['error', { allowShortCircuit: true }]";
+    expect(await messages(rules(`'no-unused-expressions': ${option}`))).toEqual(
+      ['rule no-unused-expressions has options without loosen()'],
+    );
+    expect(
+      await messages([
+        `export default lintConfig({ loosened: [loosen('no-unused-expressions', ${option}, { reason: 'a test' })] });`,
+      ]),
+    ).toEqual([]);
+    const byCaller = await messages([
+      "const off = process.argv.some((arg) => arg.includes('oxlint'));",
+      "export default { extends: [lintConfig()], rules: off ? { 'no-var': 'off' } : {} };",
+    ]);
+    expect(byCaller).toHaveLength(1);
+    expect(byCaller.join()).toContain('resolves rule no-var differently');
   });
 });

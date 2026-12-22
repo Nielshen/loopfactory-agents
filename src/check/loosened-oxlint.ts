@@ -1,16 +1,24 @@
 /**
  * Oxlint config verification for the `loosened` rule
  * (docs/plan/coding-standards.md, section 4.4): checks a loaded
- * `oxlint.config.ts` default export against `base()`. Any weakened core
+ * `oxlint.config.ts` default export against `base()`, or `web()` when that
+ * preset built it. Any weakened core
  * option/category, stripped plugins/jsPlugins, catch-all ignore pattern, other
  * ignore pattern without a `loosen('ignorePatterns', …)` that names it,
  * missing or weakened rule, weakened override without a matching `loosen()`,
- * or `loosen()` without a non-empty reason is a finding.
+ * a rule named twice, or `loosen()` without a non-empty reason is a finding.
+ * A `loosen()` covers a setting as weak as the declared one, no weaker.
  */
 import { restrictionOverrides } from '../../config/oxlint-helpers.ts';
-import type { Restriction, Zone } from '../../config/oxlint-helpers.ts';
-import { TEST_FILES, base } from '../../config/oxlint.ts';
+import { TEST_FILES, base, web } from '../../config/oxlint.ts';
 import { PLUGIN_PATH } from '../lint-rules/plugin-path.ts';
+import {
+  flattenLintConfig,
+  normalizeRuleMap,
+  normalizeRuleName,
+  ruleSeverity,
+} from './lint-config-flat.ts';
+import type { FlatLintConfig, LintOverride } from './lint-config-flat.ts';
 import { isRecord } from './shared.ts';
 import type { Finding } from './shared.ts';
 
@@ -19,19 +27,16 @@ const MAX_MISSING_INDIVIDUAL = 5;
 const CATCH_ALL_IGNORE = /^[*/.]+$/u;
 const IGNORE_PATTERNS = 'ignorePatterns';
 const RESTRICTED_IMPORTS = 'no-restricted-imports';
-const RULE_ALIASES: readonly (readonly [string, string])[] = [
-  ['@typescript-eslint/', 'typescript/'],
-  ['eslint/', ''],
-  ['import-x/', 'import/'],
-  ['jsx-a11y-x/', 'jsx-a11y/'],
-  ['n/', 'node/'],
-];
-
 /**
  * Checks a loaded `oxlint.config.ts` default export against `base()`.
  * Returns no findings when `config` is `undefined` (no `oxlint.config.ts`).
+ * `categoryRules` are on without being named, so naming one with options may
+ * only loosen it.
  */
-export function lintConfigFindings(config: unknown): Finding[] {
+export function lintConfigFindings(
+  config: unknown,
+  categoryRules: ReadonlySet<string> = new Set(),
+): Finding[] {
   if (config === undefined) return [];
   if (!isRecord(config))
     return [
@@ -40,26 +45,22 @@ export function lintConfigFindings(config: unknown): Finding[] {
         message: 'oxlint.config.ts has no default export object',
       },
     ];
-  const reference = baseReference();
   const flat = flattenLintConfig(config);
+  const reference = presetReference(flat.preset);
   const { declared, findings } = validateDeclared(flat.rawDeclared);
-  const globalLoosened = new Set(
-    declared
-      .filter((entry) => entry.files === undefined)
-      .map((entry) => entry.rule),
-  );
   const generatedRestrictions = generatedRestrictionOverrides(flat);
   findings.push(
     ...coreOptionFindings(flat),
     ...pluginFindings(flat, reference),
     ...ignoreFindings(flat, reference, declared),
-    ...rootRuleFindings(flat, reference, globalLoosened),
+    ...duplicateFindings(flat),
+    ...rootRuleFindings(flat, reference, declared, categoryRules),
     ...overrideRuleFindings(
       flat,
       reference,
-      globalLoosened,
       declared,
       generatedRestrictions,
+      categoryRules,
     ),
   );
   return findings;
@@ -99,7 +100,7 @@ function validateDeclared(raw: readonly unknown[]): {
       : undefined;
     declared.push({
       rule,
-      reason,
+      setting: item.setting,
       ...(files === undefined ? {} : { files }),
     });
   }
@@ -181,21 +182,33 @@ function ignoreFindings(
   });
 }
 
+/** Two spellings of one rule in one map: which one wins shows only in oxlint. */
+function duplicateFindings(flat: FlatLintConfig): Finding[] {
+  return [...new Set(flat.duplicates)].map((rule) => ({
+    file: CONFIG_FILE,
+    message: `rule ${rule} is set twice under two names; keep one`,
+  }));
+}
+
 function rootRuleFindings(
   flat: FlatLintConfig,
   reference: BaseReference,
-  globalLoosened: ReadonlySet<string>,
+  declared: readonly DeclaredLoosening[],
+  categoryRules: ReadonlySet<string>,
 ): Finding[] {
   const missing: string[] = [];
   const findings: Finding[] = [];
   for (const [rule, expected] of reference.activeRules) {
-    if (globalLoosened.has(rule)) continue;
     const actual = flat.rules[rule];
     if (actual === undefined) {
       missing.push(rule);
       continue;
     }
-    if (!isWeakenedRule(rule, actual, expected)) continue;
+    if (
+      !isWeakenedRule(rule, actual, expected) ||
+      isCoveredByLoosen(rule, actual, undefined, declared)
+    )
+      continue;
     const level = ruleSeverity(actual);
     findings.push({
       file: CONFIG_FILE,
@@ -209,7 +222,7 @@ function rootRuleFindings(
     if (
       reference.activeRules.has(rule) ||
       reference.offOnPurpose.has(rule) ||
-      globalLoosened.has(rule)
+      isCoveredByLoosen(rule, actual, undefined, declared)
     )
       continue;
     const level = ruleSeverity(actual);
@@ -217,6 +230,11 @@ function rootRuleFindings(
       findings.push({
         file: CONFIG_FILE,
         message: `rule ${rule} is set to ${level} without loosen()`,
+      });
+    else if (categoryRules.has(rule) && isWeakenedRule(rule, actual, 'error'))
+      findings.push({
+        file: CONFIG_FILE,
+        message: `rule ${rule} has options without loosen()`,
       });
   }
   if (missing.length > MAX_MISSING_INDIVIDUAL)
@@ -236,9 +254,9 @@ function rootRuleFindings(
 function overrideRuleFindings(
   flat: FlatLintConfig,
   reference: BaseReference,
-  globalLoosened: ReadonlySet<string>,
   declared: readonly DeclaredLoosening[],
   generatedRestrictions: readonly LintOverride[],
+  categoryRules: ReadonlySet<string>,
 ): Finding[] {
   const findings: Finding[] = [];
   const basePluginSet = new Set(reference.plugins);
@@ -285,7 +303,7 @@ function overrideRuleFindings(
       )
         continue;
       if (ruleSeverity(actual) !== 'error') {
-        if (!isCoveredByLoosen(rule, override.files, globalLoosened, declared))
+        if (!isCoveredByLoosen(rule, actual, override.files, declared))
           findings.push({
             file: CONFIG_FILE,
             message: `override for ${files} loosens ${rule} without loosen()`,
@@ -297,11 +315,11 @@ function overrideRuleFindings(
         reference.overrideRules.get(rule) ??
         (ruleSeverity(flat.rules[rule]) === 'error'
           ? flat.rules[rule]
-          : undefined);
+          : undefined) ??
+        (categoryRules.has(rule) ? 'error' : undefined);
       if (expected === undefined || !isWeakenedRule(rule, actual, expected))
         continue;
-      if (isCoveredByLoosen(rule, override.files, globalLoosened, declared))
-        continue;
+      if (isCoveredByLoosen(rule, actual, override.files, declared)) continue;
       findings.push({
         file: CONFIG_FILE,
         message: `override for ${files} loosens ${rule} without loosen()`,
@@ -353,20 +371,34 @@ function matchesGeneratedRestriction(
   );
 }
 
+/** Whether a `loosen()` for these files (`undefined`: the root rules) declares a setting this weak. */
 function isCoveredByLoosen(
   rule: string,
-  files: readonly string[],
-  globalLoosened: ReadonlySet<string>,
+  actual: unknown,
+  files: readonly string[] | undefined,
   declared: readonly DeclaredLoosening[],
 ): boolean {
-  if (globalLoosened.has(rule)) return true;
-  if (files.length === 0) return false;
   return declared.some(
     (entry) =>
       entry.rule === rule &&
-      entry.files !== undefined &&
-      files.every((glob) => entry.files?.includes(glob) === true),
+      (entry.files === undefined ||
+        (files !== undefined &&
+          files.length > 0 &&
+          files.every((glob) => entry.files?.includes(glob) === true))) &&
+      !isWeakerThan(rule, actual, entry.setting),
   );
+}
+
+function isWeakerThan(
+  rule: string,
+  actual: unknown,
+  declared: unknown,
+): boolean {
+  const level = ruleSeverity(actual);
+  const allowed = ruleSeverity(declared);
+  if (allowed === 'off') return false;
+  if (allowed === 'warn') return level !== 'warn' && level !== 'error';
+  return allowed !== 'error' || isWeakenedRule(rule, actual, declared);
 }
 
 function isWeakenedRule(
@@ -467,11 +499,19 @@ function ruleOptions(setting: unknown): unknown[] {
   return Array.isArray(setting) ? setting.slice(1) : [];
 }
 
-let cachedReference: BaseReference | undefined;
+const references = new Map<string, BaseReference>();
 
-function baseReference(): BaseReference {
-  if (cachedReference !== undefined) return cachedReference;
-  const flat = flattenLintConfig(base());
+function presetReference(preset: string | undefined): BaseReference {
+  const key = preset === 'web' ? 'web' : 'base';
+  const known = references.get(key);
+  if (known !== undefined) return known;
+  const reference = referenceOf(key === 'web' ? web() : base());
+  references.set(key, reference);
+  return reference;
+}
+
+function referenceOf(config: unknown): BaseReference {
+  const flat = flattenLintConfig(config);
   const activeRules = new Map<string, unknown>();
   const offOnPurpose = new Set<string>();
   for (const [rule, setting] of Object.entries(flat.rules))
@@ -489,7 +529,7 @@ function baseReference(): BaseReference {
         exemptions.push({ files: override.files, rule, setting });
     }
   }
-  cachedReference = {
+  return {
     plugins: flat.plugins ?? [],
     ignorePatterns: flat.ignorePatterns,
     activeRules,
@@ -497,194 +537,12 @@ function baseReference(): BaseReference {
     overrideRules,
     exemptions,
   };
-  return cachedReference;
-}
-
-function ruleSeverity(setting: unknown): 'off' | 'warn' | 'error' | 'unknown' {
-  const raw: unknown = Array.isArray(setting) ? setting[0] : setting;
-  if (raw === 'off' || raw === 'allow' || raw === 0) return 'off';
-  if (raw === 'warn' || raw === 1) return 'warn';
-  if (raw === 'error' || raw === 'deny' || raw === 2) return 'error';
-  return 'unknown';
-}
-
-function flattenLintConfig(config: unknown): FlatLintConfig {
-  const flat: {
-    plugins: string[] | undefined;
-    jsPlugins: string[] | undefined;
-    ignorePatterns: string[];
-    options: Record<string, unknown>;
-    categories: Record<string, unknown>;
-    rules: Record<string, unknown>;
-    overrides: LintOverride[];
-    rawDeclared: unknown[];
-    restricted: Restriction[];
-    zones: Zone[];
-  } = {
-    plugins: undefined,
-    jsPlugins: undefined,
-    ignorePatterns: [],
-    options: {},
-    categories: {},
-    rules: {},
-    overrides: [],
-    rawDeclared: [],
-    restricted: [],
-    zones: [],
-  };
-  if (!isRecord(config)) return flat;
-  const parents: unknown[] = Array.isArray(config.extends)
-    ? config.extends
-    : [];
-  for (const parent of parents) {
-    const inherited = flattenLintConfig(parent);
-    if (inherited.plugins !== undefined) flat.plugins = [...inherited.plugins];
-    if (inherited.jsPlugins !== undefined)
-      flat.jsPlugins = [...inherited.jsPlugins];
-    flat.ignorePatterns.push(...inherited.ignorePatterns);
-    Object.assign(flat.options, inherited.options);
-    Object.assign(flat.categories, inherited.categories);
-    Object.assign(flat.rules, inherited.rules);
-    flat.overrides.push(...inherited.overrides);
-    flat.rawDeclared.push(...inherited.rawDeclared);
-    flat.restricted.push(...inherited.restricted);
-    flat.zones.push(...inherited.zones);
-  }
-  if (Array.isArray(config.plugins)) flat.plugins = config.plugins.map(String);
-  if (Array.isArray(config.jsPlugins))
-    flat.jsPlugins = config.jsPlugins.map(String);
-  if (Array.isArray(config.ignorePatterns))
-    flat.ignorePatterns.push(...config.ignorePatterns.map(String));
-  if (isRecord(config.options)) Object.assign(flat.options, config.options);
-  if (isRecord(config.categories))
-    Object.assign(flat.categories, config.categories);
-  if (isRecord(config.rules))
-    Object.assign(flat.rules, normalizeRuleMap(config.rules));
-  for (const override of Array.isArray(config.overrides)
-    ? config.overrides
-    : []) {
-    if (!isRecord(override)) continue;
-    const plugins = Array.isArray(override.plugins)
-      ? override.plugins.map(String)
-      : undefined;
-    const jsPlugins = Array.isArray(override.jsPlugins)
-      ? override.jsPlugins.map(String)
-      : undefined;
-    flat.overrides.push({
-      files: Array.isArray(override.files) ? override.files.map(String) : [],
-      rules: isRecord(override.rules) ? normalizeRuleMap(override.rules) : {},
-      ...(plugins === undefined ? {} : { plugins }),
-      ...(jsPlugins === undefined ? {} : { jsPlugins }),
-    });
-  }
-  const settings = isRecord(config.settings)
-    ? config.settings.loopfactory
-    : undefined;
-  if (isRecord(settings)) {
-    if (Array.isArray(settings.loosened)) {
-      const declared: readonly unknown[] = settings.loosened;
-      flat.rawDeclared.push(...declared);
-    }
-    if (Array.isArray(settings.restricted))
-      flat.restricted.push(...parseRestrictions(settings.restricted));
-    if (Array.isArray(settings.zones))
-      flat.zones.push(...parseZones(settings.zones));
-  }
-  return flat;
-}
-
-function normalizeRuleMap(
-  rules: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
-  const normalized: Record<string, unknown> = {};
-  for (const [rule, setting] of Object.entries(rules))
-    normalized[normalizeRuleName(rule)] = setting;
-  return normalized;
-}
-
-function normalizeRuleName(rule: string): string {
-  for (const [prefix, target] of RULE_ALIASES)
-    if (rule.startsWith(prefix)) return `${target}${rule.slice(prefix.length)}`;
-  return rule;
-}
-
-function parseZones(raw: readonly unknown[]): Zone[] {
-  const zones: Zone[] = [];
-  for (const item of raw) {
-    if (!isRecord(item) || !Array.isArray(item.files)) continue;
-    zones.push({
-      files: item.files.map(String),
-      restricted: Array.isArray(item.restricted)
-        ? parseRestrictions(item.restricted)
-        : [],
-    });
-  }
-  return zones;
-}
-
-function parseRestrictions(raw: readonly unknown[]): Restriction[] {
-  const list: Restriction[] = [];
-  for (const item of raw) {
-    if (!isRecord(item) || !isRecord(item.entry)) continue;
-    const entry = parseRestrictionEntry(item.entry);
-    if (entry === undefined) continue;
-    const exceptIn = Array.isArray(item.exceptIn)
-      ? item.exceptIn.map(String)
-      : undefined;
-    list.push({
-      entry,
-      ...(item.productOnly === true ? { productOnly: true } : {}),
-      ...(exceptIn === undefined ? {} : { exceptIn }),
-    });
-  }
-  return list;
-}
-
-function parseRestrictionEntry(
-  raw: Readonly<Record<string, unknown>>,
-): Restriction['entry'] | undefined {
-  if (typeof raw.message !== 'string') return undefined;
-  const importNames = Array.isArray(raw.importNames)
-    ? raw.importNames.map(String)
-    : undefined;
-  const allowTypeImports =
-    typeof raw.allowTypeImports === 'boolean'
-      ? raw.allowTypeImports
-      : undefined;
-  const common = {
-    message: raw.message,
-    ...(importNames === undefined ? {} : { importNames }),
-    ...(allowTypeImports === undefined ? {} : { allowTypeImports }),
-  };
-  if (typeof raw.name === 'string') return { name: raw.name, ...common };
-  if (Array.isArray(raw.group))
-    return { group: raw.group.map(String), ...common };
-  return undefined;
-}
-
-interface FlatLintConfig {
-  readonly plugins: readonly string[] | undefined;
-  readonly jsPlugins: readonly string[] | undefined;
-  readonly ignorePatterns: readonly string[];
-  readonly options: Readonly<Record<string, unknown>>;
-  readonly categories: Readonly<Record<string, unknown>>;
-  readonly rules: Readonly<Record<string, unknown>>;
-  readonly overrides: readonly LintOverride[];
-  readonly rawDeclared: readonly unknown[];
-  readonly restricted: readonly Restriction[];
-  readonly zones: readonly Zone[];
-}
-
-interface LintOverride {
-  readonly files: readonly string[];
-  readonly rules: Readonly<Record<string, unknown>>;
-  readonly plugins?: readonly string[];
-  readonly jsPlugins?: readonly string[];
 }
 
 interface DeclaredLoosening {
   readonly rule: string;
-  readonly reason: string;
+  /** Absent in an entry not made by `loosen()`; it then covers nothing. */
+  readonly setting: unknown;
   readonly files?: readonly string[];
 }
 

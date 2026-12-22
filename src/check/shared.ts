@@ -24,7 +24,9 @@ const GH_PAGINATE_TIMEOUT_MS = 300_000;
  * `/proc/<pid>/environ` for a child, still show the values, and `Bun.spawn`
  * without `env` passes them on even after `delete process.env.X`. So a spawn
  * on the check path names its `env`. Code that runs before `check` (a
- * `bunfig.toml` preload, the `check` script itself) sees them too.
+ * `bunfig.toml` preload, the `check` script itself) sees them too. The
+ * default names file under `~/.config/loopfactory/` has no such guard at all:
+ * any code that runs as the user can read it.
  */
 const PRIVATE_ENV = [
   'LOOPFACTORY_PRIVATE_NAMES',

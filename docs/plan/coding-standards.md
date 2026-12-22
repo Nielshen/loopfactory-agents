@@ -124,8 +124,9 @@ The harness base is the minimum every repo gets.
 | Skip paths (`ignore`) | The same: `loosen('ignorePatterns', 'off', { files, reason })` names each pattern | The same |
 
 `check` computes the effective config per file group and compares it with the base. A base rule
-that is weaker than in the base without a `loosen()` line is red. The same holds for
-`tsconfig.json`: a base flag set back needs an entry under `loosened` in `harness.config.ts`.
+that is weaker than in the base without a `loosen()` line is red; a `web()` config is compared with
+`web()`. A rule goes by one name: `check` also reads what `oxlint --print-config` makes of the file,
+and a difference is red. The same holds for `tsconfig.json`: a base flag set back needs an entry under `loosened` in `harness.config.ts`.
 
 Oxlint overrides replace a rule's options instead of merging them. So the `restrict` and `zone`
 helpers always emit the base restrictions again, and a config test (spec, section 3.13) proves for

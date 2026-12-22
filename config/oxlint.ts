@@ -141,8 +141,10 @@ function compose(options: BaseOptions, preset: Additions): OxlintConfig {
     },
     settings: {
       loopfactory: {
-        loosened: declared.map(({ rule, files, reason }) => ({
+        ...(preset.name === undefined ? {} : { preset: preset.name }),
+        loosened: declared.map(({ rule, setting, files, reason }) => ({
           rule,
+          setting,
           reason,
           ...(files === undefined ? {} : { files: [...files] }),
         })),
@@ -346,6 +348,7 @@ export const BOUNDARY_RULES: readonly string[] = [
 /** The rules and overrides `web()` adds to the base. */
 function webAdditions(options: WebOptions): Additions {
   return {
+    name: 'web',
     rules: { ...WEB_RULES, ...WEB_TYPE_RULES, ...COMPLEXITY_RULES },
     overrides: [
       {
@@ -762,6 +765,8 @@ interface BaseOptions {
 
 /** A preset's part of the config, placed by `compose`. */
 interface Additions {
+  /** The preset the `loosened` check compares with. */
+  readonly name?: string;
   readonly rules: DummyRuleMap;
   readonly overrides: readonly OxlintOverride[];
 }

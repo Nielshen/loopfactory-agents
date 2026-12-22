@@ -3,7 +3,8 @@
  * prints every `loosen()` of the repo's root lint config with its reason on
  * each run, and fails when `oxlint.config.ts` weakens or drops a base rule,
  * option, category, plugin, ignore pattern or override without a justified
- * `loosen()` entry (`loosened-oxlint.ts`).
+ * `loosen()` entry (`loosened-oxlint.ts`), or when Oxlint resolves the file
+ * differently from what it says (`lint-config-resolved.ts`).
  *
  * Projects in another language add their toolchain module's loosenings
  * (`loosenings` in `src/toolchains/toolchain.ts`; for Rust every `allow` and
@@ -19,6 +20,7 @@ import { shapedProjects } from '../shape.ts';
 import type { ShapeName } from '../shape.ts';
 import { toolchainsAt } from '../toolchains/index.ts';
 import type { LooseningScan } from '../toolchains/toolchain.ts';
+import { categoryRules, resolvedLintFindings } from './lint-config-resolved.ts';
 import { loadLintConfig } from './lint-config.ts';
 import { lintConfigFindings } from './loosened-oxlint.ts';
 import { isRecord, repoFiles } from './shared.ts';
@@ -35,7 +37,13 @@ export async function checkLoosened(
 ): Promise<RuleResult> {
   const lintConfig = await loadLintConfig(root);
   const own = loosenings(lintConfig);
-  const lintFindings = lintConfigFindings(lintConfig);
+  const lintFindings =
+    lintConfig === undefined
+      ? []
+      : [
+          ...lintConfigFindings(lintConfig, await categoryRules(root)),
+          ...(await resolvedLintFindings(root, lintConfig)),
+        ];
   const languages = await toolchainLoosenings(root, env, projects);
   return {
     rule: RULE,
