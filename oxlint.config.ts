@@ -3,6 +3,11 @@ import { NAMING_CONVENTION, lintConfig, loosen } from './config/oxlint.ts';
 export default lintConfig({
   ignore: ['src/**/fixtures/**', 'shapes/**'],
   loosened: [
+    loosen('ignorePatterns', 'off', {
+      files: ['src/**/fixtures/**', 'shapes/**'],
+      reason:
+        'fixtures break rules on purpose, and a shape is linted in the app made from it',
+    }),
     loosen('unicorn/no-null', 'off', {
       files: ['src/review-external/agent.ts'],
       reason:

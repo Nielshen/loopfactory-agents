@@ -121,6 +121,7 @@ The harness base is the minimum every repo gets.
 | Add rules | Its own entries after the base | The normal diff |
 | Tighten a base rule | The same | The normal diff |
 | Loosen a base rule (off, weaker options, fewer files) | Only through `loosen(rule, setting, { files, reason })` | `check` prints every loosening with its reason on each run and in the PR's check summary |
+| Skip paths (`ignore`) | The same: `loosen('ignorePatterns', 'off', { files, reason })` names each pattern | The same |
 
 `check` computes the effective config per file group and compares it with the base. A base rule
 that is weaker than in the base without a `loosen()` line is red. The same holds for

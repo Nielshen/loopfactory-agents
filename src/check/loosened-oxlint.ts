@@ -2,7 +2,8 @@
  * Oxlint config verification for the `loosened` rule
  * (docs/plan/coding-standards.md, section 4.4): checks a loaded
  * `oxlint.config.ts` default export against `base()`. Any weakened core
- * option/category, stripped plugins/jsPlugins, catch-all ignore pattern,
+ * option/category, stripped plugins/jsPlugins, catch-all ignore pattern, other
+ * ignore pattern without a `loosen('ignorePatterns', …)` that names it,
  * missing or weakened rule, weakened override without a matching `loosen()`,
  * or `loosen()` without a non-empty reason is a finding.
  */
@@ -16,6 +17,7 @@ import type { Finding } from './shared.ts';
 const CONFIG_FILE = 'oxlint.config.ts';
 const MAX_MISSING_INDIVIDUAL = 5;
 const CATCH_ALL_IGNORE = /^[*/.]+$/u;
+const IGNORE_PATTERNS = 'ignorePatterns';
 const RESTRICTED_IMPORTS = 'no-restricted-imports';
 const RULE_ALIASES: readonly (readonly [string, string])[] = [
   ['@typescript-eslint/', 'typescript/'],
@@ -49,7 +51,8 @@ export function lintConfigFindings(config: unknown): Finding[] {
   const generatedRestrictions = generatedRestrictionOverrides(flat);
   findings.push(
     ...coreOptionFindings(flat),
-    ...pluginAndIgnoreFindings(flat, reference),
+    ...pluginFindings(flat, reference),
+    ...ignoreFindings(flat, reference, declared),
     ...rootRuleFindings(flat, reference, globalLoosened),
     ...overrideRuleFindings(
       flat,
@@ -130,7 +133,7 @@ function coreOptionFindings(flat: FlatLintConfig): Finding[] {
   return findings;
 }
 
-function pluginAndIgnoreFindings(
+function pluginFindings(
   flat: FlatLintConfig,
   reference: BaseReference,
 ): Finding[] {
@@ -149,13 +152,33 @@ function pluginAndIgnoreFindings(
       file: CONFIG_FILE,
       message: 'base jsPlugins missing loopfactory plugin',
     });
-  for (const pattern of flat.ignorePatterns)
-    if (CATCH_ALL_IGNORE.test(pattern.trim()))
-      findings.push({
-        file: CONFIG_FILE,
-        message: `ignorePatterns contains catch-all pattern "${pattern}"`,
-      });
   return findings;
+}
+
+/** A path outside the shared ignore list skips every rule, so it needs a `loosen()` too. */
+function ignoreFindings(
+  flat: FlatLintConfig,
+  reference: BaseReference,
+  declared: readonly DeclaredLoosening[],
+): Finding[] {
+  const allowed = new Set([
+    ...reference.ignorePatterns,
+    ...declared
+      .filter((entry) => entry.rule === IGNORE_PATTERNS)
+      .flatMap((entry) => entry.files ?? []),
+  ]);
+  return flat.ignorePatterns.flatMap((pattern) => {
+    const catchAll = CATCH_ALL_IGNORE.test(pattern.trim());
+    if (!catchAll && allowed.has(pattern)) return [];
+    return [
+      {
+        file: CONFIG_FILE,
+        message: catchAll
+          ? `ignorePatterns contains catch-all pattern "${pattern}"`
+          : `ignorePatterns has "${pattern}" without loosen('ignorePatterns', 'off', { files, reason })`,
+      },
+    ];
+  });
 }
 
 function rootRuleFindings(
@@ -468,6 +491,7 @@ function baseReference(): BaseReference {
   }
   cachedReference = {
     plugins: flat.plugins ?? [],
+    ignorePatterns: flat.ignorePatterns,
     activeRules,
     offOnPurpose,
     overrideRules,
@@ -666,6 +690,7 @@ interface DeclaredLoosening {
 
 interface BaseReference {
   readonly plugins: readonly string[];
+  readonly ignorePatterns: readonly string[];
   readonly activeRules: ReadonlyMap<string, unknown>;
   readonly offOnPurpose: ReadonlySet<string>;
   readonly overrideRules: ReadonlyMap<string, unknown>;
