@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 
+# A fixed name: `src/main.rs` calls the library whatever the app is called.
+[lib]
+name = "app"
+
 # The project is a Cargo workspace of its own. The binary crate (this crate)
 # wires the layers; Cargo refuses an import against their direction:
 # domain (pure rules) <- api (request and response types); kit (the runtime

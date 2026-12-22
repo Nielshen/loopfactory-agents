@@ -9,7 +9,7 @@ import { checkToolchainConfig, shapeFile } from '../check/toolchain-config.ts';
 import { SHAPES_DIR, harnessFacts } from '../harness-facts.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 import { project, shape, shapeDefinition } from '../shape.ts';
-import { renderRepo } from '../stubs.ts';
+import { renderProject, renderRepo } from '../stubs.ts';
 import {
   FORBIDDEN_LINTS,
   SHAPE_DENIED,
@@ -142,6 +142,8 @@ describe('the rust-native toolchain', () => {
       await writeFile(join(dir, 'Cargo.toml'), '[package]\n');
       expect(toolchainsAt(dir, 'rust-native')).toEqual([rustNative]);
       expect(toolchainsAt(dir, 'rust-wasm')).toEqual([cargo]);
+      expect(toolchainsAt(dir, 'bun-web')).toEqual([cargo]);
+      expect(toolchainsAt(dir, 'no-shape')).toEqual([cargo]);
       expect(toolchainById('rust-native')).toBe(rustNative);
       expect(
         toolchainProjects(
@@ -164,7 +166,7 @@ describe('the rust-native toolchain', () => {
 });
 
 describe('the rust-native shape and toolchain agree', () => {
-  test('the shape holds every config the toolchain lists without wasm32 targets or WASI bans', async () => {
+  test('the shape holds every config the toolchain lists, has no wasm32 target and bans the WASI crates', async () => {
     expect(shapeDefinition('rust-native').toolchains).toEqual(['rust-native']);
     for (const config of [
       ...rustNative.configs,
@@ -180,8 +182,22 @@ describe('the rust-native shape and toolchain agree', () => {
     const deny = (await shapeFile('rust-native', 'deny.toml', 'app')) ?? '';
     expect(deny).toMatch(/^allow-build-scripts = \[\]$/mu);
     expect(deny).not.toContain('wasm32');
-    expect(deny).not.toContain('wstd');
-    expect(deny).not.toContain('wit-bindgen');
+    const bans = Bun.TOML.parse(deny) as {
+      bans: { deny: { crate: string; wrappers?: string[] }[] };
+    };
+    expect(
+      bans.bans.deny
+        .filter((entry) => entry.wrappers === undefined)
+        .map((entry) => entry.crate),
+    ).toEqual([
+      'wstd',
+      'wasi',
+      'wasip2',
+      'wasip3',
+      'wit-bindgen',
+      'wit-bindgen-rt',
+      'wit-bindgen-rust-macro',
+    ]);
     for (const target of [
       'x86_64-unknown-linux-gnu',
       'aarch64-unknown-linux-gnu',
@@ -191,10 +207,10 @@ describe('the rust-native shape and toolchain agree', () => {
     const manifest = Bun.TOML.parse(
       await readFile(join(SHAPE_PROJECT, 'Cargo.toml.tmpl'), 'utf8'),
     ) as {
-      lib?: unknown;
+      lib?: Record<string, unknown>;
       workspace: { lints: Record<string, Record<string, unknown>> };
     };
-    expect(manifest.lib).toBeUndefined();
+    expect(manifest.lib).toEqual({ name: 'app' });
     const denied = Object.entries(manifest.workspace.lints).flatMap(
       ([tool, lints]) =>
         Object.entries(lints)
@@ -207,6 +223,28 @@ describe('the rust-native shape and toolchain agree', () => {
     expect(
       denied.filter((name) => SHAPE_DENIED_EXPECTED.includes(name)),
     ).toEqual([...SHAPE_DENIED_EXPECTED]);
+  });
+
+  test('only a repo root gets a tsconfig.json: a nested project has no TypeScript to check', async () => {
+    const input = {
+      app: 'service',
+      product: {
+        summary: 'A native Rust service.',
+        domain: 'testing',
+        dataBoundary: 'public',
+        owner: 'octo',
+      },
+      projects: [project('service', shape('rust-native'))],
+      sha: '0'.repeat(40),
+      harness: await harnessFacts(),
+    } as const;
+    expect((await renderRepo(input)).has('tsconfig.json')).toBe(true);
+    const nested = project('service', shape('rust-native'), {
+      path: 'apps/service',
+    });
+    expect([...(await renderProject(input, nested)).keys()]).not.toContain(
+      'apps/service/tsconfig.json',
+    );
   });
 
   test('a rendered rust-native repo passes toolchain-config, loosened and skips host-seam', async () => {
@@ -247,7 +285,11 @@ describe('the rust-native shape and toolchain agree', () => {
       expect((await checkToolchainConfig(root)).findings).toEqual([]);
       const loosened = await checkLoosened(root, [entry], {});
       expect(loosened.findings).toEqual([]);
-      expect(loosened.notices).toEqual([]);
+      expect(loosened.notices).toEqual([
+        expect.stringContaining(
+          'src/main.rs:15: #[expect(clippy::disallowed_methods)]: the one implementation of the Clock trait',
+        ),
+      ]);
       expect((await checkHostSeam(root, undefined, [entry])).findings).toEqual(
         [],
       );

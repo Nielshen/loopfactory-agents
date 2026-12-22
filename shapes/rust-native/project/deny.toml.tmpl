@@ -34,12 +34,20 @@ private = { ignore = true }
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = false
-# The HTTP frame belongs to the binary crate ({{app}}). Each crate below is
-# banned with `wrappers`: only the binary crate and the crates that bring it
-# in its own tree may depend on it. A product adds the crates it never takes
-# after these entries, { crate = "name", reason = "..." }; the shape's
+# The WASI crates are banned outright; the `wasi` of getrandom or tokio is a
+# dependency for wasm targets only, which are not in `targets` above. The HTTP
+# frame belongs to the binary crate ({{app}}): a crate with `wrappers` may be a
+# dependency of only the binary crate and the crates that bring it in its own
+# tree. A product adds the crates it never takes after these entries, { crate = "name", reason = "..." }; the shape's
 # entries stay.
 deny = [
+  { crate = "wstd", reason = "a native service has no use for WASI; a project that needs it is a rust-wasm one" },
+  { crate = "wasi", reason = "a native service has no use for WASI; a project that needs it is a rust-wasm one" },
+  { crate = "wasip2", reason = "a native service has no use for WASI; a project that needs it is a rust-wasm one" },
+  { crate = "wasip3", reason = "a native service has no use for WASI; a project that needs it is a rust-wasm one" },
+  { crate = "wit-bindgen", reason = "a native service has no WIT world; a project that has one is a rust-wasm one" },
+  { crate = "wit-bindgen-rt", reason = "a native service has no WIT world; a project that has one is a rust-wasm one" },
+  { crate = "wit-bindgen-rust-macro", reason = "a native service has no WIT world; a project that has one is a rust-wasm one" },
   { crate = "axum", wrappers = ["{{app}}"], reason = "the HTTP frame belongs to the binary crate; domain, api and kit stay free of it" },
   { crate = "axum-core", wrappers = ["{{app}}", "axum"], reason = "the HTTP frame belongs to the binary crate" },
   { crate = "hyper", wrappers = ["{{app}}", "axum"], reason = "the HTTP server and client belong to the binary crate" },
