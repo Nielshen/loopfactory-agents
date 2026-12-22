@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { ciHost, isPullRequestRun } from '../host/ci.ts';
 import { testTempDir } from '../machine/test-temp.ts';
 import { agentPullRequest } from '../toolchains/runner.ts';
+import { checkBase } from './base.ts';
 import { branchName } from './branch.ts';
 import { checkFrozen } from './frozen.ts';
 import { checkPins } from './pins.ts';
@@ -172,6 +173,25 @@ describe('the base commit of a pull request on Forgejo', () => {
     expect(await baseCommit(root, env)).toBeUndefined();
     const gone = { ...env, ...runnerEnv({ BASE_REF: 'gone' }) };
     expect(await baseCommit((await job('main')).root, gone)).toBeUndefined();
+  });
+
+  test('is asked for: a pull request run without one is red on both hosts', async () => {
+    const full = await job('main');
+    expect((await checkBase(full.root, full.env)).findings).toEqual([]);
+    const { root, env } = await job('main', { depth: 1 });
+    const red = async (vars: typeof env): Promise<string[]> =>
+      (await checkBase(root, vars)).findings.map(({ message }) => message);
+    expect((await red(env)).join('\n')).toContain('fetch-depth: 0');
+    const github = {
+      GITHUB_ACTIONS: 'true',
+      GITHUB_EVENT_NAME: 'pull_request',
+    };
+    expect((await red(github)).join('\n')).toContain('fetch-depth: 2');
+    expect(await red({ ...github, GITHUB_EVENT_NAME: 'push' })).toEqual([]);
+    expect(
+      await red({ ...github, GITHUB_EVENT_NAME: 'merge_group' }),
+    ).toEqual([]);
+    expect(await red({})).toEqual([]);
   });
 
   test('is the merge base with main on a push', async () => {
