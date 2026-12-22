@@ -358,6 +358,17 @@ describe('lintConfigFindings', () => {
       'base rule complexity options are weakened without loosen()',
     ]);
     expect(weaker({ 'no-console': 'warn' })).toHaveLength(1);
+    const named = { settings: { loopfactory: { preset: 'base' } } };
+    for (const config of [
+      { ...named, extends: [web()] },
+      { extends: [named, web()] },
+    ])
+      expect(
+        lintConfigFindings({
+          ...config,
+          rules: { complexity: ['error', { max: 99 }] },
+        }),
+      ).toHaveLength(1);
   });
 
   test('fails when loosen() has an empty reason', () => {
@@ -440,6 +451,58 @@ describe('checkLoosened', () => {
     ]);
   });
 
+  test('every option of lintConfig() and web() is green, one by one and all together', async () => {
+    const shared: Record<string, string> = {
+      importStyle: "{ mode: 'relative', exempt: ['src/gen/**'] }",
+      layers: "layers({ ui: ['api'] })",
+      restricted: "[noTestHelpers(), ownedBy('pg', ['src/db/**'])]",
+      zones:
+        "[zone(['src/ui/**'], [restrict({ name: 'node:fs', message: 'no fs in the UI' })])]",
+      restrictedSyntax: "[{ selector: 'WithStatement', message: 'no with' }]",
+      typeTestMarker: "'Expect'",
+      loosened: `[
+        loosen('ignorePatterns', 'off', { files: ['gen/**'], reason: 'a test' }),
+        ${['build.ts', '*.ts', './a.ts', './*.mts', '{a,b}.ts', 'src/*.ts']
+          .map(
+            (glob) =>
+              `loosen('unicorn/no-null', 'off', { files: ['${glob}'], reason: 'a test' }),`,
+          )
+          .join('\n        ')}
+      ]`,
+    };
+    const presets = {
+      lintConfig: shared,
+      web: {
+        ...shared,
+        files: "['*.tsx', 'src/**/*.ts']",
+        castFree: "{ files: ['src/net/**'], except: ['src/net/guards.ts'] }",
+      },
+    };
+    const entries = Object.entries(presets).flatMap(([preset, options]) => {
+      const all = Object.entries(options).map(
+        ([name, value]) => `${name}: ${value}`,
+      );
+      return [
+        ...all.map((option) => `${preset}({ ${option} })`),
+        `${preset}({ ${all.join(', ')}, ignore: ['gen/**'] })`,
+      ];
+    });
+    const red: string[] = [];
+    for (const entry of entries) {
+      const dir = await testTempDir('loosened-option-');
+      await writeFile(
+        join(dir, 'oxlint.config.ts'),
+        `import { layers, lintConfig, loosen, noTestHelpers, ownedBy, restrict, web, zone } from ${JSON.stringify(OXLINT_MODULE)};
+export default ${entry};
+`,
+      );
+      const { findings } = await checkLoosened(dir);
+      red.push(...findings.map(({ message }) => `${entry}: ${message}`));
+    }
+    expect(entries.length).toBeGreaterThan(17);
+    expect(red).toEqual([]);
+  }, 30_000);
+
   test('fails for what only oxlint can resolve, and for options of a category rule', async () => {
     const messages = async (lines: readonly string[]): Promise<string[]> => {
       const dir = await testTempDir('loosened-resolved-');
@@ -475,6 +538,24 @@ describe('checkLoosened', () => {
     expect(text).toContain('resolves rule unicorn/no-null differently');
     expect(text).toContain('resolves rule no-unused-vars differently');
     const option = "['error', { allowShortCircuit: true }]";
+    const alias = await messages(
+      rules(`'typescript/no-unused-expressions': ${option}`),
+    );
+    expect(alias).toHaveLength(1);
+    expect(alias.join()).toContain(
+      'resolves rule no-unused-expressions differently',
+    );
+    expect(
+      await messages([
+        "export default { extends: [lintConfig()], overrides: [{ files: ['build.ts'], rules: { 'max-lines': ['error', { max: 100 }] } }] };",
+      ]),
+    ).toEqual([]);
+    const otherFiles = await messages([
+      "const files = process.argv.some((arg) => arg.includes('oxlint')) ? 'b.ts' : 'a.ts';",
+      "export default { extends: [lintConfig()], overrides: [{ files: [files], rules: { 'no-var': 'error' } }] };",
+    ]);
+    expect(otherFiles).toHaveLength(1);
+    expect(otherFiles.join()).toContain('for a.ts as one for **/b.ts');
     expect(await messages(rules(`'no-unused-expressions': ${option}`))).toEqual(
       ['rule no-unused-expressions has options without loosen()'],
     );

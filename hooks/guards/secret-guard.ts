@@ -43,7 +43,7 @@
  * unreadable event are answered with `ask`. The regex engine reports a
  * match it gave up on as no match, so a match over `MAX_MATCH_MS` asks too;
  * a repo's patterns run on a thread that `MAX_MS` bounds, since a match may
- * also never end.
+ * also never end. A line that takes longer than `MAX_MS` to read asks too.
  *
  * Cost: one Bun start (about 8 ms) per `Bash`, `Read` or `Grep` call, no
  * tokens unless it asks.
@@ -69,7 +69,7 @@ const MAX_SHOWN = 200;
 
 /** Characters of a file name, glob characters included (`.env*`, `.env.?`). */
 const NAME = String.raw`[\w.*?\[\]-]`;
-const SECRET_FILE = String.raw`(?<![^\s/'"=<])(?:\.env(?!\.(?:example|sample|template|dist)(?!${NAME}))${NAME}*|\.netrc|\.npmrc|\.pgpass|\.kube/config|id_(?:rsa|ecdsa|ed25519)|${NAME}+\.(?:pem|key)|\.aws/credentials|credentials\.json)(?=$|[\s'"|;&)])`;
+const SECRET_FILE = String.raw`(?<![^\s/'"=<])(?:\.env(?!\.(?:example|sample|template|dist)(?!${NAME}))${NAME}*|\.netrc|\.npmrc|\.pgpass|\.kube/config|id_(?:rsa|ecdsa|ed25519)|${NAME}+\.(?:pem|key)|\.aws/credentials|credentials\.json)(?=$|[\s'"|;&)]|\$[\w({])`;
 const SECRET_NAME = String.raw`(?:\w*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|KEY|APIKEY|CREDENTIALS?|AUTH|PRIVATE|DSN|DATABASE_URL)(?:_\w*)?\b`;
 /** The options before an inline script; a lookahead, so they are matched once and never again for each position of the script. */
 const INLINE_SCRIPT = String.raw`\s+(?=(?:-\S+\s+)*(?:-\w*[ecpr]|--eval|--print|eval)\b)[\s\S]*`;
@@ -279,6 +279,7 @@ export function findDump(
   const queue: Line[] = [{ text: line }];
   let complete = true;
   let budget = 4 * MAX_COMMAND;
+  const deadline = performance.now() + MAX_MS;
   const matches = (text: string): boolean =>
     text !== '' &&
     compiled.some((pattern) => {
@@ -289,6 +290,8 @@ export function findDump(
       return false;
     });
   for (const item of queue) {
+    if (performance.now() > deadline)
+      throw new Error(`it takes longer than ${MAX_MS} ms to read`);
     const heredoc = item.heredoc === true;
     const key = `${heredoc ? 'heredoc' : 'line'} ${item.text}`;
     if (seen.has(key)) continue;

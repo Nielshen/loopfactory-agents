@@ -26,6 +26,10 @@ const CONFIG_FILE = 'oxlint.config.ts';
 const MAX_MISSING_INDIVIDUAL = 5;
 const CATCH_ALL_IGNORE = /^[*/.]+$/u;
 const IGNORE_PATTERNS = 'ignorePatterns';
+const TYPE_TEST_RULES: ReadonlySet<string> = new Set([
+  'loopfactory/step-down-types',
+  'loopfactory/type-tests-last',
+]);
 const RESTRICTED_IMPORTS = 'no-restricted-imports';
 /**
  * Checks a loaded `oxlint.config.ts` default export against `base()`.
@@ -46,7 +50,7 @@ export function lintConfigFindings(
       },
     ];
   const flat = flattenLintConfig(config);
-  const reference = presetReference(flat.preset);
+  const reference = presetReference(flat.web);
   const { declared, findings } = validateDeclared(flat.rawDeclared);
   const generatedRestrictions = generatedRestrictionOverrides(flat);
   findings.push(
@@ -420,7 +424,20 @@ function isWeakenedRule(
     return !containsAllArrayEntries(actualOptions[0], expectedOptions[0]);
   if (rule === 'typescript/consistent-type-assertions')
     return !isNeverAssertions(actualOptions);
+  if (TYPE_TEST_RULES.has(rule))
+    return expectedOptions.length > 0 || !isTypeTestMarker(actualOptions);
   return true;
+}
+
+/** What `typeTestMarker` of `lintConfig()` sets: the name pattern and nothing else. */
+function isTypeTestMarker(options: readonly unknown[]): boolean {
+  const [first] = options;
+  return (
+    options.length === 1 &&
+    isRecord(first) &&
+    Object.keys(first).length === 1 &&
+    typeof first.marker === 'string'
+  );
 }
 
 function preservesRestrictedImports(
@@ -501,11 +518,11 @@ function ruleOptions(setting: unknown): unknown[] {
 
 const references = new Map<string, BaseReference>();
 
-function presetReference(preset: string | undefined): BaseReference {
-  const key = preset === 'web' ? 'web' : 'base';
+function presetReference(isWeb: boolean): BaseReference {
+  const key = isWeb ? 'web' : 'base';
   const known = references.get(key);
   if (known !== undefined) return known;
-  const reference = referenceOf(key === 'web' ? web() : base());
+  const reference = referenceOf(isWeb ? web() : base());
   references.set(key, reference);
   return reference;
 }

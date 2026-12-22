@@ -76,23 +76,52 @@ function differences(
     ),
   );
   if (loaded.overrides.length !== printed.overrides.length)
-    return [...root, finding('oxlint resolves other overrides than this file')];
+    return [
+      ...root,
+      finding(
+        `oxlint sees ${printed.overrides.length} overrides where this config has ${loaded.overrides.length}; export the same config to every caller`,
+      ),
+    ];
   return [
     ...root,
     ...loaded.overrides.flatMap((override, index) => {
       const other = printed.overrides[index];
-      if (JSON.stringify(override.files) !== JSON.stringify(other?.files))
-        return [finding('oxlint resolves other overrides than this file')];
+      const files = override.files.join(', ');
+      if (!sameFiles(override.files, other?.files ?? []))
+        return [
+          finding(
+            `oxlint reads the override for ${files} as one for ${(other?.files ?? []).join(', ')}; write the patterns that way, and export the same config to every caller`,
+          ),
+        ];
       return ruleDifferences(override.rules, other?.rules ?? {}).map((rule) =>
         finding(
-          `oxlint resolves rule ${rule} for ${override.files.join(', ')} differently from what this config says; name it once, as ${rule}`,
+          `oxlint resolves rule ${rule} for ${files} differently from what this config says; name it once, as ${rule}`,
         ),
       );
     }),
   ];
 }
 
-/** A rule only Oxlint names is a default that is on, unless it is lowered. */
+function sameFiles(
+  loaded: readonly string[],
+  printed: readonly string[],
+): boolean {
+  return (
+    loaded.length === printed.length &&
+    loaded.every(
+      (glob, index) =>
+        printed[index] === glob || printed[index] === asPrinted(glob),
+    )
+  );
+}
+
+// Oxlint's form of a file pattern: `./a.ts` becomes `a.ts`, `a.ts` becomes `**/a.ts`.
+function asPrinted(glob: string): string {
+  if (glob.startsWith('./')) return glob.slice(2);
+  return glob.includes('/') ? glob : `**/${glob}`;
+}
+
+/** A rule only Oxlint names is a default: on, without options. */
 function ruleDifferences(
   loaded: Readonly<Record<string, unknown>>,
   printed: Readonly<Record<string, unknown>>,
@@ -100,7 +129,7 @@ function ruleDifferences(
   return Object.entries(printed)
     .filter(([rule, setting]) =>
       loaded[rule] === undefined
-        ? ruleSeverity(setting) !== 'error'
+        ? comparable(setting) !== comparable('error')
         : comparable(loaded[rule]) !== comparable(setting),
     )
     .map(([rule]) => rule);

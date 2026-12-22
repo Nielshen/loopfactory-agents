@@ -25,7 +25,7 @@ export function flattenLintConfig(config: unknown): FlatLintConfig {
     overrides: LintOverride[];
     duplicates: string[];
     rawDeclared: unknown[];
-    preset: string | undefined;
+    web: boolean;
     restricted: Restriction[];
     zones: Zone[];
   } = {
@@ -38,7 +38,7 @@ export function flattenLintConfig(config: unknown): FlatLintConfig {
     overrides: [],
     duplicates: [],
     rawDeclared: [],
-    preset: undefined,
+    web: false,
     restricted: [],
     zones: [],
   };
@@ -58,7 +58,7 @@ export function flattenLintConfig(config: unknown): FlatLintConfig {
     flat.overrides.push(...inherited.overrides);
     flat.duplicates.push(...inherited.duplicates);
     flat.rawDeclared.push(...inherited.rawDeclared);
-    flat.preset ??= inherited.preset;
+    flat.web ||= inherited.web;
     flat.restricted.push(...inherited.restricted);
     flat.zones.push(...inherited.zones);
   }
@@ -97,7 +97,7 @@ export function flattenLintConfig(config: unknown): FlatLintConfig {
     ? config.settings.loopfactory
     : undefined;
   if (isRecord(settings)) {
-    if (typeof settings.preset === 'string') flat.preset = settings.preset;
+    flat.web ||= settings.preset === 'web';
     if (Array.isArray(settings.loosened)) {
       const declared: readonly unknown[] = settings.loosened;
       flat.rawDeclared.push(...declared);
@@ -206,8 +206,8 @@ export interface FlatLintConfig {
   readonly overrides: readonly LintOverride[];
   /** Rules that one map names twice; which setting wins is not ours to guess. */
   readonly duplicates: readonly string[];
-  /** The preset the config was built with, `web` or none. */
-  readonly preset: string | undefined;
+  /** Whether `web()` built the config or one it extends; no later setting takes that back. */
+  readonly web: boolean;
   readonly rawDeclared: readonly unknown[];
   readonly restricted: readonly Restriction[];
   readonly zones: readonly Zone[];

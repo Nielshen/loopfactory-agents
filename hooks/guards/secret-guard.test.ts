@@ -190,6 +190,40 @@ describe('secret guard: guard-blocks-dump', () => {
     ).toEqual([]);
   });
 
+  test('a secret file whose name an expansion completes is held', () => {
+    expect(
+      passing([
+        'cat .env.$(cat stage.txt)',
+        'head -5 .env.$(jq -r .stage a.json)',
+        'rg KEY .env.$(cat s)',
+        'cat a.pem$(echo)',
+        'cat ".env.$(cat s)"',
+        'cat .env$X',
+        'cat .env.${STAGE}',
+      ]),
+    ).toEqual([]);
+    const allowed = [
+      "rg '^/foo.pem$' docs",
+      "git ls-files | grep '.key$'",
+      'echo $(cat stage.txt)',
+      'cat env.$(cat stage.txt)',
+      'cat .env.example',
+    ];
+    expect(passing(allowed)).toEqual(allowed);
+  });
+
+  test('many nested heredocs are answered before the hook times out', () => {
+    const levels = Array.from({ length: 20_000 }, (_, index) => index);
+    const line =
+      levels.map((level) => `cat <<E${level}\n$(`).join('') +
+      levels.map((level) => `)\nE${levels.length - 1 - level}\n`).join('');
+    const start = performance.now();
+    expect(
+      decide(bash(line))?.hookSpecificOutput.permissionDecisionReason,
+    ).toContain('could not read');
+    expect(performance.now() - start).toBeLessThan(2500);
+  }, 20_000);
+
   test('jq is held for a secret file or the whole environment only', () => {
     expect(
       passing([
