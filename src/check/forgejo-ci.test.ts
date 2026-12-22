@@ -337,8 +337,58 @@ describe('pins of a product on Forgejo', () => {
     const host = 'https://code.example.org/';
     expect(await messages({ [file]: calls(SHA, host) })).toEqual([]);
     expect(await messages({ [file]: calls(other, host) })).toEqual([
-      `${file}: the Forgejo workflow pin aaaaaaaaaaaa is not the commit of v0.2.0 (c0ffee011111)`,
+      `${file}: the Forgejo workflow pin (job check) aaaaaaaaaaaa is not the commit of v0.2.0 (c0ffee011111)`,
     ]);
+  });
+
+  test('no spelling of the call hides a wrong commit', async () => {
+    const other = 'a'.repeat(40);
+    const file = '.forgejo/workflows/check.yml';
+    const path = `${REPO}/.github/workflows/check.yml`;
+    const own = `${REPO}/.forgejo/workflows/check.yml`;
+    for (const uses of [
+      `"${path}@${other}"`,
+      `'${path}@${other}'`,
+      `http://code.example.org/${path}@${other}`,
+      `https://example.org/git/${path}@${other}`,
+      `https://code.example.org/${own}@${other}`,
+    ]) {
+      const text = `jobs:\n  own:\n    steps:\n      - run: bun run check\n  check:\n    uses: ${uses} # v0.2.0\n`;
+      expect(await messages({ [file]: text })).toEqual([
+        `${file}: the Forgejo workflow pin (job check) aaaaaaaaaaaa is not the commit of v0.2.0 (c0ffee011111)`,
+      ]);
+      expect(
+        await messages({ [file]: text.replaceAll(other, SHA) }),
+      ).toEqual([]);
+    }
+    const second = `${calls(SHA)}  again:\n    uses: ${path}@${other} # v0.2.0\n`;
+    expect((await messages({ [file]: second })).join()).toContain('(job again)');
+    const branch = `jobs:\n  check:\n    uses: ${path}@main\n`;
+    expect((await messages({ [file]: branch })).join()).toContain(
+      'full 40-character commit SHA',
+    );
+  });
+
+  test('a call that cannot be read and a file without a check are red', async () => {
+    const file = '.forgejo/workflows/check.yml';
+    for (const uses of [`${REPO}@${SHA}`, `[a, b]`, `check.yml@${SHA}`])
+      expect(
+        (
+          await messages({ [file]: `jobs:\n  check:\n    uses: ${uses}\n` })
+        ).join(),
+      ).toContain('job check: the workflow it calls cannot be read');
+    for (const text of ['', 'on: push\n', 'jobs: [\n'])
+      expect(await messages({ [file]: text })).toEqual([
+        `${file}: the check workflow cannot be read: no mapping of jobs`,
+      ]);
+    for (const text of [
+      'jobs: {}\n',
+      'jobs:\n  check:\n    steps:\n      - run: |\n          # bun run check\n          true\n',
+      'jobs:\n  check:\n    uses: ./.forgejo/workflows/other.yml\n',
+    ])
+      expect((await messages({ [file]: text })).join()).toContain(
+        'the check workflow runs no check',
+      );
   });
 
   test("GitHub's workflow keeps its pin beside Forgejo's, and is missed without either", async () => {

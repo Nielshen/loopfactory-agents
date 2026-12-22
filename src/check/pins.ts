@@ -9,10 +9,11 @@
  * - workflow pin: `uses: <owner>/loopfactory-agents/.github/workflows/check.yml@<sha> # vX.Y.Z`
  *   in `.github/workflows/check.yml`: a full commit SHA, and the commit the
  *   tag resolves to (the harness's own git, else `git ls-remote`; offline,
- *   unchecked). A `.forgejo/workflows/check.yml` that calls it, by its full
- *   address or not, is held to the same; one that runs the installed harness
- *   itself needs no pin, and without a GitHub workflow beside it none is
- *   asked for;
+ *   unchecked). Every job of a `.forgejo/workflows/check.yml` that calls it,
+ *   by its full address or not, is held to the same; one that runs the
+ *   installed harness itself needs no pin, and without a GitHub workflow
+ *   beside it none is asked for. A call that cannot be read and a file that
+ *   runs no check are red;
  * - preset tag: `github><owner>/loopfactory-agents//renovate/default#vX.Y.Z` in `renovate.json`.
  *
  * Before the harness has its first tag, a product pins a full commit SHA
@@ -37,6 +38,8 @@ import {
   resolveHarnessTag,
 } from '../harness-facts.ts';
 import type { HarnessFacts } from '../harness-facts.ts';
+import { forgejoPins } from './forgejo-pins.ts';
+import type { ForgejoPins } from './forgejo-pins.ts';
 import { isRecord } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
@@ -51,9 +54,6 @@ const REGISTRY_PIN = /^(\d+\.\d+\.\d+)$/;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const WORKFLOW_PIN =
   /uses:\s*([\w.-]+\/[\w.-]+)\/\.github\/workflows\/check\.yml@([0-9a-f]+)(?:[ \t]*#[ \t]*(v\S+))?/;
-/** Forgejo also takes a workflow of another host, by its full address. */
-const FORGEJO_WORKFLOW_PIN =
-  /uses:\s*(?:https:\/\/[^\s/]+\/)?([\w.-]+\/[\w.-]+)\/\.github\/workflows\/check\.yml@([0-9a-f]+)(?:[ \t]*#[ \t]*(v\S+))?/;
 const PRESET = /^github>([\w.-]+\/[\w.-]+)\/\/renovate\/default#(\S+)$/;
 /** The lock names the package as its manifest does: the scoped name, or `loopfactory` on a commit before it. */
 const LOCKED_COMMIT = new RegExp(
@@ -138,7 +138,12 @@ export function pinFindings(
     ]),
     ['renovate.json', 'preset tag', pins.preset?.repo, pins.preset?.ref],
   ];
-  const findings: Finding[] = [];
+  const findings: Finding[] = (pins.forgejo?.problems ?? []).map(
+    (problem) => ({
+      file: FORGEJO_WORKFLOW,
+      message: `the check workflow ${problem}`,
+    }),
+  );
   if (packagePin.gitTag !== undefined)
     findings.push({
       file: 'package.json',
@@ -201,11 +206,11 @@ function workflowPins(pins: Pins): NamedWorkflowPin[] {
   const named: NamedWorkflowPin[] = [];
   if (forgejo?.only !== true)
     named.push({ file: WORKFLOW, what: 'workflow pin', pin: workflow });
-  if (forgejo?.pin !== undefined)
+  for (const { job, pin } of forgejo?.calls ?? [])
     named.push({
       file: FORGEJO_WORKFLOW,
-      what: 'Forgejo workflow pin',
-      pin: forgejo.pin,
+      what: `Forgejo workflow pin (job ${job})`,
+      pin,
     });
   return named;
 }
@@ -324,7 +329,7 @@ export async function readPins(root: string): Promise<Pins> {
       readJson(join(root, '.claude', 'settings.json')),
       readJson(join(root, 'renovate.json')),
       readWorkflowPin(root),
-      readForgejoPin(root),
+      readForgejoPins(root),
       readText(join(root, 'bun.lock')),
     ]);
   return {
@@ -344,27 +349,21 @@ export async function readPins(root: string): Promise<Pins> {
 export async function readWorkflowPin(
   root: string,
 ): Promise<WorkflowPin | undefined> {
-  return workflowPin(await readText(join(root, WORKFLOW)), WORKFLOW_PIN);
+  const text = await readText(join(root, WORKFLOW));
+  const match = text === undefined ? null : WORKFLOW_PIN.exec(text);
+  if (match === null) return undefined;
+  const [, repo = '', sha = '', tag] = match;
+  return { repo, sha, tag };
 }
 
-/** Forgejo's check workflow, with its pin if it calls the harness's; undefined without the file. */
-async function readForgejoPin(root: string): Promise<Pins['forgejo']> {
+/** What Forgejo's check workflow says; undefined without the file. */
+async function readForgejoPins(root: string): Promise<Pins['forgejo']> {
   const text = await readText(join(root, FORGEJO_WORKFLOW));
   if (text === undefined) return undefined;
   return {
-    pin: workflowPin(text, FORGEJO_WORKFLOW_PIN),
+    ...forgejoPins(text),
     only: !(await Bun.file(join(root, WORKFLOW)).exists()),
   };
-}
-
-function workflowPin(
-  text: string | undefined,
-  pattern: RegExp,
-): WorkflowPin | undefined {
-  const match = text === undefined ? undefined : pattern.exec(text);
-  if (match === null || match === undefined) return undefined;
-  const [, repo = '', sha = '', tag] = match;
-  return { repo, sha, tag };
 }
 
 /** The Bun version of `packageManager: "bun@X.Y.Z"`; undefined for another or none. */
@@ -460,10 +459,7 @@ export interface Pins {
   readonly plugin: RepoRef | undefined;
   readonly workflow: WorkflowPin | undefined;
   /** Forgejo's check workflow, when there is one; `only` without one for GitHub. */
-  readonly forgejo?: {
-    readonly pin: WorkflowPin | undefined;
-    readonly only: boolean;
-  };
+  readonly forgejo?: ForgejoPins & { readonly only: boolean };
   readonly preset: RepoRef | undefined;
   /** The harness commit bun.lock resolved the package pin to, possibly abbreviated. */
   readonly lockedCommit: string | undefined;
