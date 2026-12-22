@@ -9,6 +9,7 @@
 import { statfsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { availableParallelism, loadavg, platform, totalmem } from 'node:os';
+import { withoutToken } from '../check/shared.ts';
 import {
   countAgentProcesses,
   parseDarwinPressureLevel,
@@ -100,6 +101,7 @@ async function linuxMemory(): Promise<MemorySample | undefined> {
 async function run(command: readonly string[]): Promise<string | undefined> {
   try {
     const child = Bun.spawn([...command], {
+      env: withoutToken(process.env),
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'ignore',

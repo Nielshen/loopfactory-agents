@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { Io } from '../check.ts';
+import { withoutToken } from '../check/shared.ts';
 
 const USAGE =
   'usage: loopfactory review clip <recording.webm | jpeg-frame-dir> <out.webm> [--from <s>] [--seconds <5–10>] [--width <px>] [--fps <n>]';
@@ -64,7 +65,9 @@ export async function clip(
     frames = stream;
   }
   // Playwright's newer builds encode VP9, older ones VP8.
-  const encoders = Bun.spawnSync([ffmpeg, '-hide_banner', '-encoders']);
+  const encoders = Bun.spawnSync([ffmpeg, '-hide_banner', '-encoders'], {
+    env: withoutToken(process.env),
+  });
   const codec = encoders.stdout.toString().includes('libvpx-vp9')
     ? 'libvpx-vp9'
     : 'libvpx';
@@ -255,6 +258,7 @@ function run(
   stdin?: Blob,
 ): { ok: boolean; log: string } {
   const proc = Bun.spawnSync([ffmpeg, ...args], {
+    env: withoutToken(process.env),
     stdin: stdin ?? 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

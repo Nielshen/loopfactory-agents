@@ -24,7 +24,7 @@ import {
 import type { BodyRules } from '../handoff/body-check.ts';
 import { ciHost } from '../host/ci.ts';
 import { DESCRIPTION, HostError } from '../host/code-host.ts';
-import { githubHost } from '../host/github.ts';
+import { codeHost } from '../host/resolve.ts';
 import { effectiveLint } from '../toolchains/toolchain.ts';
 import { isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
@@ -36,21 +36,32 @@ export async function checkPrBody(
   rules: BodyRules,
   env: Record<string, string | undefined>,
 ): Promise<RuleResult> {
-  const found = await prBody(root, env);
-  if (found === undefined)
-    return passed(RULE, ['no pull request body: skipped']);
   const notices: string[] = [];
+  const warn = (line: string): number => notices.push(line);
+  let found: FoundBody | undefined;
+  try {
+    found = await readBody(root, env, warn);
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    notices.push(error.message);
+  }
+  if (found === undefined)
+    return passed(RULE, [...notices, 'no pull request body: skipped']);
   let closes = true;
   if (found.head !== undefined) {
     try {
-      const above = await githubHost({ cwd: root, env }).pullRequestsOnto(
+      const above = await codeHost({ cwd: root, env }).pullRequestsOnto(
         found.head,
         DESCRIPTION,
       );
       closes = above.length === 0;
-    } catch {
+    } catch (error) {
+      const reason =
+        error instanceof HostError && !error.isOfGh
+          ? error.message
+          : 'gh could not list the PRs stacked on this one';
       notices.push(
-        'gh could not list the PRs stacked on this one: the below-the-top closing-keyword check is skipped',
+        `${reason}: the below-the-top closing-keyword check is skipped`,
       );
     }
   }
@@ -67,20 +78,36 @@ export async function checkPrBody(
   return { rule: RULE, findings, notices };
 }
 
+/** The body of the pull request to judge; undefined when there is none or its host cannot be asked. */
 export async function prBody(
   root: string,
   env: Record<string, string | undefined>,
+): Promise<FoundBody | undefined> {
+  try {
+    return await readBody(root, env);
+  } catch (error) {
+    // The rule `pr-body` names the reason, once per run.
+    if (error instanceof HostError) return undefined;
+    throw error;
+  }
+}
+
+/** As `prBody`, but throws `HostError` when it is not clear whom to ask, or Forgejo fails. */
+async function readBody(
+  root: string,
+  env: Record<string, string | undefined>,
+  warn?: (line: string) => void,
 ): Promise<FoundBody | undefined> {
   const file = env.LOOPFACTORY_PR_BODY_FILE;
   if (file !== undefined && file !== '')
     return { body: await readFile(file, 'utf8'), head: undefined };
   if (ciHost(env) !== undefined) return eventBody(env.GITHUB_EVENT_PATH);
-  const viewed = await githubHost({ cwd: root, env })
-    .pullRequest(undefined, ['body', 'headRefName', 'state'])
+  const viewed = await codeHost({ cwd: root, env, warn })
+    .pullRequest(undefined, ['body', 'headRefName', 'state'], 'open')
     .catch((error: unknown) => {
       // Without `gh`, a login or a pull request there is no body to judge; an
       // answer that cannot be read is another matter and stays an error.
-      if (error instanceof HostError) return undefined;
+      if (error instanceof HostError && error.isOfGh) return undefined;
       throw error;
     });
   if (viewed?.state !== 'OPEN') return undefined;

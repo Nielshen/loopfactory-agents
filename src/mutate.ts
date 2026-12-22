@@ -43,7 +43,7 @@ import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Subprocess } from 'bun';
 import type { Io } from './check.ts';
-import { isRecord } from './check/shared.ts';
+import { isRecord, withoutToken } from './check/shared.ts';
 import { configSection } from './harness-config.ts';
 import { applyMutant, mutantsOf } from './mutate/mutants.ts';
 import type { Mutant, MutantKind } from './mutate/mutants.ts';
@@ -511,7 +511,7 @@ async function runTestCommand(
 ): Promise<TestOutcome> {
   const proc = Bun.spawn([...command, ...testPaths], {
     cwd: root,
-    env,
+    env: withoutToken(env),
     detached: true,
     stdin: 'ignore',
     stdout: 'ignore',

@@ -33,6 +33,8 @@ const PRIVATE_ENV = [
   'LOOPFACTORY_PRIVATE_NAMES',
   'LOOPFACTORY_PRIVATE_NAMES_FILE',
 ];
+/** Forgejo's token: `src/host/forgejo-api.ts` sends it itself, so no child process gets it (`withoutToken`). */
+export const FORGEJO_TOKEN = 'FORGEJO_TOKEN';
 
 /**
  * The base of a branch comparison: on a `pull_request` event the merge
@@ -141,8 +143,8 @@ function firstLines(text: string): string {
 
 /**
  * Runs a command and collects its output; never throws for a non-zero exit.
- * The child gets the environment without the private names list; a `gh`
- * call gets a time limit and no prompt (`execDefaults`).
+ * The child gets the environment without the private names list and without
+ * Forgejo's token; a `gh` call gets a time limit and no prompt (`execDefaults`).
  *
  * The child writes its output to temporary files, not to pipes: a native
  * tool such as Oxlint or oxfmt, started under Bun, drops what it cannot
@@ -174,7 +176,7 @@ export async function exec(
       ...(signal === undefined || group ? {} : { signal }),
       ...(group ? { detached: true } : {}),
       cwd: options.cwd,
-      env: withoutPrivateNames(env),
+      env: childEnv(env),
       stdin:
         options.stdin === undefined
           ? 'ignore'
@@ -257,6 +259,20 @@ async function readOutput(path: string): Promise<string> {
   } catch {
     return '';
   }
+}
+
+/** The environment of a child process: without the private names and Forgejo's token. */
+export function childEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  return withoutToken(withoutPrivateNames(env));
+}
+
+/** `env` without Forgejo's token, for a child that may see the private names. */
+export function withoutToken(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  return { ...env, [FORGEJO_TOKEN]: undefined };
 }
 
 export function withoutPrivateNames(

@@ -21,7 +21,7 @@ import { rmSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TIMED_OUT, withoutPrivateNames } from '../check/shared.ts';
+import { TIMED_OUT, childEnv } from '../check/shared.ts';
 import { git } from '../worktree.ts';
 import type { Env } from '../worktree.ts';
 import { StackStop } from './merge-git.ts';
@@ -97,7 +97,7 @@ async function checkOne(
     if (running.child !== undefined) killGroup(running.child);
     Bun.spawnSync(['git', 'worktree', 'remove', '--force', dir], {
       cwd: root,
-      env: withoutPrivateNames(env),
+      env: childEnv(env),
     });
     rmSync(base, { recursive: true, force: true });
     process.exit(signal === 'SIGINT' ? 130 : 143);
@@ -190,7 +190,7 @@ async function runInGroup(
   const log = join(base, 'output');
   const child = Bun.spawn([...command], {
     cwd,
-    env: withoutPrivateNames(env),
+    env: childEnv(env),
     detached: true,
     stdin: 'ignore',
     stdout: Bun.file(log),

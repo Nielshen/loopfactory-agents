@@ -5,7 +5,8 @@
  */
 import { readFile } from 'node:fs/promises';
 import { ciHost } from '../host/ci.ts';
-import { githubHost } from '../host/github.ts';
+import { HostError } from '../host/code-host.ts';
+import { codeHost } from '../host/resolve.ts';
 import { isRecord, passed } from './shared.ts';
 import type { RuleResult } from './shared.ts';
 
@@ -18,6 +19,30 @@ const TITLE_PATTERN =
  * `WORK_IN_PROGRESS_PREFIXES`, in any letter case.
  */
 const DRAFT_PREFIX = /^(?:WIP:|\[WIP\])\s*/i;
+
+/** The rule on the title `prTitle` finds; a host that cannot be asked is named and skips it. */
+export async function checkTitle(
+  title: Promise<string | undefined>,
+): Promise<RuleResult> {
+  try {
+    return checkPrTitle(await title);
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    return passed(RULE, [error.message, 'no pull request title: skipped']);
+  }
+}
+
+/** The title for another rule, which skips without one; `checkTitle` names the reason. */
+export async function titleOrNone(
+  title: Promise<string | undefined>,
+): Promise<string | undefined> {
+  try {
+    return await title;
+  } catch (error) {
+    if (error instanceof HostError) return undefined;
+    throw error;
+  }
+}
 
 export function checkPrTitle(title: string | undefined): RuleResult {
   if (title === undefined)
@@ -37,6 +62,7 @@ export function checkPrTitle(title: string | undefined): RuleResult {
  * The title from `--pr-title`, then `LOOPFACTORY_PR_TITLE`, then the pull
  * request event in CI, then the open pull request of the branch through `gh`.
  * In Forgejo Actions without the prefix of a draft: it is gone before a merge.
+ * Throws `HostError` when it is not clear whom to ask, or Forgejo fails.
  */
 export async function prTitle(
   source: TitleSource,
@@ -53,7 +79,7 @@ async function fullTitle(source: TitleSource): Promise<string | undefined> {
   if (fromEnv !== undefined && fromEnv !== '') return fromEnv;
   if (ciHost(source.env) !== undefined)
     return eventTitle(source.env.GITHUB_EVENT_PATH);
-  return githubHost({ cwd: source.root, env: source.env }).currentTitle();
+  return codeHost({ cwd: source.root, env: source.env }).currentTitle();
 }
 
 async function eventTitle(

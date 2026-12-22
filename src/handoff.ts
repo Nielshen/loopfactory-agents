@@ -11,7 +11,8 @@
  *   loopfactory handoff --init <file|->         write a new body's skeleton
  *   loopfactory handoff --line <path>:<n>       the handoff behind a line
  *
- * Every mode takes `--repo <owner/name>`. Without `--pr` the PR is the one of
+ * On Forgejo `FORGEJO_URL` names the server and `FORGEJO_TOKEN` the login
+ * (docs/specs/forgejo.md). Every mode takes `--repo <owner/name>`. Without `--pr` the PR is the one of
  * the current branch.
  *
  * `--plan` prints the plan file `docs/specs/<slug>.plan.yaml`, or with
@@ -58,8 +59,8 @@ import {
 import { stackOf, stackOrder } from './handoff/stack-walk.ts';
 import { readHarnessConfig } from './harness-config.ts';
 import { DESCRIPTION, HostError } from './host/code-host.ts';
-import type { CodeHost, Description } from './host/code-host.ts';
-import { githubHost } from './host/github.ts';
+import type { Description, DescriptionHost } from './host/code-host.ts';
+import { codeHost } from './host/resolve.ts';
 import { parsePlan, planPaths } from './plan.ts';
 import type { PlanTask } from './plan.ts';
 import { effectiveLint } from './toolchains/toolchain.ts';
@@ -104,10 +105,13 @@ export async function handoff(
     io,
     cwd,
     env,
-    host: githubHost({
+    host: codeHost({
       cwd,
       env,
       repo: options.repo,
+      warn: (line) => {
+        io.error(`handoff: warning: ${line}`);
+      },
     }),
     rules: agentRules(
       (await readHarnessConfig(await repoRoot(cwd, env))).prBody,
@@ -367,7 +371,10 @@ async function check(
 }
 
 /** Whether `pr` may close issues: no open PR is stacked on its branch. */
-async function closesIssues(pr: Description, host: CodeHost): Promise<boolean> {
+async function closesIssues(
+  pr: Description,
+  host: DescriptionHost,
+): Promise<boolean> {
   if (pr.headRefName === '') return true;
   const above = await host.pullRequestsOnto(pr.headRefName, DESCRIPTION);
   return above.length === 0;
@@ -424,7 +431,7 @@ async function showLine(ref: LineRef, context: Context): Promise<number> {
         '',
         renderHandoff(pr),
         '',
-        `Discussion: gh pr view ${pr.number} --comments`,
+        `Discussion: ${await context.host.discussion(pr)}`,
       ].join('\n'),
     );
   return 0;
@@ -554,7 +561,7 @@ interface Context {
   readonly io: Io;
   readonly cwd: string;
   readonly env: Env;
-  readonly host: CodeHost;
+  readonly host: DescriptionHost;
   readonly rules: BodyRules;
 }
 

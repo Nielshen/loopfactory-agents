@@ -29,7 +29,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Io } from './check.ts';
-import { exec } from './check/shared.ts';
+import { exec, withoutToken } from './check/shared.ts';
 import { DEFAULT_MODEL } from './eval/config.ts';
 import { readHistory } from './eval/records.ts';
 import { releaseNotes } from './release/notes.ts';
@@ -352,6 +352,7 @@ function defaultDeps(root: string): ReleaseDeps {
   const run = async (args: readonly string[]): Promise<number> => {
     const child = Bun.spawn([process.execPath, '--no-env-file', BIN, ...args], {
       cwd: root,
+      env: withoutToken(process.env),
       stdio: ['inherit', 'inherit', 'inherit'],
     });
     return child.exited;
