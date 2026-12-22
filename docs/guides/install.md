@@ -38,6 +38,15 @@ Imports use the package name: `@nielshen/loopfactory/oxlint`, `@nielshen/loopfac
 a commit instead, `"@nielshen/loopfactory": "github:Nielshen/loopfactory-agents#<full sha>"`, with the
 same SHA in the other three pins.
 
+Only a repo with web acceptance suites needs Playwright, so `playwright-core` is an optional peer:
+`new-app` adds it for a shape with web acceptance. Any other repo adds it with the line that
+`loopfactory acceptance` prints when it is missing, at the version the harness pins:
+
+```sh
+bun add --dev --exact playwright-core@<version>
+bunx playwright-core install chromium
+```
+
 ## Locally
 
 Give the GitHub CLI's token the `read:packages` scope once:

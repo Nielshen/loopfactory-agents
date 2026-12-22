@@ -1,4 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>Nielshen/loopfactory-agents//renovate/default"]
+  "extends": ["local>Nielshen/loopfactory-agents//renovate/default"],
+  "packageRules": [
+    {
+      "description": "The optional peer and the dev dependency tested here hold one version, so both move in one PR.",
+      "matchPackageNames": ["playwright-core"],
+      "groupName": "playwright-core"
+    }
+  ]
 }

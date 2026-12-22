@@ -71,6 +71,18 @@ describe('the published package', () => {
     expect(shapes.filter((file) => !lines.has(file))).toEqual([]);
   });
 
+  test('leaves Playwright to the repos with web acceptance: an optional peer at the version tested here', async () => {
+    const manifest: unknown = await Bun.file(join(ROOT, 'package.json')).json();
+    const { playwrightVersion } = await harnessFacts();
+    expect(playwrightVersion).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(manifest).toMatchObject({
+      devDependencies: { 'playwright-core': playwrightVersion },
+      peerDependencies: { 'playwright-core': playwrightVersion },
+      peerDependenciesMeta: { 'playwright-core': { optional: true } },
+    });
+    expect(manifest).not.toHaveProperty('dependencies.playwright-core');
+  });
+
   test('holds what the command line and the exports read, and no tests, fixtures or records', async () => {
     const packed = await exec([process.execPath, 'pm', 'pack', '--dry-run'], {
       cwd: ROOT,
