@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { chmod, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testTempDir } from '../machine/test-temp.ts';
 import {
@@ -75,6 +75,124 @@ describe('checkSecrets', () => {
     await exec(['git', 'add', 'config.ts'], { cwd: root });
     expect((await checkSecrets(root, 'staged')).findings).toHaveLength(1);
   });
+});
+
+describe('a scan that fails is a finding, never a pass', () => {
+  const MODES = ['files', 'staged'] as const;
+
+  /** A repo with the fake key in a staged file. */
+  async function leaking(): Promise<string> {
+    const root = await repoWith('config.ts', `const t = '${FAKE_TOKEN}';\n`);
+    await exec(['git', 'add', 'config.ts'], { cwd: root });
+    return root;
+  }
+
+  /** A stand-in for gitleaks that prints `report` and exits with `code`. */
+  async function stubbed(
+    report: string,
+    code: number,
+  ): Promise<NodeJS.ProcessEnv> {
+    const bin = join(await testTempDir('gitleaks-'), 'gitleaks');
+    await writeFile(
+      bin,
+      `#!/bin/sh\n[ "$1" = version ] && echo ${GITLEAKS_VERSION} && exit 0\nprintf '%s' '${report}'\nexit ${code}\n`,
+    );
+    await chmod(bin, 0o755);
+    return { ...process.env, GITLEAKS_BIN: bin };
+  }
+
+  test.each(MODES)(
+    'a missing or broken config (%s)',
+    async (mode) => {
+      const root = await leaking();
+      const dir = await testTempDir('gitleaks-config-');
+      const broken = join(dir, 'broken.toml');
+      await writeFile(broken, '[[rules\n');
+      for (const config of [join(dir, 'missing.toml'), broken]) {
+        const { findings } = await checkSecrets(
+          root,
+          mode,
+          process.env,
+          config,
+        );
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.message).toContain(
+          'unable to load gitleaks config',
+        );
+      }
+    },
+    SCANS_TIMEOUT_MS,
+  );
+
+  test.each(MODES)('a report that is missing or no list (%s)', async (mode) => {
+    const root = await leaking();
+    const cases: [string, number, string][] = [
+      ['', 0, 'no report that can be read'],
+      ['[{', 0, 'no report that can be read'],
+      ['{}', 0, 'no report that can be read'],
+      ['[1]', 87, 'no report that can be read'],
+      ['', 87, 'no report that can be read'],
+      ['[]', 87, 'its report names none'],
+      ['[]', 1, 'exit 1'],
+      ['[]', 126, 'exit 126'],
+    ];
+    for (const [report, code, reason] of cases) {
+      const { findings } = await checkSecrets(
+        root,
+        mode,
+        await stubbed(report, code),
+      );
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.message).toContain(reason);
+    }
+  });
+
+  test('a leak whose report names no file', async () => {
+    const env = await stubbed('[{"RuleID":"x"}]', 87);
+    const { findings } = await checkSecrets(await leaking(), 'files', env);
+    expect(findings).toEqual([{ message: 'possible secret (x), redacted' }]);
+  });
+
+  test('a staged diff that git cannot read', async () => {
+    const { findings } = await checkSecrets(
+      await testTempDir('no-repo-'),
+      'staged',
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.message).toContain('git diff --staged');
+  });
+
+  test(
+    'the packed package finds the key, in both modes',
+    async () => {
+      const harness = join(import.meta.dir, '..', '..');
+      const dir = await testTempDir('packed-');
+      const packed = await exec(
+        [process.execPath, 'pm', 'pack', '--quiet', '--destination', dir],
+        { cwd: harness },
+      );
+      expect(packed.code).toBe(0);
+      const [tarball = ''] = [...new Bun.Glob('*.tgz').scanSync(dir)];
+      expect((await exec(['tar', '-xzf', tarball], { cwd: dir })).code).toBe(0);
+      const from = join(dir, 'package');
+      await symlink(join(harness, 'node_modules'), join(from, 'node_modules'));
+      const script = `import { checkSecrets } from ${JSON.stringify(join(from, 'src/check/secrets.ts'))};
+        const found = [];
+        for (const mode of ['files', 'staged'])
+          found.push((await checkSecrets(process.cwd(), mode)).findings);
+        console.log(JSON.stringify(found));`;
+      const run = await exec([process.execPath, '-e', script], {
+        cwd: await leaking(),
+      });
+      const leak = {
+        file: 'config.ts',
+        line: 1,
+        message: 'possible secret (github-pat), redacted',
+      };
+      expect(JSON.parse(run.stdout)).toEqual([[leak], [leak]]);
+    },
+    SCANS_TIMEOUT_MS,
+  );
 });
 
 describe('gitleaksVersionFinding', () => {

@@ -25,7 +25,7 @@
  */
 import { RED_SUFFIX, SPECS_DIR, parseRedRecords } from '../red/record.ts';
 import type { BoundFile, RedFileRecord, RedRecord } from '../red/record.ts';
-import { baseCommit, exec, repoFiles } from './shared.ts';
+import { baseCommit, exec, gitFile, gitOutput, repoFiles } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'fixed-tests';
@@ -105,7 +105,10 @@ async function appendOnly(
         file: path,
         message: `implementer commit ${short} changed ${path}: red records are written by red for the test author, never by the implementer`,
       });
-    const before = lines(await git.text(`${commit.sha}^`, path));
+    // A root commit has no parent: then every line counts as added.
+    const before = lines(
+      await git.text(`${commit.sha}^`, path).catch(() => undefined),
+    );
     const after = lines(await git.text(commit.sha, path));
     if (!startsWith(after, before))
       findings.push({
@@ -313,13 +316,17 @@ async function redFiles(
   base: string,
   commits: readonly Commit[],
 ): Promise<string[]> {
-  const atBase = await exec(
-    ['git', 'ls-tree', '-r', '--name-only', base, '--', SPECS_DIR],
-    { cwd: root },
-  );
+  const atBase = await gitOutput(root, [
+    'ls-tree',
+    '-r',
+    '--name-only',
+    base,
+    '--',
+    SPECS_DIR,
+  ]);
   const candidates = [
     ...(await repoFiles(root)),
-    ...atBase.stdout.split('\n'),
+    ...atBase.split('\n'),
     ...commits.flatMap((commit) => commit.files),
   ];
   return [...new Set(candidates.filter(isRedFile))].toSorted();
@@ -345,12 +352,7 @@ function lines(text: string | undefined): string[] {
 /** Reads files at commits and in the work tree; `undefined` for a file that does not exist. */
 function gitReader(root: string): GitReader {
   return {
-    text: async (commit, path) => {
-      const result = await exec(['git', 'show', `${commit}:${path}`], {
-        cwd: root,
-      });
-      return result.code === 0 ? result.stdout : undefined;
-    },
+    text: async (commit, path) => gitFile(root, commit, path),
     blob: async (commit, path) => {
       const result = await exec(
         ['git', 'rev-parse', '--verify', '--quiet', `${commit}:${path}`],

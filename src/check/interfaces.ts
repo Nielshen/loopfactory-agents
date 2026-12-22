@@ -37,7 +37,7 @@ import {
 import { parseSnapshot, versionLine } from './interface-surface.ts';
 import type { InterfaceKind, Surface } from './interface-surface.ts';
 import { prBody } from './pr-body.ts';
-import { baseCommit, exec, passed } from './shared.ts';
+import { baseCommit, gitFile, passed } from './shared.ts';
 import type { Finding, RuleResult } from './shared.ts';
 
 const RULE = 'interfaces';
@@ -147,7 +147,7 @@ async function againstBase(
   const { snapshot: file, kind } = entry;
   const { text } = now;
   if (base === undefined) return { changed: false, notices: [], findings: [] };
-  const before = await atBase(root, base, file);
+  const before = await gitFile(root, base, file);
   if (before === text) return { changed: false, notices: [], findings: [] };
   const notices = [`interface changed: ${file} (${kind})`];
   if (before === undefined) return { changed: true, notices, findings: [] };
@@ -267,7 +267,7 @@ async function baseVersion(
   entry: InterfaceSnapshot,
 ): Promise<{ version: string | undefined; notices: string[] }> {
   if (entry.version === undefined) return { version: undefined, notices: [] };
-  const config = await atBase(root, base, CONFIG_FILE);
+  const config = await gitFile(root, base, CONFIG_FILE);
   if (config === undefined) return { version: undefined, notices: [] };
   const found = configVersion(config, entry.snapshot);
   if (found !== undefined) return { version: found.version, notices: [] };
@@ -299,16 +299,6 @@ export function configVersion(
     config.slice(start, end),
   );
   return { version: match?.[2] };
-}
-
-/** The file at the base; undefined when it did not exist there. */
-async function atBase(
-  root: string,
-  base: string,
-  file: string,
-): Promise<string | undefined> {
-  const shown = await exec(['git', 'show', `${base}:${file}`], { cwd: root });
-  return shown.code === 0 ? shown.stdout : undefined;
 }
 
 function parsed(
