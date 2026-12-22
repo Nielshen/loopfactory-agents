@@ -1,9 +1,9 @@
 /**
- * A pull request as `stack merge` reads it from `gh pr view --json`, and its
- * checks in one word.
+ * A pull request as `gh pr view --json` and `gh pr list --json` describe it,
+ * and its checks in one word.
  */
 import { isRecord } from '../check/shared.ts';
-import { StackStop } from './merge-git.ts';
+import type { Checks, PullRequest } from './code-host.ts';
 
 const FAILED = new Set([
   'FAILURE',
@@ -15,11 +15,9 @@ const FAILED = new Set([
   'STALE',
 ]);
 
-/** A PR as `gh pr view --json` describes it; throws on an invalid answer. */
-export function parseView(json: string): PrView {
-  const view: unknown = JSON.parse(json);
-  if (!isRecord(view) || typeof view.number !== 'number')
-    throw new StackStop('gh returned an invalid PR');
+/** The PR in an answer of `gh`; a field it lacks is empty. Undefined when it is none. */
+export function parsePullRequest(view: unknown): PullRequest | undefined {
+  if (!isRecord(view) || typeof view.number !== 'number') return undefined;
   const text = (value: unknown, key: string): string => {
     const field = isRecord(value) ? value[key] : undefined;
     return typeof field === 'string' ? field : '';
@@ -27,7 +25,9 @@ export function parseView(json: string): PrView {
   const squash = text(view.mergeCommit, 'oid');
   return {
     number: view.number,
+    url: text(view, 'url'),
     state: text(view, 'state'),
+    title: text(view, 'title'),
     isDraft: view.isDraft === true,
     isCrossRepository: view.isCrossRepository === true,
     baseRefName: text(view, 'baseRefName'),
@@ -68,25 +68,3 @@ export function checksOf(rollup: unknown): Checks {
   );
   return pending ? 'pending' : 'success';
 }
-
-export interface PrView {
-  readonly number: number;
-  readonly state: string;
-  readonly isDraft: boolean;
-  /** The head branch lives in a fork. */
-  readonly isCrossRepository: boolean;
-  readonly baseRefName: string;
-  readonly headRefName: string;
-  readonly headRefOid: string;
-  readonly mergeable: string;
-  /** CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, UNKNOWN… */
-  readonly mergeStateStatus: string;
-  /** The squash commit of a merged PR. */
-  readonly mergeCommit: string | undefined;
-  readonly body: string;
-  readonly checks: Checks;
-  /** How many checks and statuses the head has. */
-  readonly checkCount: number;
-}
-
-type Checks = 'success' | 'pending' | 'failure';

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { ciHost, forgejoBaseBranch } from '../host/ci.ts';
 
 /** The exit code of a command `exec` stopped at its time limit, as `timeout(1)` uses. */
 export const TIMED_OUT = 124;
@@ -34,22 +35,25 @@ const PRIVATE_ENV = [
 ];
 
 /**
- * The base of a branch comparison: the merge commit's first parent on a
- * `pull_request` event in CI (checked out at depth 2), the merge base with
- * `main` otherwise. `undefined` when there is none.
+ * The base of a branch comparison: on a `pull_request` event the merge
+ * commit's first parent on GitHub (checked out at depth 2) and the merge base
+ * with the target branch on Forgejo, which checks out the pull request's head
+ * (full history needed); the merge base with `main` otherwise. `undefined`
+ * when there is none.
  */
 export async function baseCommit(
   root: string,
   env: Record<string, string | undefined>,
 ): Promise<string | undefined> {
+  const target = forgejoBaseBranch(env);
+  const branches =
+    target === undefined
+      ? ['origin/main', 'main', 'origin/master', 'master']
+      : [`origin/${target}`];
   const candidates =
-    env.GITHUB_EVENT_NAME === 'pull_request'
+    env.GITHUB_EVENT_NAME === 'pull_request' && ciHost(env) !== 'forgejo'
       ? [['rev-parse', '--verify', '--quiet', 'HEAD^1']]
-      : ['origin/main', 'main', 'origin/master', 'master'].map((branch) => [
-          'merge-base',
-          'HEAD',
-          branch,
-        ]);
+      : branches.map((branch) => ['merge-base', 'HEAD', branch]);
   for (const args of candidates) {
     const found = await exec(['git', ...args], { cwd: root });
     if (found.code === 0 && found.stdout.trim() !== '')
@@ -103,6 +107,18 @@ export async function gitFile(
 }
 
 /**
+ * The paths a git command lists, as they are: without `-z` git quotes and
+ * escapes a name with other than ASCII letters. Throws when git fails.
+ */
+export async function gitPaths(
+  root: string,
+  [command = '', ...args]: readonly string[],
+): Promise<string[]> {
+  const listed = await gitOutput(root, [command, '-z', ...args]);
+  return listed.split('\0').filter((path) => path !== '');
+}
+
+/**
  * What a git command prints; throws when git fails, so that a rule which
  * reads a list of files never takes a failure for an empty list.
  */
@@ -113,9 +129,14 @@ export async function gitOutput(
   const result = await exec(['git', ...args], { cwd: root });
   if (result.code !== 0)
     throw new Error(
-      `git ${args[0] ?? ''} failed: ${result.stderr.trim() || `exit ${result.code}`}`,
+      `git ${args[0] ?? ''} failed: ${firstLines(result.stderr) || `exit ${result.code}`}`,
     );
   return result.stdout;
+}
+
+/** What went wrong, without the page of usage git prints after it. */
+function firstLines(text: string): string {
+  return text.trim().split('\n').slice(0, 3).join('\n');
 }
 
 /**

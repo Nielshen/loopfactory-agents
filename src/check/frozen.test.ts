@@ -53,6 +53,19 @@ describe('checkFrozen', () => {
     expect(deleted.notices.join('\n')).toContain('acceptance/first.spec.ts');
   });
 
+  test('names a file with other letters as it is', async () => {
+    const root = await repo();
+    await git(root, 'switch', '-q', 'main');
+    await writeFile(join(root, 'acceptance', 'prüf.spec.ts'), 'one\n');
+    await git(root, 'add', '.');
+    await git(root, 'commit', '-q', '-m', 'suite');
+    await git(root, 'switch', '-q', '-c', 'feat/y');
+    await writeFile(join(root, 'acceptance', 'prüf.spec.ts'), 'two\n');
+    expect((await checkFrozen(root, {})).notices.join('\n')).toContain(
+      'acceptance/prüf.spec.ts',
+    );
+  });
+
   test('skips with a notice when there is no base to compare with', async () => {
     const root = await testTempDir('frozen-');
     await git(root, 'init', '-q', '-b', 'trunk');

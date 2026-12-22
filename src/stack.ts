@@ -35,7 +35,9 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import type { Io } from './check.ts';
-import { exec, isRecord } from './check/shared.ts';
+import { isRecord } from './check/shared.ts';
+import { HostError } from './host/code-host.ts';
+import { githubHost } from './host/github.ts';
 import {
   DEFAULT_CAP,
   SLUG,
@@ -224,7 +226,12 @@ async function openTask(
     io.log(`stack open: ${entry.id} already has ${entry.pr}`);
     return 0;
   }
-  const result = await openPullRequest(record, entry, options.repo, env);
+  const result = await openPullRequest(record, entry, options.repo, env).catch(
+    (error: unknown) => {
+      if (!(error instanceof HostError)) throw error;
+      return `${error.command}: ${lastLine(error.detail)}`;
+    },
+  );
   if (typeof result === 'string') {
     io.error(`stack open: ${entry.id}: ${result}`);
     return 1;
@@ -251,27 +258,13 @@ async function openPullRequest(
     return `open ${below?.id ?? entry.base} first: this PR is stacked on it`;
   const root = await mainCheckout(entry.worktree, env);
   if (root === undefined) return `worktree ${entry.worktree} is gone`;
-  const repoArgs = repo === undefined ? [] : ['--repo', repo];
-  const open = await exec(
-    [
-      'gh',
-      'pr',
-      'list',
-      '--head',
-      entry.branch,
-      '--state',
-      'open',
-      '--json',
-      'url',
-      '--jq',
-      '.[0].url // ""',
-      ...repoArgs,
-    ],
-    { cwd: root, env },
-  );
-  if (open.code !== 0) return `gh pr list: ${lastLine(open.stderr)}`;
-  const existing = lastLine(open.stdout);
-  if (existing !== '') return { url: existing };
+  const host = githubHost({
+    cwd: root,
+    env,
+    repo,
+  });
+  const existing = await host.openUrlOf(entry.branch);
+  if (existing !== undefined) return { url: existing };
   const baseRef = entry.stacked
     ? entry.base
     : await startOf(entry.base, root, env);
@@ -292,27 +285,12 @@ async function openPullRequest(
   );
   if (pushed.code !== 0) return `git push: ${lastLine(pushed.stderr)}`;
   const type = entry.branch.split('/')[0] ?? 'feat';
-  const created = await exec(
-    [
-      'gh',
-      'pr',
-      'create',
-      '--draft',
-      '--base',
-      entry.base,
-      '--head',
-      entry.branch,
-      '--title',
-      prTitle(type, record.slug, task),
-      '--body',
-      prBody(record.slug, record.plan, task, entry, below),
-      ...repoArgs,
-    ],
-    { cwd: root, env },
-  );
-  if (created.code !== 0)
-    return `gh pr create: ${lastLine(created.stderr || created.stdout)}`;
-  const url = lastLine(created.stdout);
+  const url = await host.openDraft({
+    head: entry.branch,
+    base: entry.base,
+    title: prTitle(type, record.slug, task),
+    body: prBody(record.slug, record.plan, task, entry, below),
+  });
   return url === '' ? 'gh pr create printed no URL' : { url };
 }
 
