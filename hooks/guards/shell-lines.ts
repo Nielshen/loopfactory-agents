@@ -1,13 +1,13 @@
 /**
- * Reads a shell command line into its simple commands for the secret guard:
+ * Reads a shell command line into its simple commands for the Bash guards:
  * quotes (`'…'`, `"…"`, `$'…'`), comments, substitutions, heredocs and
  * redirections as bash and zsh read them. One pass with an explicit stack,
  * so the cost grows with the length of the line and a deep nesting cannot
  * overflow the call stack.
  *
  * It is no full shell grammar (`case` patterns inside `$(…)` and quotes
- * inside `${…}` are read roughly), so the guard also runs a view that
- * ignores quotes. A line that ends inside a quote, a substitution or a
+ * inside `${…}` are read roughly), so the secret guard also runs a view
+ * that ignores quotes. A line that ends inside a quote, a substitution or a
  * heredoc is reported as not `complete`.
  */
 
@@ -22,7 +22,8 @@ export function readShell(
 ): ShellRead {
   const body = options.heredoc === true;
   const pipelines: Stage[][] = [];
-  let frame = newFrame('', body ? '"' : '');
+  let frame = newFrame('', body ? '"' : '', LINE);
+  let subshells = 0;
   const stack: Frame[] = [];
   let complete = true;
   let backticks = 0;
@@ -34,7 +35,7 @@ export function readShell(
     endWord(frame);
     frame.redirect = false;
     frame.pipeline.push(frame.stage);
-    frame.stage = { words: [], heredocs: [], redirected: false };
+    frame.stage = newStage(frame.subshell);
   };
   const endPipeline = (): void => {
     endStage();
@@ -45,14 +46,15 @@ export function readShell(
   const open = (close: ')' | '`'): void => {
     frame.word += '$()';
     stack.push(frame);
-    frame = newFrame(close, '');
+    subshells += 1;
+    frame = newFrame(close, '', { id: subshells, around: frame.subshell });
     if (close === '`') backticks += 1;
   };
   const close = (): void => {
     if (frame.quote !== '' || frame.pending.length > 0) complete = false;
     endPipeline();
     if (frame.close === '`') backticks -= 1;
-    frame = stack.pop() ?? newFrame('', '');
+    frame = stack.pop() ?? newFrame('', '', LINE);
   };
 
   while (index < text.length) {
@@ -110,12 +112,15 @@ export function readShell(
     else if (char === '(') {
       endPipeline();
       frame.parens += 1;
+      subshells += 1;
+      enter(frame, { id: subshells, around: frame.subshell });
       if (next === '(' && frame.arithmetic === 0)
         frame.arithmetic = frame.parens;
     } else if (char === ')') {
       if (frame.parens === 0 && frame.close === ')') close();
       else {
         endPipeline();
+        if (frame.parens > 0) enter(frame, frame.subshell.around ?? LINE);
         frame.parens = Math.max(0, frame.parens - 1);
         if (frame.parens < frame.arithmetic) frame.arithmetic = 0;
       }
@@ -167,18 +172,33 @@ export function readShell(
   return { pipelines, complete };
 }
 
-function newFrame(close: Frame['close'], quote: Frame['quote']): Frame {
+function newFrame(
+  close: Frame['close'],
+  quote: Frame['quote'],
+  subshell: Subshell,
+): Frame {
   return {
     close,
     quote,
     word: '',
     redirect: false,
-    stage: { words: [], heredocs: [], redirected: false },
+    stage: newStage(subshell),
+    subshell,
     pipeline: [],
     pending: [],
     parens: 0,
     arithmetic: 0,
   };
+}
+
+/** Moves the frame, at the start of a command, into another subshell. */
+function enter(frame: Frame, subshell: Subshell): void {
+  frame.subshell = subshell;
+  frame.stage = newStage(subshell);
+}
+
+function newStage(subshell: Subshell): Stage {
+  return { words: [], heredocs: [], redirected: false, subshell };
 }
 
 /** Takes the number before a redirection, which is no word of the command. */
@@ -269,6 +289,9 @@ function heredocEnd(
   return undefined;
 }
 
+/** The line itself, outside every subshell. */
+const LINE: Subshell = { id: 0, around: undefined };
+
 export interface ShellRead {
   readonly pipelines: readonly (readonly Stage[])[];
   /** False when the line ends inside a quote, a substitution or a heredoc. */
@@ -284,6 +307,7 @@ interface Frame {
   stage: Stage;
   pipeline: Stage[];
   readonly pending: Pending[];
+  subshell: Subshell;
   parens: number;
   /** The `parens` level at which `((…))` opened, 0 outside: `<<` shifts there. */
   arithmetic: number;
@@ -302,5 +326,14 @@ export interface Stage {
   readonly words: string[];
   /** Its stdout goes somewhere else than to the next command. */
   redirected: boolean;
+  /** The `(…)` or `$(…)` it runs in, or the line itself. */
+  readonly subshell: Subshell;
   readonly heredocs: { readonly body: string; readonly expands: boolean }[];
+}
+
+/** A `(…)` or `$(…)` by a number of its own, linked and not copied, so deep nesting stays cheap. */
+interface Subshell {
+  readonly id: number;
+  /** The one around it; undefined for the line itself. */
+  readonly around: Subshell | undefined;
 }

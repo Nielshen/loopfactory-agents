@@ -46,10 +46,11 @@
  * also never end. A line that takes longer than `MAX_MS` to read asks too.
  *
  * Cost: one Bun start (about 8 ms) per `Bash`, `Read` or `Grep` call, no
- * tokens unless it asks.
+ * tokens unless it asks. The run guard (`run-guard.ts`) shares that start.
  */
 import { join } from 'node:path';
 import { jqReads } from './jq-reads.ts';
+import { heldRun } from './run-guard.ts';
 import { readShell, unquote } from './shell-lines.ts';
 import type { Stage } from './shell-lines.ts';
 
@@ -161,8 +162,13 @@ if (import.meta.main) {
   process.exit(0);
 }
 
-async function answerTo(text: string): Promise<Ask | undefined> {
+async function answerTo(
+  text: string,
+): Promise<Ask | ReturnType<typeof heldRun>> {
   const event = parsed(text);
+  // First: a person who allows a secret read must not allow the run with it.
+  const run = heldRun(event);
+  if (run !== undefined) return run;
   const root =
     process.env.CLAUDE_PROJECT_DIR ??
     (isRecord(event) && typeof event.cwd === 'string' ? event.cwd : '');

@@ -19,6 +19,8 @@ public repo is leaked at the push, before any CI can be red. The plugin adds one
 cap on `SubagentStop` (the [2026-12-04 amendment](../decisions/0005-enforcement-check-and-rulesets.md#amendment-2026-12-04-one-plugin-hook-the-report-cap)),
 and the secret guard on `Bash`, which asks a person before a command prints a secret value (the
 [2026-12-14 amendment](../decisions/0005-enforcement-check-and-rulesets.md#amendment-2026-12-14-a-third-plugin-hook-the-secret-guard)).
+The same hook refuses a command that would download an unpinned package and run it (the
+[2026-12-22 amendment](../decisions/0005-enforcement-check-and-rulesets.md#amendment-2026-12-22-the-secret-guards-hook-also-holds-unpinned-runs)).
 
 | Threat | Control | Enforced by |
 |---|---|---|
