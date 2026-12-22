@@ -176,6 +176,22 @@ describe('the gh calls of the pull request rules', () => {
     },
     SLOW,
   );
+
+  test(
+    'pr-body is skipped when gh fails, and stops on an answer it cannot read',
+    async () => {
+      const { gh } = await pair();
+      const rules = { headings: ['Summary'], handoff: true };
+      const failing = { ...gh.env, GH_FAILS: 'pr view*' };
+      expect(await checkPrBody(gh.repo, rules, failing)).toMatchObject({
+        findings: [],
+        notices: ['no pull request body: skipped'],
+      });
+      await writeFile(join(gh.root, 'bin', 'gh'), '#!/bin/sh\necho "<html>"\n');
+      expect(checkPrBody(gh.repo, rules, gh.env)).rejects.toThrow(SyntaxError);
+    },
+    SLOW,
+  );
 });
 
 describe('the gh calls of stack and sweep', () => {

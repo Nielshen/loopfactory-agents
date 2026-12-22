@@ -23,7 +23,7 @@ import {
 } from '../handoff/body-check.ts';
 import type { BodyRules } from '../handoff/body-check.ts';
 import { ciHost } from '../host/ci.ts';
-import { DESCRIPTION } from '../host/code-host.ts';
+import { DESCRIPTION, HostError } from '../host/code-host.ts';
 import { githubHost } from '../host/github.ts';
 import { effectiveLint } from '../toolchains/toolchain.ts';
 import { isRecord, passed } from './shared.ts';
@@ -77,7 +77,12 @@ export async function prBody(
   if (ciHost(env) !== undefined) return eventBody(env.GITHUB_EVENT_PATH);
   const viewed = await githubHost({ cwd: root, env })
     .pullRequest(undefined, ['body', 'headRefName', 'state'])
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      // Without `gh`, a login or a pull request there is no body to judge; an
+      // answer that cannot be read is another matter and stays an error.
+      if (error instanceof HostError) return undefined;
+      throw error;
+    });
   if (viewed?.state !== 'OPEN') return undefined;
   return { body: viewed.body, head: viewed.headRefName };
 }
