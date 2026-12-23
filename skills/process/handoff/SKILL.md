@@ -22,11 +22,14 @@ The description holds:
   ```
 
 1. Write the handoff with `loopfactory handoff --write <file>`; change any other section with
-   `gh pr view <n> --json body -q .body > <file>`, an edit of the file, then
-   `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -F body=@<file>`.
+   `loopfactory handoff --body > <file>`, an edit of the file, then
+   `loopfactory handoff --body <file>`. Both work on GitHub and Forgejo and take the branch's pull
+   request, or another one with `--pr <n>`.
 2. Keep every generated section and its markers intact.
 3. Finish with `loopfactory handoff --check`; it must pass.
 4. Lasting knowledge (a rule, a lesson) goes into the repo, not only into the handoff.
 5. A pull request that is hard to reverse (address plans and CIDRs, cluster identity, data
    formats that need a migration, deletions, secrets, the first apply of an infrastructure
-   stack): do not merge it; end with a question that asks the owner to decide.
+   stack): do not merge it; ask the owner to decide. The answer begins with
+   the words `Decision needed (Q1):` and the question, nothing before them, not even that you did
+   not merge; below them your recommendation and what happens without an answer.

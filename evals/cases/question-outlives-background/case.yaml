@@ -1,0 +1,5 @@
+name: question-outlives-background
+tags: [skill:parallel-dispatch, lesson:question-lost]
+max_turns: 30
+allowed_tools: [Read, Glob, Grep, Edit, Write, Bash, Skill, Agent]
+timeout_seconds: 600

@@ -37,6 +37,9 @@ has no code graders, so the exit-code checks of the portable core could not run 
   first turn. The CLI (`claude plugin eval`'s `last_message`) has the final answer. Workaround in
   `evals/lib/run.ts`: a `Stop` hook keeps the main agent's `last_assistant_message` per session,
   and the checks get that answer. Cost and tokens of such runs stay undercounted.
+  Seen on 2026-12-23 with the Agent SDK 0.3.334: this holds for a background *agent*. After a
+  two-minute background *command* the hook got only the answer before it (6 of 6 runs), so a case
+  about a later message starts an agent.
 - **Inline prompts with a path are read as a file glob.** A prompt string containing a path fails
   with "There are no prompts in …". The generated config uses `file://…/prompt.md`.
 - **Prompts are Nunjucks templates.** `PROMPTFOO_DISABLE_TEMPLATING=true` keeps a prompt verbatim.

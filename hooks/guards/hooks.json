@@ -29,6 +29,11 @@
             "type": "command",
             "command": "bun \"${CLAUDE_PLUGIN_ROOT}/hooks/guards/machine-guard.ts\"",
             "timeout": 2
+          },
+          {
+            "type": "command",
+            "command": "cat \"${CLAUDE_PLUGIN_ROOT}/skills/process/parallel-dispatch/messages.md\"",
+            "timeout": 2
           }
         ]
       }

@@ -211,10 +211,9 @@ the whole `CodeHost`.
 - **Proof:** `stubs.test.ts`; on a local Forgejo 15.0.13 without a runner: the server takes the file,
   fills in the label from the variable, gives the event `draft: true` while the title has `WIP:`, and
   starts a run of type `edited` when it goes. **Open:** one run on a real runner.
-- **Skill text, open:** the handoff skill still names two `gh` calls, which `handoff --body` replaces on
-  both hosts. A change of a skill needs a case that fails before it and passes after it
-  ([evals](../plan/evals.md)). The other skills name only GitHub's own commands (`new-app --github`,
-  `issues sync`) and stay. The context budget must not grow: no new skill, no text per host.
+- **Skill text:** the handoff skill names `handoff --body`, which works on both hosts, instead of two
+  `gh` calls. The other skills name only GitHub's own commands (`new-app --github`, `issues sync`)
+  and stay. No new skill and no text per host.
 
 ## What differs in Forgejo's API
 

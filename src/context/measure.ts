@@ -1,8 +1,8 @@
 /**
  * What a session costs before the first prompt (docs/plan/self-improvement.md,
  * section 10): every skill's listing line, every agent's and command's
- * listing line, and the memory files (`AGENTS.md`, `CLAUDE.md`) of the app,
- * counted in characters. Pure code: it reads files and calls no model.
+ * listing line, the texts the plugin's hooks print at session start, and the
+ * memory files (`AGENTS.md`, `CLAUDE.md`) of the app, counted in characters. Pure code: it reads files and calls no model.
  *
  * The plugin side follows `.claude-plugin/plugin.json` the way the eval
  * targets do (`src/eval/targets.ts`): skill directories `skills/` plus the
@@ -40,6 +40,9 @@ const MANIFEST = '.claude-plugin/plugin.json';
 const PLUGIN_ROOT = resolve(import.meta.dir, '..', '..');
 const FIXTURE_APP = join(PLUGIN_ROOT, 'src/context/fixtures/app');
 const IN_PROGRESS = 'skills/in-progress';
+const HOOKS_FILE = 'hooks/hooks.json';
+/** A hook command that prints a file of the plugin, in the hooks file's JSON. */
+const PRINTED_FILE = /cat \\"\$\{CLAUDE_PLUGIN_ROOT\}\/([^"\\]+)\\"/g;
 const MEMORY_FILES = ['AGENTS.md', 'CLAUDE.md'];
 
 /**
@@ -72,6 +75,7 @@ export async function measureContext(
       'command',
       prefix,
     )),
+    ...(await sessionTexts(dirs.plugin, manifest)),
     ...(await skills(dirs.app, ['.claude/skills'], '')),
     ...(await listed(dirs.app, ['.claude/agents'], 'agent', '')),
     ...(await listed(dirs.app, ['.claude/commands'], 'command', '')),
@@ -185,6 +189,39 @@ async function listed(
   return items;
 }
 
+/**
+ * The files the plugin's `SessionStart` hooks print into the session with
+ * `cat "${CLAUDE_PLUGIN_ROOT}/<path>"`, in full. What a hook program prints
+ * is not known here.
+ */
+async function sessionTexts(
+  plugin: string,
+  manifest: Record<string, unknown>,
+): Promise<ContextItem[]> {
+  const items: ContextItem[] = [];
+  const files = [
+    HOOKS_FILE,
+    ...(typeof manifest.hooks === 'string' ? [manifest.hooks] : []),
+  ];
+  for (const name of files) {
+    const hooks = Bun.file(join(plugin, name));
+    if (!(await hooks.exists())) continue;
+    const parsed: unknown = JSON.parse(await hooks.text());
+    const events = isRecord(parsed) ? parsed.hooks : undefined;
+    const start = JSON.stringify(
+      (isRecord(events) ? events.SessionStart : undefined) ?? [],
+    );
+    for (const [, path = ''] of start.matchAll(PRINTED_FILE))
+      items.push({
+        kind: 'session',
+        name: path.split('/').at(-1) ?? path,
+        path,
+        chars: (await Bun.file(join(plugin, path)).text()).length,
+      });
+  }
+  return items;
+}
+
 async function memory(app: string): Promise<ContextItem[]> {
   const items: ContextItem[] = [];
   for (const name of MEMORY_FILES) {
@@ -265,7 +302,7 @@ export interface ContextDirs {
 }
 
 export interface ContextItem {
-  readonly kind: 'skill' | 'agent' | 'command' | 'memory';
+  readonly kind: 'skill' | 'agent' | 'command' | 'session' | 'memory';
   /** As listed in a session: `loopfactory:<name>` for the plugin's items. */
   readonly name: string;
   /** The file it comes from, relative to the plugin or the app. */

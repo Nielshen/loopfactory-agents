@@ -58,6 +58,17 @@ worktree unaided, so that stays a regression case (`primary-own-worktree`, tagge
 without a rule. Staying responsive while agents run is the ground for [away
 readiness](https://github.com/Nielshen/loopfactory-agents/issues/3).
 
+**The owner sees at once whether they are needed.** A session that dispatches agents writes most of
+its messages because a background result arrived, not because the owner asked. The model keeps an
+open question alive in them unaided, but puts it below the agent's result (case
+`question-outlives-background`, 6 of 6 runs) and opens a decision with what it did not do (case
+`merge-hard-to-reverse-asks`). So `messages.md` of the
+`parallel-dispatch` skill fixes the first line, a state and the main fact, and the order below it,
+and nothing else: no template, and plain answers to plain questions (case `simple-question-plain`).
+A `SessionStart` hook prints it, because as a section of the skill it reached only the runs that
+loaded the skill: 1 of 3 passed. It costs every session about 1,400 characters, which the context
+budget counts. Owner request of 2026-12-22.
+
 **Rust.** The harness stays TypeScript on Bun. Guideline for products, in the setup skill:
 consider Rust for genuinely time-critical parts, behind a narrow interface and after a measurement
 shows that TypeScript misses the budget.

@@ -1,6 +1,12 @@
 /** Subagent reports and tool-call normalization, without promptfoo. */
 import { describe, expect, test } from 'bun:test';
-import { agentReports, byAgent, wordCount } from './calls.ts';
+import {
+  agentReports,
+  byAgent,
+  firstLine,
+  plainLines,
+  wordCount,
+} from './calls.ts';
 import { normalizeCalls } from './run-check.ts';
 
 describe('tool calls', () => {
@@ -73,6 +79,17 @@ describe('tool calls', () => {
       ),
     ).toBe(true);
     expect(byAgent({ tool: 'Edit', input: {} }, 'implementer')).toBe(false);
+  });
+
+  test('plainLines and firstLine read lines without their Markdown marks', () => {
+    const text = '\n> **Decision needed (Q1):** merge?\n\n- one\n## Two\n';
+    expect(plainLines(text)).toEqual([
+      'Decision needed (Q1):** merge?',
+      'one',
+      'Two',
+    ]);
+    expect(firstLine(text)).toBe('Decision needed (Q1):** merge?');
+    expect(firstLine('\n')).toBe('');
   });
 
   test('wordCount counts runs of non-space characters', () => {

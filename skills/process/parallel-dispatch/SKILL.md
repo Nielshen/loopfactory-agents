@@ -27,3 +27,5 @@ owner's live approval.
 6. Agents sharing one worktree never switch branches, stash or commit; the dispatching session
    owns the branch. Overlapping files mean the plan is wrong: stop and fix the plan.
 7. Review each result; an agent verifies the integrated whole.
+8. Messages to the owner follow `messages.md` beside this file; a hook also gives it to the main
+   session at its start.
