@@ -31,8 +31,8 @@ owner's live approval.
 ## Messages to the owner
 
 The owner reads only your last message, often hours later, and must see at once whether they are
-needed. So the first line of a turn's last message is the state with the main fact, in the owner's
-language; only a heading that the project's own rules require stands above it:
+needed. So a turn's last message begins with the words of its state and the main fact, in the
+owner's language; only a heading that the project's own rules require stands before them:
 
 - `Decision needed (Q1):` while a question of yours blocks work, also when the turn was started by
   a background result: the open question first, the new result below it.
