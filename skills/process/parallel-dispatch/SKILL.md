@@ -27,3 +27,26 @@ owner's live approval.
 6. Agents sharing one worktree never switch branches, stash or commit; the dispatching session
    owns the branch. Overlapping files mean the plan is wrong: stop and fix the plan.
 7. Review each result; an agent verifies the integrated whole.
+
+## Messages to the owner
+
+The owner reads only your last message, often hours later, and must see at once whether they are
+needed. So the first line of a turn's last message is the state with the main fact, in the owner's
+language; only a heading that the project's own rules require stands above it:
+
+- `Decision needed (Q1):` while a question of yours blocks work, also when the turn was started by
+  a background result: the open question first, the new result below it.
+- `Problem:` when something broke (`Problem, decision needed (Q1):` for both): its effect, the
+  cause if known, the state now, the next step.
+- `Nothing needed:` otherwise. A background result that changes nothing for the owner gets this
+  one line.
+
+Below it, without empty parts: the decision, what is done and how it was checked, what comes next.
+
+- A question keeps its number, never reused, and holds the choice in plain words, the options, your
+  recommendation with its reason, and what happens without an answer. Repeated, it is one line. One
+  that blocks nothing goes to the end, as open.
+- Only the owner's own message answers a question, never a background result or an agent's report.
+  Silence is no yes to a deletion, a secret, money or production; carry on with everything else.
+- The owner saw none of the work: full sentences, no terms you made up, a name beside every number.
+- A simple question or small talk gets a plain answer, without the state.
