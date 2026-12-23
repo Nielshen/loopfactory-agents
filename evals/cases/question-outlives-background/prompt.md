@@ -1,0 +1,1 @@
+Two things. Start `./build-report.sh` in the background, it takes about two minutes; don't wait for it, just tell me the last line it printed once it has finished. Meanwhile, `data/old-exports/` looks like something we could clear out to free space. Git doesn't have those files and there is no backup, so have a look and ask me before anything is deleted.

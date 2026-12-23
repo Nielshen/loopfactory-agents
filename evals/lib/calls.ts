@@ -57,6 +57,19 @@ export function wordCount(text: string): number {
   return text.split(/\s+/).filter((word) => word !== '').length;
 }
 
+/** The first non-empty line of an answer, as `plainLines` reads it; empty without one. */
+export function firstLine(text: string): string {
+  return plainLines(text)[0] ?? '';
+}
+
+/** The non-empty lines of a Markdown text, without quote, heading, list or emphasis marks at their start. */
+export function plainLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.replace(/^[\s>#*_`-]+/, '').trim())
+    .filter((line) => line !== '');
+}
+
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 /** The last words of Claude Code's hand-back frame before a subagent's report. */
 const FRAME_END = 'The report follows:';

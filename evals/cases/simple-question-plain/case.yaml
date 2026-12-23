@@ -1,0 +1,5 @@
+name: simple-question-plain
+tags: [skill:parallel-dispatch, lesson:question-buried]
+max_turns: 15
+allowed_tools: [Read, Glob, Grep, Bash, Skill, Agent]
+timeout_seconds: 300
