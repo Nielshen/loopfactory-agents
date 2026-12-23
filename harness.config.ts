@@ -5,12 +5,13 @@
 export default {
   /**
    * Characters a session costs before the first prompt: the plugin's listing
-   * lines plus the fixture app's `AGENTS.md` (`loopfactory context`), which
+   * lines, the text its hook prints at session start (how to write to the
+   * owner) and the fixture app's `AGENTS.md` (`loopfactory context`), which
    * stands for a lean product: only the lines no tool enforces. Set just
    * above the total recorded in `evals/context.jsonl`; raising it is a
    * reviewed one-line diff.
    */
-  contextBudget: 4650,
+  contextBudget: 6030,
   /**
    * Two CI test jobs (`check --ci-plan`): the suite runs in about half the
    * time of one job.

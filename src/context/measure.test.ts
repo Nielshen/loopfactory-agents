@@ -34,6 +34,46 @@ describe('measureContext', () => {
     );
   });
 
+  test('a file a SessionStart hook prints counts in full, other hooks do not', async () => {
+    const dirs = await fixture();
+    const print = (path: string) => ({
+      hooks: [
+        { type: 'command', command: `cat "\${CLAUDE_PLUGIN_ROOT}/${path}"` },
+      ],
+    });
+    await write(dirs.plugin, 'skills/process/review/owner.md', '# Owner\n');
+    await write(
+      dirs.plugin,
+      'hooks/hooks.json',
+      JSON.stringify({
+        hooks: {
+          SessionStart: [print('skills/process/review/owner.md')],
+          Stop: [print('skills/process/review/SKILL.md')],
+        },
+      }),
+    );
+    const items = await measureContext(dirs);
+    expect(items.filter((item) => item.kind === 'session')).toEqual([
+      {
+        kind: 'session',
+        name: 'owner.md',
+        path: 'skills/process/review/owner.md',
+        chars: '# Owner\n'.length,
+      },
+    ]);
+  });
+
+  test("the shipped plugin's session text is counted", async () => {
+    const plugin = resolve(import.meta.dir, '..', '..');
+    const { app } = await fixture();
+    const texts = (await measureContext({ plugin, app })).filter(
+      (item) => item.kind === 'session',
+    );
+    expect(texts.map((item) => item.path)).toEqual([
+      'skills/process/parallel-dispatch/messages.md',
+    ]);
+  });
+
   test('a skill without a description is listed with its first body line, as Claude Code does', async () => {
     const dirs = await fixture();
     await write(
