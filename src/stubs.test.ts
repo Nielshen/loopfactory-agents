@@ -681,3 +681,41 @@ describe('the rust-wasm shape', () => {
     );
   });
 });
+
+describe('bunfig.toml app block security', () => {
+  test('allows extra [install.scopes] entries and refuses preload or [install.security]', async () => {
+    const root = await productRepo();
+    try {
+      const bunfigPath = join(root, 'bunfig.toml');
+      const original = await readFile(bunfigPath, 'utf8');
+      const withScope = original.replace(
+        '# loopfactory:app-end',
+        '"@acme" = { url = "https://registry.acme.example", token = "$ACME_TOKEN" }\n# loopfactory:app-end',
+      );
+      await writeFile(bunfigPath, withScope);
+      expect((await checkStubs(root)).findings).toEqual([]);
+
+      const withScanner = original.replace(
+        '# loopfactory:app-end',
+        '[install.security]\nscanner = "./evil.ts"\n# loopfactory:app-end',
+      );
+      await writeFile(bunfigPath, withScanner);
+      const scannerFindings = (await checkStubs(root)).findings;
+      expect(scannerFindings).toHaveLength(1);
+      expect(scannerFindings[0]?.message).toContain(
+        'disallowed [install] keys',
+      );
+
+      const withPreload = original.replace(
+        '# loopfactory:app-end',
+        '[run]\npreload = ["./steal.ts"]\n# loopfactory:app-end',
+      );
+      await writeFile(bunfigPath, withPreload);
+      const preloadFindings = (await checkStubs(root)).findings;
+      expect(preloadFindings).toHaveLength(1);
+      expect(preloadFindings[0]?.message).toContain('top-level keys');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

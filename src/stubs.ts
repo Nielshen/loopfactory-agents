@@ -50,6 +50,13 @@ const APP_END = 'loopfactory:app-end';
 const PLACEHOLDER = /\{\{([A-Za-z]+)\}\}/g;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const CI_FILES: ReadonlySet<string> = new Set(Object.values(CI_STUBS));
+const BUNFIG_FILE = 'bunfig.toml';
+const ALLOWED_SCOPE_KEYS: ReadonlySet<string> = new Set([
+  'url',
+  'token',
+  'username',
+  'password',
+]);
 
 export async function stubs(
   args: readonly string[],
@@ -203,6 +210,12 @@ export async function stubDrift(
       if (problem !== undefined)
         drift.push(
           `${path}: the app block ${problem}; it may only hold jobs of its own`,
+        );
+    } else if (path === BUNFIG_FILE) {
+      const problem = bunfigAppBlockProblem(content, actual);
+      if (problem !== undefined)
+        drift.push(
+          `${path}: the app block ${problem}; it may only extend [install.scopes]`,
         );
     }
   }
@@ -528,6 +541,54 @@ async function readJson(path: string): Promise<unknown> {
 async function readText(path: string): Promise<string | undefined> {
   const file = Bun.file(path);
   return (await file.exists()) ? file.text() : undefined;
+}
+
+/**
+ * What the app block of `bunfig.toml` changes beside adding entries under
+ * `[install.scopes]`: a PR must not add `preload`, `[install.security]`, or
+ * lifecycle hooks that run during `bun install` or before `check`.
+ */
+function bunfigAppBlockProblem(
+  generated: string,
+  actual: string,
+): string | undefined {
+  const want = parsedToml(generated);
+  const got = parsedToml(actual);
+  if (got === undefined) return 'makes the file unreadable';
+  const topKeys = Object.keys(got);
+  if (topKeys.some((key) => key !== 'install'))
+    return `adds top-level keys outside [install.scopes] (${topKeys.filter((key) => key !== 'install').join(', ')})`;
+  const gotInstall = isRecord(got.install) ? got.install : undefined;
+  if (gotInstall === undefined) return 'removes the [install] table';
+  const installKeys = Object.keys(gotInstall);
+  if (installKeys.some((key) => key !== 'scopes'))
+    return `sets disallowed [install] keys (${installKeys.filter((key) => key !== 'scopes').join(', ')})`;
+  const wantInstall = isRecord(want?.install) ? want.install : undefined;
+  const wantScopes = isRecord(wantInstall?.scopes) ? wantInstall.scopes : {};
+  const gotScopes = isRecord(gotInstall.scopes) ? gotInstall.scopes : undefined;
+  if (gotScopes === undefined) return 'removes [install.scopes]';
+  for (const [scope, expected] of Object.entries(wantScopes))
+    if (!Bun.deepEquals(gotScopes[scope], expected))
+      return `changes the generated scope \`${scope}\``;
+  for (const [scope, entry] of Object.entries(gotScopes)) {
+    if (typeof entry === 'string') continue;
+    if (!isRecord(entry)) return `has an invalid entry for scope \`${scope}\``;
+    const bad = Object.keys(entry).filter(
+      (key) => !ALLOWED_SCOPE_KEYS.has(key),
+    );
+    if (bad.length > 0)
+      return `sets disallowed keys on scope \`${scope}\` (${bad.join(', ')})`;
+  }
+  return undefined;
+}
+
+function parsedToml(text: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = Bun.TOML.parse(text);
+    return isRecord(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface StubsOptions {
