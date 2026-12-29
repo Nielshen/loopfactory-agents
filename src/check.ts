@@ -103,7 +103,7 @@ import type { RuleResult } from './check/shared.ts';
 import { isShort, shortReport } from './check/short-report.ts';
 import { checkStubs } from './check/stubs.ts';
 import { bunfigTest, unaffectedTests } from './check/test-inputs.ts';
-import { testFailures } from './check/test-output.ts';
+import { cutFailures, testFailures } from './check/test-output.ts';
 import { checkToolchainConfig } from './check/toolchain-config.ts';
 import { checkWorkflows } from './check/workflows.ts';
 import { readHarnessConfig } from './harness-config.ts';
@@ -688,6 +688,9 @@ export function report(
     failed.push(tool.name);
     const output =
       tool.name === 'tests' ? testFailures(tool.output) : tool.output;
+    if (tool.name === 'tests')
+      for (const line of cutFailures(output, MAX_TOOL_OUTPUT_LINES))
+        io.log(`        ${line}`);
     for (const line of lastLines(output)) io.log(`        ${line}`);
   }
   if (failed.length === 0) return 0;

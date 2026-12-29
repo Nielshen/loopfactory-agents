@@ -55,3 +55,13 @@ export function testFailures(output: string): string {
   flush(true);
   return failures === 0 ? output : shown.join('\n');
 }
+
+/** The failing tests whose blocks lie before the last `shown` lines, by name: a cut output must not hide one. */
+export function cutFailures(output: string, shown: number): string[] {
+  const names = output
+    .trimEnd()
+    .split('\n')
+    .slice(0, -shown)
+    .filter((line) => RESULT.exec(line)?.[1] === 'fail');
+  return names.length === 0 ? [] : ['cut above, failed too:', ...names, ''];
+}

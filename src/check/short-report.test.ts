@@ -59,6 +59,25 @@ describe('the short report of check', () => {
     });
   });
 
+  test('names a failing test whose output is cut away', () => {
+    const block = (name: string): string[] => [
+      ...Array.from({ length: 70 }, (_, i) => `line ${i} of ${name}`),
+      `(fail) ${name} [1.00ms]`,
+    ];
+    const output = [
+      'src/a.test.ts:',
+      ...block('first'),
+      ...block('second'),
+      ' 2 fail',
+    ].join('\n');
+    const { lines } = short([], [{ name: 'tests', code: 1, output }]);
+    expect(lines.slice(1, 3)).toEqual([
+      '        cut above, failed too:',
+      '        (fail) first [1.00ms]',
+    ]);
+    expect(lines.filter((l) => l.includes('(fail) second'))).toHaveLength(1);
+  });
+
   test('says that a passed tool printed warnings', () => {
     const clippy = {
       name: 'clippy',

@@ -46,7 +46,8 @@ or device acceptance runs once, at the end of the issue.
 
 **Slots are machine-wide.** Heavy suites pass one at a time through `loopfactory slot`. Its lock
 directory lives outside every repo (one per machine), so a heavy run in one product also holds
-back the others on the same laptop.
+back the others on the same laptop. Waiting runs get their
+turn in the order they came, and `--max <minutes>` ends one that hangs.
 
 **Conflicts.** A merge conflict between parallel tasks means the plan's `files` were wrong. The
 work stops, the planner corrects the plan (usually one task now depends on the other), and
