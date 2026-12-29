@@ -5,7 +5,7 @@
  *
  *   loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]]
  *                     [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache]
- *                     [--ci] [--offline]
+ *                     [--ci] [--offline] [--short | --full]
  *   loopfactory check --ci-plan             the CI test shards and whether an agent wrote the PR, as JSON
  *   loopfactory check --staged-secrets      the pre-commit scan, nothing else
  *   loopfactory check --baseline [--prune]  record the lint baseline (docs/plan/coding-standards.md, 4.3)
@@ -26,6 +26,9 @@
  * `check.parallelTests` is false), the slowest first once their times are
  * known. Lint, format, types and tests that passed on the same files are not
  * run again (`src/check/result-cache.ts`); `--no-cache` runs them.
+ *
+ * In an agent's session the result is short (`src/check/short-report.ts`): one
+ * line when green, only what failed when red. `--short` and `--full` decide it.
  *
  * With a `lint-baseline.json`, lint and knip findings are compared with the
  * recorded counts instead of failing on any finding.
@@ -97,6 +100,7 @@ import {
   withoutPrivateNames,
 } from './check/shared.ts';
 import type { RuleResult } from './check/shared.ts';
+import { isShort, shortReport } from './check/short-report.ts';
 import { checkStubs } from './check/stubs.ts';
 import { bunfigTest, unaffectedTests } from './check/test-inputs.ts';
 import { testFailures } from './check/test-output.ts';
@@ -115,7 +119,7 @@ import {
 import { effectiveLint } from './toolchains/toolchain.ts';
 
 const USAGE =
-  'usage: loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]] [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache] [--ci] [--offline] | --ci-plan | --staged-secrets | --baseline [--prune]';
+  'usage: loopfactory check [--fix] [--pr-title <title>] [--changed [--base <ref>]] [--only <parts>] [--shard <i>/<n>] [--skip-unaffected] [--no-cache] [--ci] [--offline] [--short | --full] | --ci-plan | --staged-secrets | --baseline [--prune]';
 const PARTS = [
   'rules',
   'lint',
@@ -207,7 +211,10 @@ export async function check(
         }),
     toolchainSteps(root, options, safeEnv, config, parts),
   ]);
-  return report(rules, [...tools, ...steps], io);
+  const results = [...tools, ...steps];
+  return isShort(options.short, safeEnv)
+    ? shortReport(rules, results, io, report)
+    : report(rules, results, io);
 }
 
 /**
@@ -285,6 +292,7 @@ export function parseCheckArgs(
     ciPlan?: boolean;
     ci?: boolean;
     offline?: boolean;
+    short?: boolean;
   } = {
     fix: false,
     stagedSecrets: false,
@@ -304,6 +312,8 @@ export function parseCheckArgs(
     else if (arg === '--ci-plan') options.ciPlan = true;
     else if (arg === '--ci') options.ci = true;
     else if (arg === '--offline') options.offline = true;
+    else if (arg === '--short') options.short = true;
+    else if (arg === '--full') options.short = false;
     else if (arg === '--only' && index + 1 < args.length) {
       const only = parseParts(args[index + 1] ?? '');
       if (only === undefined) return undefined;
@@ -343,7 +353,8 @@ export function parseCheckArgs(
     options.skipUnaffected === true ||
     options.noCache === true ||
     options.ci === true ||
-    options.offline === true;
+    options.offline === true ||
+    options.short !== undefined;
   if (special && (partFlags || options.ciPlan === true)) return undefined;
   if (options.ciPlan === true && args.length > 1) return undefined;
   const tests = options.only === undefined || options.only.includes('tests');
@@ -711,6 +722,8 @@ interface CheckOptions {
   readonly ci?: boolean;
   /** No network: toolchains use what is already fetched. */
   readonly offline?: boolean;
+  /** The short report or the full one; the session decides without it. */
+  readonly short?: boolean;
 }
 
 export interface ToolResult {
