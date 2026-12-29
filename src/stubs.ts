@@ -53,8 +53,13 @@ const CI_FILES: ReadonlySet<string> = new Set(Object.values(CI_STUBS));
 const BUNFIG_FILE = 'bunfig.toml';
 /** What the app block may set: `[test]` can do no more than a test file. */
 const BUNFIG_KEYS: ReadonlySet<string> = new Set(['install', 'test']);
+/** None of these runs code or says where packages come from. */
 const INSTALL_KEYS: ReadonlySet<string> = new Set([
+  'exact',
+  'frozenLockfile',
+  'linker',
   'minimumReleaseAge',
+  'minimumReleaseAgeExcludes',
   'scopes',
 ]);
 
@@ -215,7 +220,7 @@ export async function stubDrift(
       const problem = bunfigAppBlockProblem(content, actual);
       if (problem !== undefined)
         drift.push(
-          `${path}: the app block ${problem}; it may only add scopes, [test] and install.minimumReleaseAge`,
+          `${path}: the app block ${problem}; it may only add [test] and, under [install], ${[...INSTALL_KEYS].join(', ')}`,
         );
     }
   }
@@ -544,8 +549,8 @@ async function readText(path: string): Promise<string | undefined> {
 }
 
 /**
- * What the app block of `bunfig.toml` changes beside `[test]`,
- * `install.minimumReleaseAge` and scopes of its own. A `preload`, `[run]` or
+ * What the app block of `bunfig.toml` changes beside `[test]`, the
+ * `INSTALL_KEYS` and scopes of its own. A `preload`, `[run]` or
  * `[install.security]` would run code before `check`; another scope with the
  * token of a generated one would send that token to a host of its choice.
  */

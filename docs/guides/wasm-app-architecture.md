@@ -28,8 +28,9 @@ file.
    package that is neither `wasi:` nor one of the platform's host interfaces. A binding under
    another name (`wasmcloud_component::`, a renamed `generate`, `include!` of a file that is not
    `.rs`) is not seen; the component's committed import snapshot is the backstop.
-2. **Only the curated list.** See above. _Why:_ every dependency is code that runs with the
-   build's rights (build scripts, procedural macros) and that someone must answer for.
+2. **Only the [curated list](https://github.com/Nielshen/loopfactory-kit/blob/main/curated/README.md).**
+   _Why:_ every dependency is code that runs with the build's rights (build scripts, procedural
+   macros) and that someone must answer for.
 3. **Stateless per request.** The host may create a fresh instance for every request. Keep
    nothing in memory between requests: no cache in a `static`, no counter, no session map.
    State lives in key-value or Postgres.

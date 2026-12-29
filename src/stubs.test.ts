@@ -706,7 +706,8 @@ describe('the app block of bunfig.toml', () => {
     `"@acme" = { ${other}, token = "$ACME_TOKEN" }`,
     '"@acme" = "https://registry.acme.example"',
     '[test]\npreload = ["./test/time-limit.ts"]\ntimeout = 10000',
-    '[install]\nminimumReleaseAge = 604800',
+    '[install]\nminimumReleaseAge = 604800\nminimumReleaseAgeExcludes = ["@acme/ui"]',
+    '[install]\nexact = true\nlinker = "isolated"\nfrozenLockfile = true',
   ])('may hold %j', async (block) => {
     expect(await messages(block)).toEqual([]);
   });

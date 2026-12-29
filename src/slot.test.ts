@@ -147,21 +147,24 @@ describe('slot', () => {
       [
         'heavy',
         '--max',
-        '0.01',
+        '0.02',
         '--',
         'sh',
         '-c',
-        `sleep 60 & echo $! > ${pidFile}; wait`,
+        // The second one leads a group of its own, as a toolchain step does.
+        `sleep 60 & echo $! > ${pidFile}; perl -e 'setpgrp; exec "sleep", "60"' & echo $! >> ${pidFile}; wait`,
       ],
       io,
       b,
       env,
     );
     expect(code).toBe(124);
-    expect(err.at(-1)).toBe('slot: ended after 0.01 minutes (--max)');
-    const pid = Number(await Bun.file(pidFile).text());
+    expect(err.at(-1)).toBe('slot: ended after 0.02 minutes (--max)');
+    const pids = (await Bun.file(pidFile).text()).trim().split('\n');
+    expect(pids).toHaveLength(2);
     await Bun.sleep(100);
-    expect(() => process.kill(pid, 0)).toThrow();
+    for (const pid of pids)
+      expect(() => process.kill(Number(pid), 0)).toThrow();
     expect(await holders(dir)).toEqual([]);
     expect(
       await slot(
