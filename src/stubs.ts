@@ -51,11 +51,11 @@ const PLACEHOLDER = /\{\{([A-Za-z]+)\}\}/g;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const CI_FILES: ReadonlySet<string> = new Set(Object.values(CI_STUBS));
 const BUNFIG_FILE = 'bunfig.toml';
-const ALLOWED_SCOPE_KEYS: ReadonlySet<string> = new Set([
-  'url',
-  'token',
-  'username',
-  'password',
+/** What the app block may set: `[test]` can do no more than a test file. */
+const BUNFIG_KEYS: ReadonlySet<string> = new Set(['install', 'test']);
+const INSTALL_KEYS: ReadonlySet<string> = new Set([
+  'minimumReleaseAge',
+  'scopes',
 ]);
 
 export async function stubs(
@@ -215,7 +215,7 @@ export async function stubDrift(
       const problem = bunfigAppBlockProblem(content, actual);
       if (problem !== undefined)
         drift.push(
-          `${path}: the app block ${problem}; it may only extend [install.scopes]`,
+          `${path}: the app block ${problem}; it may only add scopes, [test] and install.minimumReleaseAge`,
         );
     }
   }
@@ -544,42 +544,58 @@ async function readText(path: string): Promise<string | undefined> {
 }
 
 /**
- * What the app block of `bunfig.toml` changes beside adding entries under
- * `[install.scopes]`: a PR must not add `preload`, `[install.security]`, or
- * lifecycle hooks that run during `bun install` or before `check`.
+ * What the app block of `bunfig.toml` changes beside `[test]`,
+ * `install.minimumReleaseAge` and scopes of its own. A `preload`, `[run]` or
+ * `[install.security]` would run code before `check`; another scope with the
+ * token of a generated one would send that token to a host of its choice.
  */
 function bunfigAppBlockProblem(
   generated: string,
   actual: string,
 ): string | undefined {
-  const want = parsedToml(generated);
   const got = parsedToml(actual);
   if (got === undefined) return 'makes the file unreadable';
-  const topKeys = Object.keys(got);
-  if (topKeys.some((key) => key !== 'install'))
-    return `adds top-level keys outside [install.scopes] (${topKeys.filter((key) => key !== 'install').join(', ')})`;
-  const gotInstall = isRecord(got.install) ? got.install : undefined;
-  if (gotInstall === undefined) return 'removes the [install] table';
-  const installKeys = Object.keys(gotInstall);
-  if (installKeys.some((key) => key !== 'scopes'))
-    return `sets disallowed [install] keys (${installKeys.filter((key) => key !== 'scopes').join(', ')})`;
-  const wantInstall = isRecord(want?.install) ? want.install : undefined;
-  const wantScopes = isRecord(wantInstall?.scopes) ? wantInstall.scopes : {};
-  const gotScopes = isRecord(gotInstall.scopes) ? gotInstall.scopes : undefined;
-  if (gotScopes === undefined) return 'removes [install.scopes]';
-  for (const [scope, expected] of Object.entries(wantScopes))
-    if (!Bun.deepEquals(gotScopes[scope], expected))
-      return `changes the generated scope \`${scope}\``;
-  for (const [scope, entry] of Object.entries(gotScopes)) {
-    if (typeof entry === 'string') continue;
-    if (!isRecord(entry)) return `has an invalid entry for scope \`${scope}\``;
-    const bad = Object.keys(entry).filter(
-      (key) => !ALLOWED_SCOPE_KEYS.has(key),
-    );
-    if (bad.length > 0)
-      return `sets disallowed keys on scope \`${scope}\` (${bad.join(', ')})`;
+  const keys = Object.keys(got).filter((key) => !BUNFIG_KEYS.has(key));
+  if (keys.length > 0) return `sets the top-level keys ${keys.join(', ')}`;
+  const install = isRecord(got.install) ? got.install : {};
+  const installKeys = Object.keys(install).filter(
+    (key) => !INSTALL_KEYS.has(key),
+  );
+  if (installKeys.length > 0)
+    return `sets the [install] keys ${installKeys.join(', ')}`;
+  return scopesProblem(scopesOf(parsedToml(generated)), scopesOf(got));
+}
+
+function scopesProblem(
+  generated: Record<string, unknown>,
+  actual: Record<string, unknown>,
+): string | undefined {
+  const names = new Set(Object.keys(generated).map(scopeName));
+  const tokens = new Set(JSON.stringify(generated).match(/\$\w+/g));
+  for (const [scope, entry] of Object.entries(actual)) {
+    if (Object.hasOwn(generated, scope)) {
+      if (!Bun.deepEquals(generated[scope], entry))
+        return `changes the generated scope ${scope}`;
+      continue;
+    }
+    if (names.has(scopeName(scope)))
+      return `names a generated scope again (${scope})`;
+    const text = JSON.stringify(entry).replaceAll(/\$\{(\w+)\}/g, '$$$1');
+    const used = (text.match(/\$\w+/g) ?? []).find((one) => tokens.has(one));
+    if (used !== undefined)
+      return `gives the scope ${scope} the harness's token ${used}`;
   }
   return undefined;
+}
+
+/** A scope as Bun reads it: `nielshen` and `@nielshen/x` are `@nielshen` too. */
+function scopeName(scope: string): string {
+  return scope.replace(/^@/, '').replace(/\/.*$/s, '').toLowerCase();
+}
+
+function scopesOf(bunfig: Record<string, unknown> | undefined) {
+  const install = isRecord(bunfig?.install) ? bunfig.install : {};
+  return isRecord(install.scopes) ? install.scopes : {};
 }
 
 function parsedToml(text: string): Record<string, unknown> | undefined {
