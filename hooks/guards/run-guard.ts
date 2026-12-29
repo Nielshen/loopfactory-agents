@@ -71,8 +71,6 @@ const EXACT =
   /@v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?(?:\/.*)?$|[#@][0-9a-f]{40}$|^https?:.*[0-9a-f]{40}/;
 const EXACT_PYTHON = /(?:==|@)v?\d+(?:\.\w+)+$|@[0-9a-f]{40}$/;
 const EXACT_GO = /@(?:v\d+\.\d+\.\d+\S*|[0-9a-f]{7,40})$/;
-/** A release or a commit in the path of a URL, after the host. */
-const EXACT_URL = /^https?:\/\/[^/]+\/.*(?:\bv?\d+\.\d+\.\d+|[0-9a-f]{40})/;
 const LOCAL = /^(?:[./~]|file:)/;
 
 /** Options of a runner that take the next word as their value. */
@@ -257,11 +255,9 @@ function fetches(pipeline: readonly Stage[] | undefined): boolean {
   return pipeline?.some((stage) => isFetch(plainWords(stage))) === true;
 }
 
-/** A `curl` or `wget` call, unless its URL names a release or a commit. */
+/** A `curl` or `wget` call whose output is piped straight into a shell or interpreter. */
 function isFetch(words: readonly string[]): boolean {
-  return (
-    FETCH.test(words[0] ?? '') && !words.some((word) => EXACT_URL.test(word))
-  );
+  return FETCH.test(words[0] ?? '');
 }
 
 function plainWords(stage: Stage): string[] {
@@ -514,12 +510,16 @@ function hasPackage(
 
 function satisfies(manifest: string, range: string): boolean {
   if (!existsSync(manifest)) return false;
-  const found: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
-  return (
-    isRecord(found) &&
-    typeof found.version === 'string' &&
-    Bun.semver.satisfies(found.version, range)
-  );
+  try {
+    const found: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
+    return (
+      isRecord(found) &&
+      typeof found.version === 'string' &&
+      Bun.semver.satisfies(found.version, range)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function uvTools(env: Env): string {
@@ -528,7 +528,7 @@ function uvTools(env: Env): string {
 }
 
 const UNREAD_SCRIPT =
-  'this runs a script straight from the network that nobody has read. Download it to a file, read it or compare its checksum, and run that file; or take it from a URL that names a release or a commit.';
+  'this runs a script straight from the network that nobody has read. Download it to a file, read it or compare its checksum, and run that file.';
 
 function answerFor(
   runner: Runner,

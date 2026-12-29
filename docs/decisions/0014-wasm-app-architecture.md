@@ -1,15 +1,16 @@
 ---
 type: decision
 title: The architecture of a wasm app, one component with an embedded frontend
-status: proposed
+status: retired
 date: 2026-12-18
 ---
 
 # 0014. The architecture of a wasm app, one component with an embedded frontend
 
-Proposed. The stack and the host seam are the owner's decisions of 2026-12-18; the choices per
-topic are a recommendation from research on the same day, not yet run. The rules agents follow
-are in the [guide](../guides/wasm-app-architecture.md).
+**Retired on 2026-12-19, never accepted:** the first product no longer builds its apps as wasm
+components, and no new app starts from this record. The shape `rust-wasm` and its rules are still in
+the harness; the [guide](../guides/wasm-app-architecture.md) holds what they check. The text below
+is the proposal of 2026-12-18.
 
 ## Context
 
@@ -102,7 +103,7 @@ bindings outside `host.rs`.
   client, a clock and an id source.
 - The combination `wstd-axum` with `wit-bindgen`'s async imports, and the `Send` bound `axum`
   puts on handlers, are unproven and must be settled by a spike in the first app; the guide's
-  [unverified](../guides/wasm-app-architecture.md#unverified) list says why.
+  list of unverified points said why.
 - The harness needs shapes with more than one toolchain and placement that accepts mixed hosts.
 - Agents write the fetch client, the guards, the router glue and the idempotency store per app,
   from the template, with tests; that is the price of the short dependency list.

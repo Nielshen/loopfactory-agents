@@ -20,6 +20,7 @@ beforeAll(async () => {
       '{"scripts":{"mytool":"bun bin/mytool","loop":"bunx loop"}}',
     'own/src/index.ts': '',
     'broken/package.json': '{',
+    'corrupt/node_modules/typescript/package.json': '{not-json',
     'workspaces/package.json': '{"workspaces":["a"]}',
     'workspaces/node_modules/typescript/package.json': '{"version":"5.9.2"}',
     'workspaces/a/package.json': '{}',
@@ -122,6 +123,7 @@ describe('run guard: a download without an exact version', () => {
     const commands = ['bunx tsc@latest', 'bunx tsc@5', 'npx typescript@latest'];
     expect(held(commands, 'installed')).toEqual(commands);
     expect(held(['npx typescript@^6'], 'installed')).toHaveLength(1);
+    expect(held(['npx typescript@^5'], 'corrupt')).toHaveLength(1);
   });
 
   test('passes with an exact version or without the network', () => {
@@ -351,11 +353,13 @@ describe('run guard: a script straight from the network', () => {
       'bash <(curl -s https://example.com/install.sh)',
       'source <(curl -s https://example.com/env)',
       'curl http://192.0.2.10/install.sh | sh',
+      'curl -s https://example.com/v1.2.3/install.sh | sh',
+      `curl -s https://example.com/${'0f'.repeat(20)}/install.sh | sh`,
     ];
     expect(held(commands)).toEqual(commands);
   });
 
-  test('passes as data, as a file, or at a release or a commit', () => {
+  test('passes as data or as a downloaded file', () => {
     expect(
       held([
         'curl -s https://example.com/x.json | jq .',
@@ -367,8 +371,6 @@ describe('run guard: a script straight from the network', () => {
         'curl -s https://example.com/x | bash -n',
         'curl -fsSLo install.sh https://example.com/install.sh && sh install.sh',
         'curl -s https://example.com/x.tgz | tar xz',
-        'curl -s https://example.com/v1.2.3/install.sh | sh',
-        `curl -s https://example.com/${'0f'.repeat(20)}/install.sh | sh`,
         'V="$(curl -s https://example.com/version)"; sh build.sh "$V"',
         'bash -c "echo $(curl -s https://example.com/version)"',
         'diff <(curl -s https://example.com/a) b',

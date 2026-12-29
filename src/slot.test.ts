@@ -106,6 +106,73 @@ describe('slot', () => {
     ).toBe(0);
   });
 
+  test('waiting runs get the slot in the order they came', async () => {
+    const { env, dir, a, b } = await setup();
+    const release = await hold('heavy', dir, a);
+    const { io } = capture();
+    const order = join(b, 'order');
+    const run = async (name: string): Promise<number> =>
+      slot(['heavy', '--', 'sh', '-c', `echo ${name} >> ${order}`], io, b, env);
+    const first = run('first');
+    await Bun.sleep(50);
+    const second = run('second');
+    await Bun.sleep(50);
+    // A newcomer that does not wait may not overtake them.
+    await release?.();
+    expect(await hold('test', dir, a)).toBeUndefined();
+    expect(await Promise.all([first, second])).toEqual([0, 0]);
+    expect(await Bun.file(order).text()).toBe('first\nsecond\n');
+  });
+
+  test('a ticket of an ended run holds back nobody', async () => {
+    const { dir, a } = await setup();
+    await mkdir(join(dir, 'queue'), { recursive: true });
+    const ended = Bun.spawn(['true']);
+    await ended.exited;
+    await writeFile(
+      join(dir, 'queue', '1-old.json'),
+      JSON.stringify({ pid: ended.pid }),
+    );
+    const release = await hold('heavy', dir, a);
+    expect(release).toBeDefined();
+    await release?.();
+    expect(await readdir(join(dir, 'queue'))).toEqual([]);
+  });
+
+  test('--max ends a hanging command with what it started and frees the slot', async () => {
+    const { env, dir, b } = await setup();
+    const { io, err } = capture();
+    const pidFile = join(b, 'child');
+    const code = await slot(
+      [
+        'heavy',
+        '--max',
+        '0.01',
+        '--',
+        'sh',
+        '-c',
+        `sleep 60 & echo $! > ${pidFile}; wait`,
+      ],
+      io,
+      b,
+      env,
+    );
+    expect(code).toBe(124);
+    expect(err.at(-1)).toBe('slot: ended after 0.01 minutes (--max)');
+    const pid = Number(await Bun.file(pidFile).text());
+    await Bun.sleep(100);
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(await holders(dir)).toEqual([]);
+    expect(
+      await slot(
+        ['heavy', '--max', '1', '--', 'sh', '-c', 'exit 3'],
+        io,
+        b,
+        env,
+      ),
+    ).toBe(3);
+  });
+
   test('a holder whose process ended frees its slot', async () => {
     const { dir, a } = await setup();
     const ended = Bun.spawn(['true']);
@@ -160,7 +227,7 @@ describe('slot', () => {
     });
     expect(release).toBeDefined();
     await release?.();
-    expect(await readdir(dir)).toEqual([]);
+    expect(await readdir(dir)).toEqual(['queue']);
   });
 
   test('status and a busy report only read: they never remove a holder file', async () => {

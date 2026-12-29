@@ -28,8 +28,8 @@
 - [0013-language-quality-contract.md](0013-language-quality-contract.md): a quality
   contract every language fills through a shape and a toolchain module, filled first by Rust for
   wasm components.
-- [0014-wasm-app-architecture.md](0014-wasm-app-architecture.md): proposed; a wasm app is one
-  component with an embedded frontend, one host seam, generated types and no state in memory.
+- [0014-wasm-app-architecture.md](0014-wasm-app-architecture.md): retired; how a wasm app
+  was to be built.
 - [0015-machine-guard.md](0015-machine-guard.md): the dispatching session checks load, memory and
   disk before each wave, a guard hook warns it, and only clean merged worktrees and the harness's
   own temp dirs are removed automatically.

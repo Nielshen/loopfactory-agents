@@ -2,14 +2,16 @@
  * `loopfactory slot` (docs/plan/planning.md, section 8): machine-wide slots,
  * so heavy suites and test runs of every repo on one laptop take turns.
  *
- *   loopfactory slot <heavy | test> [--wait <seconds>] -- <command> [args…]
+ *   loopfactory slot <heavy | test> [--wait <seconds>] [--max <minutes>] -- <command> [args…]
  *   loopfactory slot status
  *
  * The `heavy` slot is one run at a time and excludes every test run; the
  * `test` slot admits `LOOPFACTORY_TEST_SLOTS` runs at once (default 2) while
  * no heavy run holds its slot. `slot` waits for its slot (at most `--wait`
  * seconds, default without limit), runs the command, frees the slot and exits
- * with the command's code.
+ * with the command's code. Waiting runs get their turn in the order they came.
+ * `--max` ends a command that hangs, with everything it started, so that it
+ * cannot hold back the others.
  *
  * The lock directory is `slots/` in the user's state directory
  * (`$LOOPFACTORY_STATE_DIR`, else `$XDG_STATE_HOME/loopfactory`, else
@@ -22,7 +24,7 @@
  * slot is freed only when the command has ended.
  *
  * Exit codes: the command's code; 75 the slot stayed busy for `--wait`
- * seconds; 2 usage error, or the lock directory lies inside a repo.
+ * seconds; 124 the command was ended after `--max` minutes; 2 usage error, or the lock directory lies inside a repo.
  */
 import {
   mkdir,
@@ -40,14 +42,22 @@ import { statePath } from './usage/state.ts';
 
 /** Exit code when the slot stays busy (EX_TEMPFAIL). */
 export const BUSY = 75;
+/** Exit code when `--max` ended the command, as `timeout` has it. */
+const ENDED = 124;
 
 const USAGE =
-  'usage: loopfactory slot <heavy | test> [--wait <seconds>] -- <command> [args…] | slot status';
+  'usage: loopfactory slot <heavy | test> [--wait <seconds>] [--max <minutes>] -- <command> [args…] | slot status';
 const DEFAULT_TEST_SLOTS = 2;
 const POLL_MS = 500;
 const MUTEX = 'mutex';
 const OWNER_FILE = 'owner.json';
 const MS_PER_SECOND = 1000;
+const MS_PER_MINUTE = 60_000;
+/** How long a command may take to end after SIGTERM. */
+const GRACE_MS = 10_000;
+const QUEUE = 'queue';
+/** A day: a longer timer would overflow and end the command at once. */
+const MAX_MINUTES = 24 * 60;
 /** Signals passed on to the command, so the slot is freed only when it ends. */
 const FORWARDED: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const UNREADABLE: Holder = {
@@ -97,20 +107,55 @@ export async function slot(
     io.error(`slot: ${options.kind} slot busy (${busy.join('; ')})`);
     return BUSY;
   }
+  const { maxMs } = options;
+  // With a limit the command leads a process group, so all of it can be ended.
   const child = Bun.spawn([...options.command], {
     cwd,
     env: withoutToken(env),
     stdio: ['inherit', 'inherit', 'inherit'],
+    detached: maxMs !== undefined,
   });
   const forward = (signal: NodeJS.Signals): void => {
-    child.kill(signal);
+    if (maxMs === undefined) child.kill(signal);
+    else killGroup(child.pid, signal);
   };
   for (const signal of FORWARDED) process.on(signal, forward);
   try {
-    return await child.exited;
+    if (maxMs === undefined || (await endsWithin(child.exited, maxMs)))
+      return await child.exited;
+    io.error(`slot: ended after ${maxMs / MS_PER_MINUTE} minutes (--max)`);
+    forward('SIGTERM');
+    await endsWithin(child.exited, GRACE_MS);
+    forward('SIGKILL');
+    await child.exited;
+    return ENDED;
   } finally {
     for (const signal of FORWARDED) process.off(signal, forward);
     await release();
+  }
+}
+
+/** Whether the command ended by itself within `ms`. */
+async function endsWithin(
+  exited: Promise<number>,
+  ms: number,
+): Promise<boolean> {
+  let timer: Timer | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(false);
+    }, ms);
+  });
+  const ended = await Promise.race([exited.then(() => true), late]);
+  clearTimeout(timer);
+  return ended;
+}
+
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // The whole group has ended.
   }
 }
 
@@ -130,15 +175,52 @@ export async function acquireSlot(
   const deadline = Date.now() + request.waitMs;
   await mkdir(request.dir, { recursive: true });
   const owner: Owner = { pid: request.pid, started: startTime(request.pid) };
-  for (;;) {
-    const file = await tryAcquire(kind, request, owner);
-    if (file !== undefined)
-      return async () => {
-        await rm(file, { force: true });
-      };
-    if (Date.now() >= deadline) return undefined;
-    await Bun.sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
+  const ticket = await takeTicket(request.dir, owner);
+  try {
+    for (;;) {
+      const file = (await isNext(ticket))
+        ? await tryAcquire(kind, request, owner)
+        : undefined;
+      if (file !== undefined)
+        return async () => {
+          await rm(file, { force: true });
+        };
+      if (Date.now() >= deadline) return undefined;
+      await Bun.sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
+    }
+  } finally {
+    await rm(ticket, { force: true });
   }
+}
+
+/** A place in the queue: a file whose name sorts by the time of arrival. */
+async function takeTicket(dir: string, owner: Owner): Promise<string> {
+  const queue = join(dir, QUEUE);
+  await mkdir(queue, { recursive: true });
+  const name = `${Date.now()}-${crypto.randomUUID()}.json`;
+  const temporary = join(queue, `${name}.tmp`);
+  await writeFile(temporary, JSON.stringify(owner));
+  await rename(temporary, join(queue, name));
+  return join(queue, name);
+}
+
+/** Whether nobody alive came earlier; the tickets of ended runs are removed. */
+async function isNext(ticket: string): Promise<boolean> {
+  const queue = dirname(ticket);
+  const names = (await readdir(queue))
+    .filter((name) => name.endsWith('.json'))
+    .toSorted();
+  for (const name of names) {
+    const path = join(queue, name);
+    if (path === ticket) return true;
+    const text = await readFile(path, 'utf8').catch(() => undefined);
+    // Gone since the listing: its run has its slot or gave up.
+    if (text === undefined) continue;
+    const owner = parseOwner(text);
+    if (owner !== undefined && alive(owner)) return false;
+    await rm(path, { force: true });
+  }
+  return true;
 }
 
 /**
@@ -321,6 +403,13 @@ function parseHolder(text: string): Holder | undefined {
   return { kind, pid, started, cwd, since };
 }
 
+function parseOwner(text: string): Owner | undefined {
+  const data = parseJson(text);
+  if (!isRecord(data) || typeof data.pid !== 'number') return undefined;
+  const { pid, started } = data;
+  return { pid, started: typeof started === 'string' ? started : undefined };
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -335,13 +424,16 @@ function parseSlotArgs(args: readonly string[]): SlotOptions | undefined {
   const [kind, ...flags] = args.slice(0, separator);
   const command = args.slice(separator + 1);
   if (!isKind(kind) || command.length === 0) return undefined;
-  if (flags.length === 0)
-    return { kind, waitMs: Number.POSITIVE_INFINITY, command };
-  const [flag, value] = flags;
-  const seconds = Number(value);
-  if (flags.length !== 2 || flag !== '--wait' || !(seconds >= 0))
-    return undefined;
-  return { kind, waitMs: seconds * MS_PER_SECOND, command };
+  let waitMs = Number.POSITIVE_INFINITY;
+  let maxMs: number | undefined;
+  for (let index = 0; index < flags.length; index += 2) {
+    const value = Number(flags[index + 1] ?? Number.NaN);
+    if (flags[index] === '--wait' && value >= 0) waitMs = value * MS_PER_SECOND;
+    else if (flags[index] === '--max' && value > 0 && value <= MAX_MINUTES)
+      maxMs = value * MS_PER_MINUTE;
+    else return undefined;
+  }
+  return { kind, waitMs, maxMs, command };
 }
 
 function isKind(value: string | undefined): value is SlotKind {
@@ -364,6 +456,7 @@ export interface SlotRequest {
 interface SlotOptions {
   readonly kind: SlotKind;
   readonly waitMs: number;
+  readonly maxMs: number | undefined;
   readonly command: readonly string[];
 }
 

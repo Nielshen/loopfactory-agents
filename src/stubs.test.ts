@@ -681,3 +681,49 @@ describe('the rust-wasm shape', () => {
     );
   });
 });
+
+describe('the app block of bunfig.toml', () => {
+  const messages = async (block: string): Promise<string[]> => {
+    const root = await productRepo();
+    try {
+      const path = join(root, 'bunfig.toml');
+      const generated = await readFile(path, 'utf8');
+      await writeFile(
+        path,
+        generated.replace(
+          '# loopfactory:app-end',
+          `${block}\n# loopfactory:app-end`,
+        ),
+      );
+      return (await checkStubs(root)).findings.map(({ message }) => message);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  const other = 'url = "https://registry.acme.example"';
+
+  test.each([
+    `"@acme" = { ${other}, token = "$ACME_TOKEN" }`,
+    '"@acme" = "https://registry.acme.example"',
+    '[test]\npreload = ["./test/time-limit.ts"]\ntimeout = 10000',
+    '[install]\nminimumReleaseAge = 604800',
+  ])('may hold %j', async (block) => {
+    expect(await messages(block)).toEqual([]);
+  });
+
+  test.each([
+    ['[run]\npreload = ["./x.ts"]', 'top-level keys run'],
+    ['[install.security]\nscanner = "./x.ts"', '[install] keys security'],
+    ['[install]\nregistry = "https://x.example"', '[install] keys registry'],
+    ['[install.scopes', 'unreadable'],
+    [`"nielshen" = { ${other} }`, 'names a generated scope again'],
+    [`"@nielshen/x" = { ${other} }`, 'names a generated scope again'],
+    [`"@acme" = { ${other}, token = "$NPM_TOKEN" }`, 'token $NPM_TOKEN'],
+    [`"@acme" = { ${other}, token = "\${NPM_TOKEN}" }`, 'token $NPM_TOKEN'],
+    ['"@acme" = "https://$NPM_TOKEN.acme.example"', 'token $NPM_TOKEN'],
+  ])('may not hold %j', async (block, reason) => {
+    const found = await messages(block);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain(reason);
+  });
+});

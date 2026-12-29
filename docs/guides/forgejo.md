@@ -35,10 +35,12 @@ For Forgejo 15. What the harness covers there and why is in the [spec](../specs/
    A pull request from a fork gets no secrets, so its install fails and its check is red.
    `stack merge` refuses forks anyway: bring the work in on a branch of the repository.
 5. Protect `main` and require the status `check / check (pull_request)`. A pull request can still
-   rewrite the workflow, or the script `check` in `package.json`, and get that status in green. The
-   protected file patterns `.forgejo/**` and `package.json` (written `.forgejo/**;package.json`) of the
-   branch protection stop these two ways. They hold up every other change of these files
-   too, each harness update included, until somebody lifts them for it.
+   rewrite the workflow, the script `check` in `package.json`, or `bunfig.toml` (whose `preload`
+   and `[install.security]` scanner run during `bun install` or before `check.ts`), and get that
+   status in green or read `NPM_TOKEN`. The protected file patterns `.forgejo/**`, `package.json`
+   and `bunfig.toml` (written `.forgejo/**;package.json;bunfig.toml`) of the branch protection stop
+   these paths. They hold up every other change of these files too, each harness update included,
+   until somebody lifts them for it.
 
 **The job's token can write to the repository.** Forgejo does not know `permissions`, and only the run
 of a fork gets a token that reads. The stub takes it out of the environment of the install and of the
