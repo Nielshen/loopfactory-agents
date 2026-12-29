@@ -110,7 +110,7 @@ async function textOf(source: string): Promise<string | undefined> {
   return readFile(source, 'utf8').catch(() => undefined);
 }
 
-function parseOpenBranchArgs(
+export function parseOpenBranchArgs(
   args: readonly string[],
 ): OpenBranchOptions | undefined {
   const given = new Map<string, string>();

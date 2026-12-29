@@ -54,6 +54,7 @@ import {
 } from './plan.ts';
 import type { PlanTask } from './plan.ts';
 import { deleteBranch } from './stack/delete-branch.ts';
+import { land } from './stack/land.ts';
 import { markReady, openBranch } from './stack/open.ts';
 import { pushBranch } from './stack/push.ts';
 import {
@@ -70,6 +71,7 @@ const USAGE = [
   '       loopfactory stack open <slug> <T#> [--repo <owner/name>]',
   '       loopfactory stack open --title <title> --body <file|-> [--base <branch>] [--repo <owner/name>]',
   '       loopfactory stack ready <pr> [--repo <owner/name>]',
+  '       loopfactory stack land --title <title> --body <file> [--repo <owner/name>]',
   '       loopfactory stack delete-branch <branch> [--repo <owner/name>]',
 ].join('\n');
 const TYPES = new Set(['feat', 'fix', 'refactor', 'perf', 'docs', 'test']);
@@ -92,6 +94,7 @@ export async function stack(
   if (sub === 'open' && (rest[0] ?? '').startsWith('--'))
     return openBranch(rest, io, cwd, env);
   if (sub === 'ready') return markReady(rest, io, cwd, env);
+  if (sub === 'land') return land(rest, io, cwd, env);
   if (sub === 'delete-branch') return deleteBranch(rest, io, cwd, env);
   io.error(USAGE);
   return 2;

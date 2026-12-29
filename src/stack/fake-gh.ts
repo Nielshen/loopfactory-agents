@@ -34,6 +34,8 @@ async function main(): Promise<number> {
   if (verb === 'list') return list(state);
   if (verb === 'edit') return edit(state);
   if (verb === 'merge') return merge(state);
+  if (verb === 'create') return create(state);
+  if (verb === 'ready') return ready(state);
   return fail(`fake gh: unknown pr command ${verb ?? ''}`);
 }
 
@@ -68,7 +70,37 @@ async function list(state: FakeState): Promise<number> {
     .toSorted((a, b) => b.number - a.number)
     .slice(0, Number(flag('--limit') ?? 30));
   const described = await Promise.all(shown.map((pr) => describe(state, pr)));
+  // The one filter the harness asks for (`openUrlOf`).
+  if (flag('--jq') === '.[0].url // ""') {
+    console.log(described[0]?.url ?? '');
+    return 0;
+  }
   console.log(JSON.stringify(described));
+  return 0;
+}
+
+async function create(state: FakeState): Promise<number> {
+  const number = state.prs.length + 1;
+  state.prs.push({
+    number,
+    title: flag('--title') ?? '',
+    body: flag('--body') ?? '',
+    baseRefName: flag('--base') ?? 'main',
+    headRefName: flag('--head') ?? '',
+    state: 'OPEN',
+    isDraft: args.includes('--draft'),
+  });
+  await save(state);
+  console.log(`https://github.invalid/example/app/pull/${number}`);
+  return 0;
+}
+
+async function ready(state: FakeState): Promise<number> {
+  const at = state.prs.findIndex((pr) => String(pr.number) === args[2]);
+  const pr = state.prs[at];
+  if (pr === undefined) return fail('no such PR');
+  state.prs[at] = { ...pr, isDraft: false };
+  await save(state);
   return 0;
 }
 
