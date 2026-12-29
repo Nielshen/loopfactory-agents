@@ -124,9 +124,11 @@ export async function slot(
     if (maxMs === undefined || (await endsWithin(child.exited, maxMs)))
       return await child.exited;
     io.error(`slot: ended after ${maxMs / MS_PER_MINUTE} minutes (--max)`);
-    forward('SIGTERM');
+    // Listed first: what a dead parent leaves behind no longer leads back here.
+    const groups = groupsUnder(child.pid);
+    for (const group of groups) killGroup(group, 'SIGTERM');
     await endsWithin(child.exited, GRACE_MS);
-    forward('SIGKILL');
+    for (const group of groups) killGroup(group, 'SIGKILL');
     await child.exited;
     return ENDED;
   } finally {
@@ -149,6 +151,29 @@ async function endsWithin(
   const ended = await Promise.race([exited.then(() => true), late]);
   clearTimeout(timer);
   return ended;
+}
+
+/** The process groups of `pid` and all it started; a step of `check` leads its own. */
+function groupsUnder(pid: number): number[] {
+  const listed = Bun.spawnSync(['ps', '-A', '-o', 'pid=,ppid=,pgid='], {
+    env: withoutToken(process.env),
+    stdout: 'pipe',
+    stderr: 'ignore',
+  });
+  const rows = listed.stdout
+    .toString()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const family = new Set([pid]);
+  const groups = new Set([pid]);
+  // A set also visits what is added on the way.
+  for (const parent of family)
+    for (const [child = 0, above, group = 0] of rows)
+      if (above === parent && group > 1) {
+        family.add(child);
+        groups.add(group);
+      }
+  return [...groups];
 }
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {

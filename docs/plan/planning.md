@@ -57,4 +57,10 @@ first runs `check` on the branch merged into the current `main` and stops if tha
 branch is deleted on GitHub through `stack delete-branch`, which refuses while open pull
 requests are stacked on it, since GitHub would close them.
 
+**One call to land.** `loopfactory stack land --title <title> --body <file>` takes a finished branch
+the whole way: `main` merged in, `check` in the heavy slot, the pull request, the host's checks, the
+merge of exactly the commit it checked. It prints one line, or the first problem. Use it for a pull
+request that is not part of a stack instead of the single steps, which each cost a turn and its
+output; it refuses a stacked one and a draft.
+
 Up: [plan](index.md).

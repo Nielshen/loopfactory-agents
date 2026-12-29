@@ -86,13 +86,15 @@ export interface CodeHost {
   ) => Promise<Pick<PullRequest, F>[]>;
   /** The PRs the host knows for a commit; empty for a local-only commit. */
   readonly pullRequestsForCommit: (sha: string) => Promise<number[]>;
-  /** Opens a draft PR and returns its URL. */
-  readonly openDraft: (draft: Draft) => Promise<string>;
+  /** Opens a PR and returns its URL. */
+  readonly openPullRequest: (pr: NewPullRequest) => Promise<string>;
   /** Takes the draft mark off a PR. */
   readonly markReady: (number: number) => Promise<void>;
   readonly editPullRequest: (
     number: number,
-    change: { readonly body: string } | { readonly base: string },
+    change:
+      | { readonly body: string; readonly title?: string }
+      | { readonly base: string },
   ) => Promise<void>;
   /**
    * Squash-merges PR `number` if its head is still `head`; throws when the
@@ -166,15 +168,16 @@ export interface PullRequest {
   /** The squash commit of a merged PR. */
   readonly mergeCommit: string | undefined;
   readonly checks: Checks;
-  /** How many checks and statuses the head has. */
+  /** How many checks and statuses of the head ran; a skipped one did not. */
   readonly checkCount: number;
 }
 
 export type Checks = 'success' | 'pending' | 'failure';
 
-export interface Draft {
+export interface NewPullRequest {
   readonly head: string;
   readonly base: string;
   readonly title: string;
   readonly body: string;
+  readonly isDraft: boolean;
 }
