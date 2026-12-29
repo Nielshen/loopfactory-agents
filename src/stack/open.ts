@@ -63,7 +63,13 @@ export async function openBranch(
       return `${branch} has no commit that ${start} lacks`;
     const failed = await pushBranch(host.name, branch, cwd, env);
     if (failed !== undefined) return failed;
-    const url = await host.openDraft({ head: branch, base, title, body });
+    const url = await host.openPullRequest({
+      head: branch,
+      base,
+      title,
+      body,
+      isDraft: true,
+    });
     io.log(`stack open: ${branch} → ${url} (draft, base ${base})`);
     return undefined;
   });

@@ -56,6 +56,7 @@ import {
   listWorktrees,
   mergeIdentity,
   mergeInto,
+  orStop,
   worktreeOf,
 } from './stack/merge-git.ts';
 import { loginHint } from './stack/push.ts';
@@ -136,6 +137,13 @@ export async function stackMerge(
   let current: Step | undefined;
   try {
     const { steps, next, links } = await state.plan(options.pr);
+    const { onlyHead } = deps;
+    const { kind, pr } = steps[0] ?? {};
+    const isIt = pr?.number === options.pr && pr.headRefOid === onlyHead;
+    if (onlyHead !== undefined && !(kind === 'merge' && isIt))
+      throw new StackStop(
+        `#${options.pr} is not on ${MAIN} with the commit ${onlyHead.slice(0, 12)} that was checked; run again`,
+      );
     if (options.dryRun) {
       io.log('stack merge: plan (dry run, nothing changes):');
       for (const [index, step] of steps.entries())
@@ -741,24 +749,13 @@ function guarded(view: PrView): PrView {
   return view;
 }
 
-/** What `call` answers; a failure of the host stops the run with the words of `say`. */
-async function orStop<T>(
-  call: Promise<T>,
-  say: (error: HostError) => string,
-): Promise<T> {
-  try {
-    return await call;
-  } catch (error) {
-    if (!(error instanceof HostError)) throw error;
-    throw new StackStop(say(error));
-  }
-}
-
 function lines(text: string): string[] {
   return text.split('\n').filter((line) => line !== '');
 }
 
 export interface MergeDeps {
+  /** Merge only the named PR, straight into `main`, with this head; else stop before any change. */
+  readonly onlyHead?: string;
   /** Waits between polls of GitHub; replaced in tests. */
   readonly sleep?: (ms: number) => Promise<void>;
   /** How long `gh pr merge` may take; default `MERGE_TIMEOUT_MS`. */

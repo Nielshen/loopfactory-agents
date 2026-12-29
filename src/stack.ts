@@ -291,11 +291,12 @@ async function openPullRequest(
   const failed = await pushBranch(host.name, entry.branch, root, env);
   if (failed !== undefined) return failed;
   const type = entry.branch.split('/')[0] ?? 'feat';
-  const url = await host.openDraft({
+  const url = await host.openPullRequest({
     head: entry.branch,
     base: entry.base,
     title: prTitle(type, record.slug, task),
     body: prBody(record.slug, record.plan, task, entry, below),
+    isDraft: true,
   });
   return url === '' ? 'gh pr create printed no URL' : { url };
 }

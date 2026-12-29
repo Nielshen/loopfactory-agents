@@ -39,7 +39,9 @@ export function parsePullRequest(view: unknown): PullRequest | undefined {
     body: text(view, 'body'),
     checks: checksOf(view.statusCheckRollup),
     checkCount: Array.isArray(view.statusCheckRollup)
-      ? view.statusCheckRollup.length
+      ? view.statusCheckRollup.filter(
+          (item) => text(item, 'conclusion') !== 'SKIPPED',
+        ).length
       : 0,
   };
 }

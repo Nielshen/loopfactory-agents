@@ -35,7 +35,6 @@ async function main(): Promise<number> {
   if (verb === 'edit') return edit(state);
   if (verb === 'merge') return merge(state);
   if (verb === 'create') return create(state);
-  if (verb === 'ready') return ready(state);
   return fail(`fake gh: unknown pr command ${verb ?? ''}`);
 }
 
@@ -70,11 +69,6 @@ async function list(state: FakeState): Promise<number> {
     .toSorted((a, b) => b.number - a.number)
     .slice(0, Number(flag('--limit') ?? 30));
   const described = await Promise.all(shown.map((pr) => describe(state, pr)));
-  // The one filter the harness asks for (`openUrlOf`).
-  if (flag('--jq') === '.[0].url // ""') {
-    console.log(described[0]?.url ?? '');
-    return 0;
-  }
   console.log(JSON.stringify(described));
   return 0;
 }
@@ -92,15 +86,6 @@ async function create(state: FakeState): Promise<number> {
   });
   await save(state);
   console.log(`https://github.invalid/example/app/pull/${number}`);
-  return 0;
-}
-
-async function ready(state: FakeState): Promise<number> {
-  const at = state.prs.findIndex((pr) => String(pr.number) === args[2]);
-  const pr = state.prs[at];
-  if (pr === undefined) return fail('no such PR');
-  state.prs[at] = { ...pr, isDraft: false };
-  await save(state);
   return 0;
 }
 
@@ -188,7 +173,7 @@ async function api(state: FakeState): Promise<number> {
   return 0;
 }
 
-/** `api -X PATCH repos/{owner}/{repo}/pulls/<n> -F body=@<file>`: the REST edit of a body. */
+/** `api -X PATCH repos/{owner}/{repo}/pulls/<n> -F body=@<file> [-f title=<title>]`: the REST edit of the text. */
 async function patch(state: FakeState): Promise<number> {
   const number = /^repos\/\{owner\}\/\{repo\}\/pulls\/(\d+)$/.exec(
     args[3] ?? '',
@@ -199,6 +184,7 @@ async function patch(state: FakeState): Promise<number> {
   if (field?.startsWith('body=@') !== true)
     return fail('fake gh: PATCH takes -F body=@<file>');
   pr.body = await readFile(field.slice('body=@'.length), 'utf8');
+  pr.title = flag('-f')?.replace(/^title=/, '') ?? pr.title;
   if (state.recheck !== undefined) pr.viewsSinceEdit = 0;
   await save(state);
   return 0;
@@ -349,7 +335,7 @@ export interface FakeState {
 
 export interface FakePr {
   readonly number: number;
-  readonly title: string;
+  title: string;
   body: string;
   baseRefName: string;
   readonly headRefName: string;

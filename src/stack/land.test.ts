@@ -10,6 +10,11 @@ const BODY =
   '## Summary\n\nx\n\n## Findings\n\nNone.\n\n<!-- handoff:start -->\n## Handoff\n\nState: ready.\nFriction: none\n<!-- handoff:end -->\n';
 const SLOW = 30_000;
 const GREEN = [['true']];
+const check = (conclusion: string): Record<string, string> => ({
+  name: 'check',
+  status: 'COMPLETED',
+  conclusion,
+});
 
 /** A branch `feat/cart` with one commit, checked out in the repo. */
 async function branch(): Promise<Fixture> {
@@ -48,6 +53,21 @@ async function commit(
   await gh.git(['commit', '--quiet', '-m', message], dir);
 }
 
+/** The branch pushed, with an open pull request on `main` unless `pr` says otherwise. */
+async function opened(
+  gh: FakeGithub,
+  pr: Partial<Parameters<FakeGithub['addPr']>[0]> = {},
+): Promise<number> {
+  await gh.git(['push', '--quiet', 'origin', 'feat/cart']);
+  return gh.addPr({
+    title: 'feat: a cart',
+    body: BODY,
+    baseRefName: 'main',
+    headRefName: 'feat/cart',
+    ...pr,
+  });
+}
+
 /** Another pull request merged since: `main` on the origin holds `file`. */
 async function moveMain(gh: FakeGithub, file: string): Promise<void> {
   const dir = join(gh.root, 'other');
@@ -71,6 +91,14 @@ describe('stack land', () => {
       expect(pr).toMatchObject({ state: 'MERGED', title: 'feat: a cart' });
       await gh.git(['fetch', '--quiet', 'origin']);
       expect(await gh.git(['show', 'origin/main:cart.ts'])).toBe('feat: cart');
+      // Never a draft: its skipped checks would stay on the head.
+      expect((await gh.calls()).flat()).not.toContain('--draft');
+      // Once more: the branch holds nothing new.
+      expect(await run()).toEqual({
+        code: 1,
+        lines: ['stack land: nothing to land: main holds all of feat/cart'],
+      });
+      expect((await gh.state()).prs).toHaveLength(1);
     },
     SLOW,
   );
@@ -111,14 +139,7 @@ describe('stack land', () => {
     'a red check on the host leaves the pull request open',
     async () => {
       const { gh, run } = await branch();
-      await gh.git(['push', '--quiet', 'origin', 'feat/cart']);
-      await gh.addPr({
-        title: 'feat: a cart',
-        body: BODY,
-        baseRefName: 'main',
-        headRefName: 'feat/cart',
-        checks: [{ name: 'check', status: 'COMPLETED', conclusion: 'FAILURE' }],
-      });
+      await opened(gh, { checks: [check('FAILURE')] });
       const { code, lines } = await run();
       expect(code).toBe(1);
       expect(lines).toHaveLength(1);
@@ -132,25 +153,131 @@ describe('stack land', () => {
     'waits for the first check of a new pull request, and lands nothing without one',
     async () => {
       const { gh, run } = await branch();
-      await gh.git(['push', '--quiet', 'origin', 'feat/cart']);
-      const number = await gh.addPr({
-        title: 'feat: a cart',
-        body: BODY,
-        baseRefName: 'main',
-        headRefName: 'feat/cart',
-        checks: [],
-      });
+      // What a draft leaves behind: skipped is not run.
+      const number = await opened(gh, { checks: [check('SKIPPED')] });
       expect((await run()).lines[0]).toContain('no check ran on the head');
       const appears = async (): Promise<void> =>
-        gh.update({
-          number,
-          pr: {
-            checks: [
-              { name: 'check', status: 'COMPLETED', conclusion: 'SUCCESS' },
-            ],
-          },
-        });
+        gh.update({ number, pr: { checks: [check('SUCCESS')] } });
       expect((await run(GREEN, 'feat: a cart', appears)).code).toBe(0);
+    },
+    SLOW,
+  );
+
+  test(
+    'refuses a stacked pull request and a draft before the check, and merges nothing',
+    async () => {
+      const { gh, run } = await branch();
+      await gh.git(['push', '--quiet', 'origin', 'main:feat/base']);
+      await gh.addPr({
+        title: 'feat: base',
+        body: BODY,
+        baseRefName: 'main',
+        headRefName: 'feat/base',
+      });
+      const number = await opened(gh, { baseRefName: 'feat/base' });
+      const never = [['sh', '-c', 'echo checked; exit 1']];
+      expect(await run(never)).toEqual({
+        code: 1,
+        lines: [
+          'stack land: #2 is stacked on feat/base, not on main; land a stack with stack merge',
+        ],
+      });
+      await gh.update({ number, pr: { baseRefName: 'main', isDraft: true } });
+      expect((await run(never)).lines[0]).toContain('#2 is a draft');
+      const states = (await gh.state()).prs.map((pr) => pr.state);
+      expect(states).toEqual(['OPEN', 'OPEN']);
+    },
+    SLOW,
+  );
+
+  test(
+    'lands only the commit it checked',
+    async () => {
+      const { gh, run } = await branch();
+      const add = 'echo x > late.ts; git add .; git commit --quiet -m late';
+      const late = await run([['sh', '-c', add]]);
+      expect(late.code).toBe(1);
+      expect(late.lines[0]).toContain('changed during the check');
+      expect(await gh.git(['ls-remote', 'origin', 'feat/cart'])).toBe('');
+      const edit = await run([['sh', '-c', 'echo y > late.ts']]);
+      expect(edit.lines[0]).toContain('uncommitted changes');
+      await gh.git(['checkout', '--quiet', 'late.ts']);
+
+      // Somebody pushes while the host's checks run.
+      const number = await opened(gh, { checks: [] });
+      const other = join(gh.root, 'other');
+      await gh.git(['worktree', 'add', '--quiet', '--detach', other]);
+      let isPushed = false;
+      const push = async (): Promise<void> => {
+        if (isPushed) return;
+        isPushed = true;
+        await commit(gh, other, 'theirs.ts', 'feat: theirs');
+        await gh.git(['push', '--quiet', 'origin', 'HEAD:feat/cart'], other);
+        await gh.update({ number, pr: { checks: [check('SUCCESS')] } });
+      };
+      const theirs = await run(GREEN, 'feat: a cart', push);
+      expect(theirs.code).toBe(1);
+      expect(theirs.lines[0]).toContain('is not on main with the commit');
+      expect((await gh.state()).prs[0]?.state).toBe('OPEN');
+    },
+    SLOW,
+  );
+
+  test(
+    'waits while a required check is pending, and stops on a block that stays',
+    async () => {
+      const { gh, run } = await branch();
+      const number = await opened(gh, {
+        mergeStateStatus: 'BLOCKED',
+        checks: [{ name: 'check', status: 'IN_PROGRESS' }],
+      });
+      let polls = 0;
+      // Longer than a new pull request may go without a check; then a moment
+      // in which the check is green and the host still blocks.
+      const finishes = async (): Promise<void> => {
+        polls += 1;
+        if (polls === 15)
+          await gh.update({ number, pr: { checks: [check('SUCCESS')] } });
+        if (polls === 17)
+          await gh.update({ number, pr: { mergeStateStatus: 'CLEAN' } });
+      };
+      expect((await run(GREEN, 'feat: a cart', finishes)).code).toBe(0);
+      expect(polls).toBe(17);
+
+      const blocked = await branch();
+      await opened(blocked.gh, { mergeStateStatus: 'BLOCKED' });
+      const { code, lines } = await blocked.run();
+      expect(code).toBe(1);
+      expect(lines[0]).toContain('GitHub blocks merging #1');
+    },
+    2 * SLOW,
+  );
+
+  test(
+    'gives an open pull request the title and body of the call',
+    async () => {
+      const { gh, run } = await branch();
+      await opened(gh, { title: 'feat: old', body: 'old' });
+      expect((await run()).lines).toEqual([
+        'stack land: #1 merged: feat: a cart',
+      ]);
+      const [pr] = (await gh.state()).prs;
+      expect(pr).toMatchObject({ title: 'feat: a cart', body: BODY });
+    },
+    SLOW,
+  );
+
+  test(
+    'a long red output is shown from its first failure on',
+    async () => {
+      const { run } = await branch();
+      const long =
+        'echo "ok    secrets"; echo "FAIL  tests (exit 1)"; echo "  (fail) adds up"; seq 100; exit 1';
+      const { lines } = await run([['sh', '-c', long]]);
+      expect(lines[0]).toContain(
+        ':\nFAIL  tests (exit 1)\n  (fail) adds up\n1',
+      );
+      expect(lines[0]).not.toContain('secrets\n');
     },
     SLOW,
   );

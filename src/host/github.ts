@@ -11,7 +11,12 @@ import { join } from 'node:path';
 import { TIMED_OUT, exec, isRecord } from '../check/shared.ts';
 import type { ExecResult } from '../check/shared.ts';
 import { HostError } from './code-host.ts';
-import type { Draft, Field, GithubHost, PullRequest } from './code-host.ts';
+import type {
+  Field,
+  GithubHost,
+  NewPullRequest,
+  PullRequest,
+} from './code-host.ts';
 import { parsePullRequest } from './pull-request.ts';
 
 /** What `gh` says when there is no such pull request. */
@@ -78,13 +83,13 @@ export function githubHost(
     pullRequestsOnto: async (branch, fields) =>
       listed(gh, ['--base', branch, '--state', 'open'], fields),
     pullRequestsForCommit: async (sha) => forCommit(gh, sha),
-    openDraft: async (draft) =>
-      lastLine(await runOk(gh, [...createArgs(draft), ...repoArgs])),
+    openPullRequest: async (pr) =>
+      lastLine(await runOk(gh, [...createArgs(pr), ...repoArgs])),
     markReady: async (number) => {
       await runOk(gh, ['pr', 'ready', String(number)]);
     },
     editPullRequest: async (number, change) => {
-      if ('body' in change) await writeBody(gh, number, change.body);
+      if ('body' in change) await writeText(gh, number, change);
       else
         await runOk(gh, ['pr', 'edit', String(number), '--base', change.base]);
     },
@@ -193,24 +198,28 @@ async function forCommit(gh: Gh, sha: string): Promise<number[]> {
     .map(Number);
 }
 
-function createArgs(draft: Draft): string[] {
+function createArgs(pr: NewPullRequest): string[] {
   return [
     'pr',
     'create',
-    '--draft',
+    ...(pr.isDraft ? ['--draft'] : []),
     '--base',
-    draft.base,
+    pr.base,
     '--head',
-    draft.head,
+    pr.head,
     '--title',
-    draft.title,
+    pr.title,
     '--body',
-    draft.body,
+    pr.body,
   ];
 }
 
-/** Writes `body` to PR `number` through a temp file. */
-async function writeBody(gh: Gh, number: number, body: string): Promise<void> {
+/** Writes the body, through a temp file, and a title to PR `number`. */
+async function writeText(
+  gh: Gh,
+  number: number,
+  { body, title }: { readonly body: string; readonly title?: string },
+): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'loopfactory-pr-body-'));
   try {
     const file = join(dir, 'body.md');
@@ -222,6 +231,7 @@ async function writeBody(gh: Gh, number: number, body: string): Promise<void> {
       `${REPO}/pulls/${number}`,
       '-F',
       `body=@${file}`,
+      ...(title === undefined ? [] : ['-f', `title=${title}`]),
       '--silent',
     ]);
   } finally {

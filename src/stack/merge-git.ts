@@ -7,6 +7,7 @@
  */
 import { pinnedBranch } from '../check/branch.ts';
 import type { AgentIdentity } from '../harness-config.ts';
+import { HostError } from '../host/code-host.ts';
 import { git } from '../worktree.ts';
 import type { Env } from '../worktree.ts';
 
@@ -156,6 +157,19 @@ export async function mergeInto(request: MergeRequest): Promise<boolean> {
 
 /** Stops a stack run; the message says why and what to do. */
 export class StackStop extends Error {}
+
+/** What `call` answers; a failure of the host stops the run with the words of `say`. */
+export async function orStop<T>(
+  call: Promise<T>,
+  say: (error: HostError) => string,
+): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    if (!(error instanceof HostError)) throw error;
+    throw new StackStop(say(error));
+  }
+}
 
 interface MergeRequest {
   readonly dir: string;

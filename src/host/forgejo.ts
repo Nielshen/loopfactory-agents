@@ -92,9 +92,9 @@ export function forgejoHost(server: Server): ForgejoHost {
       if (answer.status === 404 && answer.message.includes(NO_PR)) return [];
       return [described(path, ok(answer).body).number];
     },
-    openDraft: async ({ head, base, title, body }) => {
-      const draft = { head, base, title: `WIP: ${title}`, body };
-      return described(pulls, await write('POST', pulls, draft)).url;
+    openPullRequest: async ({ isDraft, title, ...rest }) => {
+      const pr = { ...rest, title: isDraft ? `WIP: ${title}` : title };
+      return described(pulls, await write('POST', pulls, pr)).url;
     },
     markReady: async (number) => {
       const { state, title } = await mustRead(server, number);
